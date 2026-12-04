@@ -1,0 +1,11 @@
+# 83rr-poweredge: installed as /etc/sudoers.d/no-mail by install.sh
+# (visudo -cf checked first). Ubuntu's /etc/sudoers sets mail_badpass, so
+# every refused `sudo -n` (the Mac mini's checks probe with `sudo -n true`)
+# ran sendmail, and postfix, installed without a main.cf, logged
+# "fatal: open /etc/postfix/main.cf" each time. No mail is wanted here: the
+# denial itself is still logged by sudo to the journal (auth facility).
+# Files in /etc/sudoers.d are read after /etc/sudoers, so these win.
+Defaults !mail_badpass
+Defaults !mail_no_user
+Defaults !mail_no_host
+Defaults !mail_no_perms

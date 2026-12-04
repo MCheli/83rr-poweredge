@@ -21,7 +21,6 @@ ntfy when a job fails and records its result for Grafana
 | every 30 min | `seafile-backup-push` | AI Context vault → Seafile backup copy (`infrastructure/ai-context/README.md`) |
 | every 15 min | `ai-context-autocommit` | commit the AI Context vaults, push the notes repo |
 | every 10 min | `security-telemetry` | listening ports and external DB connections to OpenSearch |
-| every 5 min | `host-metrics` | host metrics to OpenSearch |
 | every minute | `alert-metrics` | certificate expiry and UPS state for Grafana alerts |
 
 ## Install or change

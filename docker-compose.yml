@@ -1436,7 +1436,9 @@ services:
       resources:
         limits:
           cpus: "6"
-          memory: 4g
+          # 6g since 2026-12-04: the working set sat at 3.3–3.5 GiB (87% of 4g);
+          # the host keeps ~90 GiB available
+          memory: 6g
     volumes:
       # Whisper weights (downloaded on first start); no audio is ever written
       - house_transcriber_models:/models
