@@ -205,7 +205,7 @@ to the same contact point.
 | Disk above 95% (`hl-disk-95`) | same mounts > 95% | 5 m | critical |
 | Host memory pressure (`hl-memory-low`) | `MemAvailable/MemTotal < 10%` | 15 m | critical |
 | Container restarting repeatedly (`hl-restart-loop`) | > 5 starts of one container name in 30 min (cAdvisor `container_start_time_seconds`) | 1 m | critical |
-| Backup not succeeded in 26 h (`hl-backup-stale`) | `homelab_cron_last_success_timestamp_seconds{job="backup"}` older than 26 h | 10 m | warning (backstop to the OpenSearch heartbeat monitor) |
+| Backup not succeeded in 26 h (`hl-backup-stale`) | `homelab_cron_last_success_timestamp_seconds{exported_job="backup"}` older than 26 h (the file's `job` label is scraped as `exported_job`; until 2026-12-04 the rule matched `job` and so never had data) | 10 m | warning (backstop to the OpenSearch heartbeat monitor) |
 | Certificate expires in under 14 days (`hl-cert-expiry`) | any `ssl_certificate` in `production.conf` | 1 h | warning (LE renews at 30 days; renewal failures already alert) |
 | UPS on battery (`hl-ups-on-battery`) | `homelab_ups_on_battery > 0` | 1 m | warning (backstop; NUT sends the loud push itself) |
 | Alert metrics stale (`hl-alert-metrics-stale`) | `logs/textfile/homelab-alerts.prom` missing or > 10 min old | 5 m | warning |

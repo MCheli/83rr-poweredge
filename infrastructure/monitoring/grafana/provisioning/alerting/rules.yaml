@@ -156,7 +156,9 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '(time() - homelab_cron_last_success_timestamp_seconds{job="backup"}) / 3600'
+              # cron-notify.sh writes job="backup"; Prometheus keeps its own job label
+              # (node-exporter) and renames the file's one to exported_job
+              expr: '(time() - homelab_cron_last_success_timestamp_seconds{exported_job="backup"}) / 3600'
               instant: true
               range: false
           - refId: C
