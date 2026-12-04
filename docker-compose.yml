@@ -681,6 +681,8 @@ services:
       - FINANCE_DB_PUBLIC_PORT=${FINANCE_DB_PUBLIC_PORT}
       - FINANCE_DEV_USER_EMAIL=${FINANCE_DEV_USER_EMAIL}
       - FINANCE_DEV_USER_PASSWORD=${FINANCE_DEV_USER_PASSWORD}
+      # Derives the Database page's per-tenant login passwords (tallied_sql_runner_*; pg_hba: Docker only)
+      - FINANCE_SQL_RUNNER_SECRET=${TALLIED_SQL_RUNNER_SECRET}
     networks:
       - infrastructure
     healthcheck:
@@ -722,6 +724,7 @@ services:
       - FINANCE_DB_PUBLIC_PORT=${FINANCE_DB_PUBLIC_PORT}
       - FINANCE_DEV_USER_EMAIL=${FINANCE_DEV_USER_EMAIL}
       - FINANCE_DEV_USER_PASSWORD=${FINANCE_DEV_USER_PASSWORD}
+      - FINANCE_SQL_RUNNER_SECRET=${TALLIED_SQL_RUNNER_SECRET}
     networks:
       - infrastructure
     healthcheck:
@@ -764,10 +767,14 @@ services:
     depends_on:
       tallied-demo-db:
         condition: service_healthy
+    # Connects as its own tallied_app role (CREATEROLE, owns the app's tables, not the database
+    # owner or a superuser), set up 2026-12-04 with the tallied repo's
+    # scripts/setup_postgres_roles.py. tallied_demo (POSTGRES_USER) stays for pg_dump/manual work.
     environment:
       - APP_ROLE=web
-      - DATABASE_URL=postgresql://tallied_demo:${TALLIED_DEMO_DB_PASSWORD}@tallied-demo-db:5432/tallied_demo
-      - FINANCE_DATABASE_URL=postgresql://tallied_demo:${TALLIED_DEMO_DB_PASSWORD}@tallied-demo-db:5432/tallied_demo
+      - DATABASE_URL=postgresql://tallied_app:${TALLIED_DEMO_APP_DB_PASSWORD}@tallied-demo-db:5432/tallied_demo
+      - FINANCE_DATABASE_URL=postgresql://tallied_app:${TALLIED_DEMO_APP_DB_PASSWORD}@tallied-demo-db:5432/tallied_demo
+      - FINANCE_SQL_RUNNER_SECRET=${TALLIED_DEMO_SQL_RUNNER_SECRET}
       - FINANCE_DEMO_MODE=true
       - FINANCE_DEV_MODE=false
       - FINANCE_BASE_URL=https://money-demo.markcheli.com
