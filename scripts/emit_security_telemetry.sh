@@ -19,8 +19,7 @@
 #        them (pg-tld-login and the fail2ban monitors cover Postgres).
 #
 # Read-only (ss); no sudo needed for socket/port enumeration. Emits via the
-# same in-container OpenSearch endpoint used by emit_host_metrics.sh /
-# backup.sh. All failures are non-fatal (best-effort telemetry).
+# same in-container OpenSearch endpoint used by backup.sh. All failures are non-fatal (best-effort telemetry).
 #
 # Cron:
 #   */10 * * * * /home/mcheli/83rr-poweredge/scripts/emit_security_telemetry.sh >> /home/mcheli/83rr-poweredge/logs/security_telemetry.log 2>&1

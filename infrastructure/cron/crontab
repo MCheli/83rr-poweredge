@@ -4,7 +4,6 @@
 
 # Daily backup to NAS at 2:00 AM
 0 2 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh backup /home/mcheli/83rr-poweredge/scripts/backup.sh >> /home/mcheli/83rr-poweredge/logs/backup.log 2>&1
-*/5 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh host-metrics /home/mcheli/83rr-poweredge/scripts/emit_host_metrics.sh >> /home/mcheli/83rr-poweredge/logs/host_metrics.log 2>&1
 */10 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh security-telemetry /home/mcheli/83rr-poweredge/scripts/emit_security_telemetry.sh >> /home/mcheli/83rr-poweredge/logs/security_telemetry.log 2>&1
 0 8 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh tallied-demo-reseed docker restart tallied-demo >> /home/mcheli/83rr-poweredge/logs/tallied-demo-reseed.log 2>&1  # Tallied public demo: restart reseeds Claudius
 30 8 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh tasks-demo-reseed docker restart tasks-demo >> /home/mcheli/83rr-poweredge/logs/tasks-demo-reseed.log 2>&1  # Tasks public demo: restart reseeds Claudius

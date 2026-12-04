@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** November 27, 2026
+**Last Updated:** December 4, 2026 (`emit_host_metrics.sh` archived: Grafana's disk rules replace the `host-disk-pressure` monitor)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -289,7 +289,7 @@ Cron collector (every 10 min, as `mcheli`) that ships two signals into
   non-loopback, non-docker-bridge peer (firewall/NAT gap or lateral movement).
 
 Read-only (`ss`), no sudo. Uses the same in-container OpenSearch `_doc`
-endpoint as `emit_host_metrics.sh` / `backup.sh`. All failures non-fatal.
+endpoint as `backup.sh`. All failures non-fatal.
 
 **Paired monitors** (`infrastructure/opensearch/config/alerting/monitors/`):
 `security-unexpected-listen-port.json`, `security-external-db-conn.json`,

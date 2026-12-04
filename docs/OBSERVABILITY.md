@@ -60,10 +60,13 @@ read-only, deleted at 90 days (about 90 daily indices at any time).
 
 **Other writers**: a few cron scripts post documents straight into the same indices,
 so they can be alerted on like logs: `backup.sh` (`event_type: backup_completed`),
-`renew-letsencrypt-certs.sh` (`renew_completed` / `renew_failed`),
-`emit_host_metrics.sh` (`metric`: disk, memory, CPU, load every 5 min) and
+`renew-letsencrypt-certs.sh` (`renew_completed` / `renew_failed`) and
 `emit_security_telemetry.sh` (`security_unexpected_port`,
-`security_external_db_conn`).
+`security_external_db_conn`). Until 2026-12-04 `emit_host_metrics.sh` also posted
+disk/memory/CPU/load (`metric`) every 5 min for the OpenSearch monitor
+`host-disk-pressure`; both were retired because the Grafana rules `hl-disk-85` /
+`hl-disk-95` alert on the same disks (`scripts/archive/`,
+`infrastructure/opensearch/config/alerting/retired/`).
 
 Applying template, pipeline and Fluent Bit changes in the right order:
 `infrastructure/opensearch/config/alerting/README.md`, "Rollout order".
@@ -94,7 +97,7 @@ refresh the field list in *Dashboards Management → Index patterns*.
 | `compose_project`, `compose_oneoff`, `exit_code`, `image` | keyword / integer | Docker events | `exit_code` 137 = SIGKILL/OOM, 143 = SIGTERM. |
 | `wt_failed`, `wt_updated`, `wt_scanned`, `extras` | integer / text | Watchtower | Per update session. |
 | `pg_user`, `pg_db` | keyword | Postgres | From the tallied-db log prefix. |
-| `metric_name`, `metric_value` | keyword / float | `emit_host_metrics.sh` | |
+| `metric_name`, `metric_value` | keyword / float | `emit_security_telemetry.sh` (`metric_name`); `emit_host_metrics.sh` until 2026-12-04 | |
 | `source` | keyword | several | `file` for the Plex/Seafile/fail2ban file inputs. |
 | `ingest_error` | text | pipeline `on_failure` | A processor failed: `_exists_:ingest_error` finds broken parses. |
 
@@ -179,7 +182,7 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 
 | Route | Source of truth | What it sends | Priority |
 |---|---|---|---|
-| OpenSearch alerting | `infrastructure/opensearch/config/alerting/monitors/*.json` (`apply-monitors.py`) | log-based monitors: error rate, nginx 5xx, auth brute force, healthcheck failures, container died, **backup heartbeat absent 26 h** (`backup-no-heartbeat`), **LE renewal failed**, **watchtower update failed**, root disk pressure, security telemetry, fail2ban, Postgres | per monitor (see that README, "Phone alerts: what each one means") |
+| OpenSearch alerting | `infrastructure/opensearch/config/alerting/monitors/*.json` (`apply-monitors.py`) | log-based monitors: error rate, nginx 5xx, auth brute force, healthcheck failures, container died, **backup heartbeat absent 26 h** (`backup-no-heartbeat`), **LE renewal failed**, **watchtower update failed**, security telemetry, fail2ban, Postgres | per monitor (see that README, "Phone alerts: what each one means") |
 | Uptime Kuma | `scripts/setup_uptime_kuma.py` | public endpoint up/down | 4 |
 | Grafana unified alerting | `infrastructure/monitoring/grafana/provisioning/alerting/` (`rules.yaml`, `contact-points.yaml`, `policies.yaml`) | Prometheus rules below | 4 for `severity=critical`, 2 for `warning` |
 | Watchtower | `WATCHTOWER_NOTIFICATION_URL` in `docker-compose.yml` (`logger://` + `ntfy://`) | each update session's report (what was updated, what failed) and its startup message | 2 (the loud failure alert is the OpenSearch `watchtower-update-failure` monitor on the `logger://` output) |

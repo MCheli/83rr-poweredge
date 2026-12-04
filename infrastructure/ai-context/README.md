@@ -214,6 +214,17 @@ dot-paths, gitignored files (the secret-flagged raw dumps) and the configured
 one). Its first run (2026-11-23) uploaded exactly the 2336 notes the
 front-matter normalisation had changed and nothing from `raw/`.
 
+Rotating that token (after a leak, say): in Seafile (files.markcheli.com, as the
+library owner) open the AI Context library → ⋯ → **Advanced** → **API Token**,
+delete the token of app `house-transcriber` (its pre-cut-over name), add the
+app again with **Read-Write** and copy the new token; it stops the old one at
+once. Write it to `/data/ai-context/.secrets/seafile-rw-token` without echoing
+it (`umask 077`, write `seafile-rw-token.new`, then `mv -f` over the old file).
+The push refuses a file that isn't mode 600 and a token that isn't read-write.
+Verify after the next `:00`/`:30`: `tail -3 /data/ai-context/logs/seafile-backup-push.log`
+ends with `done rc=0` and has no `Seafile refused the token` / `need read-write`
+line.
+
 Divergence guard: Seafile is not supposed to be written any more, but an old
 writer (the claude.ai diary skill into `~/Seafile/AI Context`, say) might still
 do it. Before uploading, the script lists every Seafile file under

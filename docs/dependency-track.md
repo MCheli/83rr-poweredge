@@ -258,6 +258,27 @@ the docker group mcheli already has and adds no new socket mount.
 | NVD | on | v5 mirrors the NVD JSON 2.0 **feed files**; there is no API-key setting any more, so no NVD key is needed. NVD matches by CPE, which Syft adds for many packages; expect some noisier CPE matches. |
 | GitHub Advisories | off unless `DT_GITHUB_TOKEN` is set | Needs a token (no scopes). OSV already includes GitHub's advisories, so this mostly adds duplicates. |
 | CISA KEV | on (DT default) | Marks known-exploited CVEs; such findings alert at any severity and in any project (alert policy). |
+| ENISA EU KEV | on (DT default) | Same role, EU list. Feed URL `https://raw.githubusercontent.com/enisaeu/CNW/main/eukev/eukev.json` (the 5.2.2 default). See the note below. |
+
+**ENISA feed URL (fixed 2026-12-04).** DT writes each extension's runtime config
+into the `EXTENSION_RUNTIME_CONFIG` table once, on first boot, and keeps it across
+upgrades. Ours was seeded on 2026-10-31 with the old default
+`…/enisaeu/CNW/main/advisories/eukev/eukev.json`. ENISA moved the file to
+`…/main/eukev/eukev.json`, the old path started answering 404 in late November,
+and the 02:00 UTC `mirror-kev-data-source` run failed six times a night for ENISA
+(CISA kept working). The supported way to change it is
+`PUT /api/v2/extension-points/kev-data-source/extensions/enisa/config` with
+`SYSTEM_CONFIGURATION` (admin; the scanner and triage keys get 403). Without the admin password it
+was changed in the database, then `deptrack-apiserver` restarted:
+
+```bash
+docker exec deptrack-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "update \"EXTENSION_RUNTIME_CONFIG\" set \"CONFIG\" = jsonb_set(\"CONFIG\", '"'"'{feedUrl}'"'"', '"'"'\"https://raw.githubusercontent.com/enisaeu/CNW/main/eukev/eukev.json\"'"'"'), \"UPDATED_AT\" = now() where \"EXTENSION_POINT\" = '"'"'kev-data-source'"'"' and \"EXTENSION\" = '"'"'enisa'"'"'"'
+```
+
+If the mirror fails again, compare the configured URL with the current default:
+`select "CONFIG" from "EXTENSION_RUNTIME_CONFIG" where "EXTENSION" in ('cisa','enisa')`,
+and the default compiled into `kev-data-source-builtin-<version>.jar`
+(`EnisaKevDataSourceFactory`). Log check: `docker logs --since 26h deptrack-apiserver 2>&1 | grep -E 'Mirror(ing|ed).*KEV|unexpected response code'`.
 
 ## First boot (summary; exact commands in the runbook below)
 

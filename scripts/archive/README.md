@@ -124,6 +124,14 @@ The infrastructure underwent a major migration from Phase 5 (Traefik + Let's Enc
     - **Replacement:** `opensearch_diagnostic.py` (direct Docker commands)
     - **Archive Date:** January 3, 2026
 
+### Alerting Stopgaps (Replaced by Grafana Alert Rules)
+
+20. **emit_host_metrics.sh** (2KB)
+    - **Purpose:** Every 5 min (cron `host-metrics`), copied disk/memory/CPU/load from Prometheus into OpenSearch as `metric` documents for the OpenSearch monitor `host-disk-pressure`
+    - **Why Archived:** Root disk was alerted twice; the Grafana rules `hl-disk-85` / `hl-disk-95` (Prometheus, `/`, `/data`, `/storage`, `/mnt/nas`) cover it. The monitor's definition is kept in `infrastructure/opensearch/config/alerting/retired/`
+    - **Replacement:** `infrastructure/monitoring/grafana/provisioning/alerting/rules.yaml`
+    - **Archive Date:** December 4, 2026
+
 ---
 
 ## Can These Scripts Be Deleted?
