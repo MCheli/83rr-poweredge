@@ -1,3 +1,7 @@
-fastmcp==4.1.8
+# 4.2.7 (2026-12-05, was 4.1.8): GHSA-78c8-3jhx-5mg7 (OAuth proxy could redeem one
+# authorization code / refresh token twice under concurrency; fixed in 4.2.4) applies to
+# the GoogleProvider this server uses. 4.2 needs Python >= 3.11 (image is 3.13); the
+# 4.1 skills API it deprecates is not used here.
+fastmcp==4.2.7
 # zoneinfo data; slim images do not ship it
 tzdata==2026.6

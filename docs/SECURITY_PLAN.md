@@ -59,9 +59,12 @@ crontab unread (no sudo). `/etc/webmin` mtime 04:02 UTC 10-18 unexplained.
   after the mount) **[me]**; `/etc/fstab`: NAS by IP not `MarksNAS`, add
   `x-systemd.automount,x-systemd.mount-timeout=30` **[sudo]**; take a fresh
   backup before Phase 2.
-- [ ] **P0-5 Webmin** 2.641, root, `0.0.0.0:10000` tcp+udp, not used by repo.
-  `sudo systemctl disable --now webmin && sudo apt purge webmin`, or bind
-  192.168.1.179 + `allow=192.168.1.0/24` in miniserv.conf. Check
+- [~] **P0-5 Webmin** *(2026-12-04: LAN-only through ufw and miniserv's own allow
+  list, kept current with apt. Remaining: retire it, since nothing here uses it:
+  `sudo scripts/one-time/webmin-disable.sh --check` first (read-only, shows
+  what its log has seen), then without the flag, or `--purge`. [sudo])*
+  Original note: not used by repo. `sudo systemctl disable --now webmin &&
+  sudo apt purge webmin`, or restrict it to the LAN in miniserv.conf. Check
   `/var/webmin/miniserv.log` for non-LAN logins first. **[sudo]**
 - [~] **P0-6 Bind internal ports** *(3000/5001 → 127.0.0.1 done 2026-10-18. 5050/5051 closed 2026-11-01: edge-tts and faster-whisper removed (unused). Remaining 32400/32469/1900 deliberately left: LAN IP is DHCP-dynamic, binding to it risks containers failing at boot — Plex failing breaks nginx. Do a DHCP reservation (or netplan static) first. No global IPv6 on host, so `[::]` is not internet-exposed today.)* to 127.0.0.1/LAN in compose: 3000
   (personal-website), 5001 (flask-api), 32469, 1900/udp → LAN IP. **[me]**
@@ -115,9 +118,12 @@ an outage (c538355); `/storage` mount race mitigated by
   prometheus v3.2.1, node-exporter v1.8.2, cadvisor v0.52.1, fluent-bit 3.2 →
   4.1, opensearch 3.2.0, openclaw 2026.4.11 (review advisories).
   (faster-whisper → speaches dropped: removed 2026-11-01.) **[me]**
-- [ ] **P2-3 Docker socket**: socket-proxy (tecnativa) for uptime-kuma,
-  fluent-bit (`:ro` doesn't restrict the API); cadvisor mounts all of
-  `/var/run` rw → socket only; pin watchtower by digest. **[me]**
+- [~] **P2-3 Docker socket** *(2026-12-05: cadvisor's `/var/run` mount is `:ro`;
+  watchtower has been digest-pinned since 2026-11-01; `no-new-privileges` is on
+  every stateless service (the databases, seafile, plex, minecraft and asa get
+  it on their next deliberate bump). Remaining: socket-proxy.)*: socket-proxy
+  (tecnativa) for uptime-kuma, fluent-bit (`:ro` doesn't restrict the API);
+  cadvisor mounts all of `/var/run` rw → socket only; pin watchtower by digest. **[me]**
 
 ## Phase 3 — projects
 

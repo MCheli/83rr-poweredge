@@ -18,6 +18,14 @@ x-logging: &default-logging
 # 2026-11-21 (upstream Alpine rebuild 2026-11-19, same 16.16).
 x-postgres16-image: &postgres16-image postgres:16.16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
 
+# A process in the container can't gain privileges through setuid/setgid binaries or
+# file capabilities (Docker's no_new_privs). Harmless for entrypoints that *drop*
+# from root (gosu/su-exec, nginx workers); applied to the stateless services since
+# 2026-12-05. Not on the databases, seafile, plex, minecraft or asa yet: those need a
+# backup/maintenance window to recreate, so they get it on their next deliberate bump.
+x-no-new-privs: &no-new-privs
+  - no-new-privileges:true
+
 services:
   # ═════════════════════════════════════════════════════════════════════════════
   # NGINX Reverse Proxy
@@ -29,6 +37,7 @@ services:
     container_name: nginx
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     environment:
       - INFRASTRUCTURE_ENV=${INFRASTRUCTURE_ENV:-production}
     ports:
@@ -61,6 +70,7 @@ services:
     container_name: personal-website
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     environment:
@@ -105,6 +115,7 @@ services:
     container_name: cookbook
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -162,6 +173,7 @@ services:
     container_name: cookbook-demo
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -196,6 +208,7 @@ services:
     container_name: flask-api
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     # Image's default CMD lacks gunicorn access logging — override it to
@@ -249,6 +262,7 @@ services:
     container_name: opensearch
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     environment:
       - cluster.name=opensearch-cluster
       - node.name=opensearch-node1
@@ -294,6 +308,7 @@ services:
     container_name: opensearch-dashboards
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     environment:
       - OPENSEARCH_HOSTS=http://opensearch:9200
       - "DISABLE_SECURITY_DASHBOARDS_PLUGIN=true"
@@ -314,10 +329,16 @@ services:
   fluent-bit:
     # 5.1.5 (2026-11-01, was floating 3.2 = 3.2.10). The classic-format config
     # below needed no changes for 4.x/5.x (see Fluent Bit's upgrade notes).
-    image: fluent/fluent-bit:5.1.5@sha256:2740f387f6e68fab66d28e4fa6a853387b9cab6ffb4cb78958f69bba4eb0e7b4
+    # 5.2.1 (2026-12-05, was 5.1.5): 5.2.1 hardens file operations against
+    # symlink traversal (in_tail), validates compressed in_forward payloads and
+    # bounds regex stacks; 5.2.0 fixed an in_syslog overflow and an AWS
+    # credential URI bypass. Still classic config; check `docker logs fluent-bit`
+    # and today's logs-homelab-* index after the bump.
+    image: fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d
     container_name: fluent-bit
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     user: root
     volumes:
       - ./infrastructure/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
@@ -351,7 +372,11 @@ services:
     # so there's no YYYY.M.P name for it yet. The image upgrades Paper itself
     # at startup (VERSION=LATEST); this pin only covers the OS/JRE/tooling
     # layer. Bump to the next YYYY.M.P-java25 release.
-    image: itzg/minecraft-server:java25@sha256:7d4a888284c2f8d468f620f2534de648cb8eacba48df8d4d20b6ad1ef201f3a3
+    # 2026.11.1-java25 (2026-12-05, built 2026-11-23): fresh Ubuntu 24.04 base
+    # (rsync, python3.12, openssl, util-linux updates behind Dependency-Track's
+    # findings), newer JDK 25 build, and the Java4Shell mitigation
+    # (UseBASE64Intrinsics off). Paper and plugins still update themselves.
+    image: itzg/minecraft-server:2026.11.1-java25@sha256:0634ff76eee896c7e9760a35117d24fad394857d10bc8c1d9bc7f7ff7deef3c2
     container_name: minecraft
     restart: unless-stopped
     logging: *default-logging
@@ -419,6 +444,7 @@ services:
     container_name: prometheus
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
@@ -461,6 +487,7 @@ services:
     container_name: grafana
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
       - GF_USERS_ALLOW_SIGN_UP=false
@@ -499,14 +526,20 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   cadvisor:
     # Moved from gcr.io/cadvisor/cadvisor to ghcr.io/google/cadvisor at v0.53.
-    image: ghcr.io/google/cadvisor:v0.60.6@sha256:b8e7d1093144fd088f425ff003d75a4aa405de075db78dae3bc563730b1bd07a
+    # v0.61.1 (2026-12-05, was v0.60.6): newer Go toolchain and deps behind the
+    # grpc-go / quick-xml findings in Dependency-Track (#189); 0.61 changes only
+    # sysinfo reporting (L2 cache, thread counts). Same flags, no config.
+    image: ghcr.io/google/cadvisor:v0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
     container_name: cadvisor
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     user: "0"
     volumes:
       - /:/rootfs:ro
-      - /var/run:/var/run:rw
+      # Read-only since 2026-12-05 (upstream's own run line uses :ro): cAdvisor
+      # only reads the Docker socket and runtime state here. SECURITY_PLAN P2-3.
+      - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
     healthcheck:
@@ -522,10 +555,13 @@ services:
   # Monitoring: NGINX Exporter (NGINX Metrics)
   # ═════════════════════════════════════════════════════════════════════════════
   nginx-exporter:
-    image: nginx/nginx-prometheus-exporter:1.5.3@sha256:85666e7fde7e253f1c6d978f9a961245df4c9cdb7677e1866d9bb28e8f9ee41d
+    # 1.5.4 (2026-12-05, was 1.5.3): rebuilt 2026-12-04 with current Go and
+    # golang.org/x/crypto (the x/crypto finding in Dependency-Track, #189).
+    image: nginx/nginx-prometheus-exporter:1.5.4@sha256:a29a3292b9b539cdc21fae4d7d143fa337341e5891fd619c328086850b85cfbc
     container_name: nginx-exporter
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     command:
       - '--nginx.scrape-uri=http://nginx:80/nginx_status'
     depends_on:
@@ -537,10 +573,14 @@ services:
   # Monitoring: Node Exporter (Host System Metrics)
   # ═════════════════════════════════════════════════════════════════════════════
   node-exporter:
-    image: prom/node-exporter:v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0
+    # v1.13.1 (2026-12-05, was v1.12.1): current Go toolchain; 1.13.1 fixes a
+    # textfile-collector panic on a metric without HELP (we feed *.prom files
+    # from cron). Same collectors and flags.
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     container_name: node-exporter
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     command:
       - '--path.rootfs=/host'
       - '--path.procfs=/host/proc'
@@ -581,7 +621,12 @@ services:
     # >= 1.43.3.10861 (fixes CompanionProxy SSRF + network-writable
     # transcoder prefs, CVE-2026-96652/96656), which was exploited here.
     # 2026-11-01: 1.43.5.11079 (= latest on that date).
-    image: plexinc/pms-docker:1.43.5.11079-b3b13e506@sha256:6d778d41daae68f89115aa87a44ae14a96b23e71a2093da173b5a9aac4091336
+    # 2026-12-05: 1.43.6.11212 (public 2026-12-01): two server-side security
+    # items (library filter value handling; restricted users can no longer point
+    # universal transcodes at other services on the host), updated CA bundle,
+    # Ubuntu 24.04 openssl/util-linux/apt updates. plex_config is in the nightly
+    # backup; Plex upgrades its own database in place on first start.
+    image: plexinc/pms-docker:1.43.6.11212-fa660d0cd@sha256:78be67b5a53da4ca21c9c78614486b9e54a39715f2c4eb558b451c7ff49e02ff
     container_name: plex
     restart: unless-stopped
     logging: *default-logging
@@ -654,6 +699,7 @@ services:
     container_name: tallied
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -697,6 +743,7 @@ services:
     container_name: tallied-scheduler
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -762,6 +809,7 @@ services:
     container_name: tallied-demo
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -820,6 +868,7 @@ services:
     container_name: tasks
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -882,6 +931,7 @@ services:
     container_name: tasks-demo
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -922,6 +972,7 @@ services:
     container_name: knowledge
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     environment:
@@ -988,6 +1039,7 @@ services:
     container_name: daily-report
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     # Explicit environment only (no env_file): these are every name the image reads that .env
@@ -1032,10 +1084,15 @@ services:
     # "Real Browser" monitor later means going back to the full image.
     # 2026-11-14: 2.5.11-slim (Node 22.23.5, the 11 Nov Node security release).
     # 2026-11-21: 2.5.12-slim (upstream security fixes; still Node 22.23.5).
-    image: louislam/uptime-kuma:2.5.12-slim@sha256:f2a9bc853deb2a6f37df229649f96d62efc3cb24e38b08eee79234f76613d063
+    # 2026-12-05: 2.5.13-slim (released 2026-12-01): dependency security
+    # updates (#8293/#8226/#8201) and an SNMPv3 fix; the Chromium change is
+    # for the full image only. Patch bump, same SQLite schema: tar
+    # uptime_kuma_data first as usual.
+    image: louislam/uptime-kuma:2.5.13-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa
     container_name: uptime-kuma
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     volumes:
       - uptime_kuma_data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock:ro  # for Docker Container monitor type
@@ -1073,6 +1130,7 @@ services:
     command: serve
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     volumes:
       - ./infrastructure/ntfy/server.yml:/etc/ntfy/server.yml:ro
       - ntfy_data:/var/lib/ntfy
@@ -1115,6 +1173,7 @@ services:
     container_name: energy-monitor
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
@@ -1176,6 +1235,7 @@ services:
     container_name: deptrack-apiserver
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     depends_on:
       deptrack-db:
         condition: service_healthy
@@ -1215,6 +1275,7 @@ services:
     container_name: deptrack-frontend
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     environment:
       # Same origin: nginx serves the SPA and proxies /api to the apiserver.
       - API_BASE_URL=https://deptrack.ops.markcheli.com
@@ -1259,6 +1320,7 @@ services:
     container_name: seafile-redis
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     # Pure cache: no persistence, password because the network is shared.
     command:
       - /bin/sh
@@ -1274,7 +1336,13 @@ services:
     # WOPI/OnlyOffice permission checks, block upload validation). Same-major
     # bump: the image runs only minor-upgrade.sh. notification-server stays on
     # 13.0.29 (no 13.0.30 image). Runbook pattern: docs/seafile-upgrade-13.0.29.md.
-    image: ${SEAFILE_IMAGE:-seafileltd/seafile-mc:13.0.30@sha256:92df4680b5cbf2cdb0c7257942a9bea42b1c297aad9eab6bbd017e53f1ccfc2f}
+    # 13.0.32 (2026-12-05, was 13.0.30): 13.0.31 (2026-12-02) is a security
+    # release (privilege escalation in share-link / upload-link / seadoc API,
+    # SQL injection in the repo-token API, XSS in legacy wiki pages, SSRF via
+    # OCM permissions); 13.0.32 (2026-12-04) upgrades Django. No schema or
+    # config change listed; same minor-upgrade.sh path. notification-server
+    # moves to 13.0.31 (newest image). Dump the three databases first.
+    image: ${SEAFILE_IMAGE:-seafileltd/seafile-mc:13.0.32@sha256:8d9c9a2c74baefff86ca77a48f639130c14ebd07a4f3ef2f278caf0650084672}
     container_name: seafile
     restart: unless-stopped
     logging: *default-logging
@@ -1325,7 +1393,9 @@ services:
   # Real-time sync notifications for desktop/web clients (own image since 12.0).
   # Edge nginx routes files.markcheli.com/notification here.
   seafile-notification:
-    image: ${SEAFILE_NOTIFICATION_IMAGE:-seafileltd/notification-server:13.0.29@sha256:5b06f58b9e67d7429a4ca5488610501b0ebc5286982c2934183d27543ebd1ccb}
+    # 13.0.31 (2026-12-05, was 13.0.29): Ubuntu 24.04 util-linux/apt updates
+    # (Dependency-Track); same protocol as the 13.0.3x server.
+    image: ${SEAFILE_NOTIFICATION_IMAGE:-seafileltd/notification-server:13.0.31@sha256:e2015eef7fc1c3338b6c671ba600a66b426f25570b9b0136ea205dcd9f8e61b7}
     container_name: seafile-notification
     restart: unless-stopped
     logging: *default-logging
@@ -1471,10 +1541,17 @@ services:
     # Pinned 2026-11-01 (was :latest = 1.20.3). The fork tags images without
     # the "v" its GitHub releases use. 1.23.2 checks notification URLs at
     # startup; logger:// below is valid.
-    image: ghcr.io/nicholas-fedor/watchtower:1.23.2@sha256:62fb91130ddb493f869cad7e198fa260dd16c5da293ed092cbd5d8781566f7a6
+    # 1.24.3 (2026-12-05, was 1.23.2): 1.24.0 sends the registry token only to
+    # same-origin manifest redirects and rejects bearer challenges redirected
+    # from https to http (the ghcr.io pulls below); it also validates
+    # notification URLs more strictly (shoutrrr 0.23), so check the first
+    # startup log for a rejected URL. 1.24.3 fixes Compose-recreated container
+    # rebinding and rolling-restart ordering.
+    image: ghcr.io/nicholas-fedor/watchtower:1.24.3@sha256:849df619799241d19611336404e47d6a1c38373b1da5210aaaa1c3abd70d4187
     container_name: watchtower
     restart: unless-stopped
     logging: *default-logging
+    security_opt: *no-new-privs
     environment:
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_POLL_INTERVAL=300

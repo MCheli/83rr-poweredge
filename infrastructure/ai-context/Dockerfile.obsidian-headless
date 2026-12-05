@@ -2,12 +2,19 @@
 # Runs `ob sync --continuous` for one vault. Login and vault setup are one-off
 # `docker compose run` steps (see README.md); state lives in a named volume.
 # Pinned (was floating node:22-alpine): Node 22.23.5 (Nov 11 Node security
-# release) on Alpine 3.24. Digest-pinned: bump tag and digest together.
-FROM node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+# release). Digest-pinned: bump tag and digest together.
+# 2026-12-05: alpine3.25 build of 2026-12-04 (was alpine3.24): newer Alpine base
+# and a newer bundled npm. Dependency-Track's findings on these two containers
+# were all npm's own vendored deps (tar 7.5.22, pacote, sigstore, ...), so npm
+# itself is upgraded to the current release at build time below.
+FROM node:22.23.5-alpine3.25@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
 
 ARG OBSIDIAN_HEADLESS_VERSION=0.0.14
-# apk upgrade: Alpine fixes newer than the base image (zlib 1.4-r0; the base has 1.3.2-r1).
+# apk upgrade: Alpine fixes newer than the base image.
+# npm install -g npm@latest: the global npm (and its vendored tar/pacote/sigstore)
+# is what Dependency-Track flags; the base image ships whichever npm Node bundled.
 RUN apk upgrade --no-cache \
+    && npm install -g npm@latest \
     && npm install -g "obsidian-headless@${OBSIDIAN_HEADLESS_VERSION}" \
     && npm cache clean --force
 

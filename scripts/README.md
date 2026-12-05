@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 4, 2026 (`emit_host_metrics.sh` archived: Grafana's disk rules replace the `host-disk-pressure` monitor)
+**Last Updated:** December 5, 2026 (`one-time/webmin-disable.sh` added: retires Webmin on the host, SECURITY_PLAN P0-5; see `one-time/README.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
