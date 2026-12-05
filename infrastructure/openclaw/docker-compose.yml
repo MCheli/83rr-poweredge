@@ -12,7 +12,13 @@ services:
     # GHSA-pw3x-g8v8-fvj2, fixed in 2026.10.33). 2026.10.x is upstream's
     # "extended-stable" gateway line, so this stays on the October code base.
     # No release yet ships Node >= 24.22.3 (Nov 11 Node security release):
-    # re-check on the next bump.
+    # re-check on the next bump. Re-checked 2026-12-05: 2026.12.3 (the newest
+    # release, image built 2026-12-04) still pins node:24.22.1-trixie-slim in
+    # its Dockerfile and image labels. It did move the base from Debian 12 to
+    # 13, which would clear the Debian-12 curl/git/perl findings in
+    # Dependency-Track, but it is two monthly lines ahead of this
+    # extended-stable one, so that jump is a deliberate decision, not a sweep
+    # bump.
     # 2026.10.9 / Node 24.22.1 (bumped 2026-10-31 from 2026.4.11 / Node
     # 24.14.0 for CVE-2026-111497, Brotli decoder).
     # Upgrade gotcha: OpenClaw won't skip versions. To jump from anything

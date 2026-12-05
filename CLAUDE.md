@@ -233,6 +233,7 @@ Each service can use `.env` files from its infrastructure directory:
 ### NGINX Routing
 All HTTPS traffic is handled by NGINX:
 - **All routes**: Defined in `infrastructure/nginx/conf.d/production.conf`, public and `*.ops` LAN vhosts alike (there is no separate `local.conf`; every `*.ops` server block carries `allow 192.168.1.0/24; deny all;`)
+- **TLS defaults**: `conf.d/00-tls.conf` (http context, loaded first): TLS 1.2/1.3 only, Mozilla intermediate ciphers, shared session cache, session tickets off. Applies to every `listen 443 ssl` block.
 - `conf.d/production.conf.full` and `default.conf.disabled` are not loaded (nginx only includes `conf.d/*.conf`)
 - **SSL certificates**: Located in `infrastructure/nginx/certs/` (keys and the Let's Encrypt files are gitignored; see below)
 

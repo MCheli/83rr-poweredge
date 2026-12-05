@@ -28,6 +28,7 @@ nginx/
 ├── Dockerfile           # Custom NGINX image with SSL support
 ├── .dockerignore        # Build exclusions
 ├── conf.d/              # NGINX configuration files
+│   ├── 00-tls.conf      # TLS defaults for every HTTPS vhost (protocols, ciphers, session cache)
 │   └── production.conf  # Main routing configuration
 ├── certs/               # SSL certificates (production)
 │   ├── wildcard-markcheli.crt      # Cloudflare Origin Cert (*.markcheli.com)
