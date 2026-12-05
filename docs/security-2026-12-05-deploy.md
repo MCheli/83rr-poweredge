@@ -6,6 +6,12 @@ uptime-kuma, plex, seafile, seafile-notification), `no-new-privileges` on 29 sta
 obsidian-headless image on Alpine 3.25 / npm 12.2.3. Merging deploys nothing: watchtower acts only on the
 `ghcr.io/mcheli/*` labels, and none of the bumped images carry one.
 
+**Reverted after the deploy:** the obsidian-headless part. The Alpine 3.25 / npm 12.2.3 image crash-looped
+`obsidian-sync-notes` and `obsidian-sync-raw` (better-sqlite3: "Could not locate the bindings file"; npm 12 skips
+dependency install scripts by default, so the native binding was never fetched). The operator rolled both back to
+the previous image, and the Dockerfile on main is back on `node:22.23.5-alpine3.24` with the bundled npm. Step 5
+below reflects that.
+
 **Order:** 0 pre-flight → 1 nginx → 2 stateless image bumps → 3 `no-new-privileges`-only recreates →
 4 stateful (backup first: uptime-kuma, plex, seafile) → 5 local builds → 6 after. Stop at any `!!` line.
 
@@ -260,7 +266,9 @@ curl -s -m 10 https://mcp.markcheli.com/.well-known/oauth-authorization-server |
 OB="docker compose -f infrastructure/ai-context/docker-compose.yml --profile obsidian"
 $OB build && $OB up -d
 sleep 30; docker logs --since 2m obsidian-sync-notes 2>&1 | tail -5; docker logs --since 2m obsidian-sync-raw 2>&1 | tail -5   # syncing, no auth error
-docker exec obsidian-sync-notes npm --version                                                                     # 12.2.3
+docker inspect -f '{{.RestartCount}} {{.State.Status}}' obsidian-sync-notes obsidian-sync-raw                      # 0 running, twice
+docker exec obsidian-sync-notes ob --version                                                                       # prints a version, no bindings error
+docker exec obsidian-sync-notes npm --version                                                                     # 10.9.x (bundled; the npm 12 upgrade was reverted)
 ```
 
 ## 6. After
