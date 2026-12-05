@@ -15,13 +15,16 @@ Anthropic's cloud and can't see the LAN. It lets Claude:
 - over that same link, read Mark's **iMessages, live and read-only**
   (`imessage_*` tools, since 2026-11-23), so Claude can spot texts that need him,
   and **send** one into a chat that already exists (`imessage_send`, since
-  2026-11-28; limited on the mini, see below).
+  2026-11-28; limited on the mini, see below), and
+- read the **homelab alerts** that reach Mark's phone (`alerts_recent`, since
+  2026-12-05): a read-only poll of the self-hosted ntfy's `homelab` topic.
 
 ```
 claude.ai ──HTTPS──▶ Cloudflare ──▶ nginx (mcp.markcheli.com) ──▶ homelab-mcp:8000
                                                                      │  Google OAuth (sign-in)
                                                                      ├─▶ seafile:80 (read-only library token)
                                                                      ├─▶ basic-memory:8000/mcp (MCP client, 6 read + write/edit, project pinned)
+                                                                     ├─▶ ntfy:80 /homelab/json?poll=1 (read-only user claude-reader)
                                                                      └─▶ ssh (LAN) ─▶ Mac mini bus-gateway ─┬─▶ session-bus
                                                                                                            └─▶ iMessage service (0600 socket) ─▶ chat.db, mode=ro
                                                                                                                                                  └─ imessage_send ─▶ Messages.app
@@ -135,6 +138,25 @@ This server only rejects obviously oversized input before it travels. A 10 MB
 image is about 14 MB of JSON-RPC, so the MCP SDK's 4 MB request-body limit is
 raised to 16 MB in `server.py` and nginx allows 16 MB on the MCP path.
 
+With `NTFY_READ_TOKEN` set, this read-only tool is added (`app/alerts.py`;
+otherwise it doesn't exist):
+
+| Tool | What it does |
+| --- | --- |
+| `alerts_recent(since="24h", min_priority=1, limit=50, contains=None, include_noise=True)` | The homelab alerts from ntfy topic `homelab`, newest first: time (ISO, US Eastern), priority, title, message (cut at 1,000 characters), tags, click link, a best-guess `source` (opensearch, uptime-kuma, grafana, cron, dependency-track, watchtower, ups, contact-form, other) and the ntfy id, plus a summary counting them by priority and source |
+
+`since` takes a duration (`30m`, `12h`, `72h`, `2d`, resolved to a unix time
+here), a unix time, an ntfy message id (only newer ones), or an ISO date/time
+(US Eastern unless it has an offset). `contains` matches title, message and tags
+case-insensitively; `include_noise=false` drops the OpenSearch `deploy-noise`
+alerts; `limit` is 1–200 and answers stay under about 50 KB. It sends one GET
+(`http://ntfy/homelab/json?poll=1&since=…`, 15 s timeout) on the internal
+Docker network as ntfy user `claude-reader`, which has read-only access to
+`homelab` and nothing else, so it can't publish, and ntfy has nothing to
+acknowledge or delete. ntfy keeps 72 hours (`infrastructure/ntfy/server.yml`);
+older alerts are only in OpenSearch. A refused token (401/403), ntfy being down
+or a timeout comes back as a clear error.
+
 ## Session bus on the Mac mini
 
 The mini runs **bus-gateway** (private repo `MCheli/mac-mini-collector`,
@@ -195,7 +217,8 @@ needs a unique name, so a retry after a timeout can't start a second session.
   basic-memory gets no public URL or port of its own. Its LAN vhost
   (`memory.ops.markcheli.com`) is limited to the Mac mini (192.168.1.161)
   since basic-memory writes to the real vault; everything else reaches it
-  only through this connector's OAuth.
+  only through this connector's OAuth. ntfy (`http://ntfy`) is reached the
+  same way, with a token that can only read topic `homelab`.
 - **Container:** non-root, read-only root filesystem, all capabilities dropped,
   `no-new-privileges`. State (OAuth client registrations, Fernet-encrypted
   upstream tokens) lives in the `homelab_mcp_data` volume.
@@ -227,7 +250,14 @@ Notes via basic-memory (on by default):
 | --- | --- |
 | `HOMELAB_MCP_NOTES_MCP_URL` | basic-memory's MCP endpoint; compose defaults to `http://basic-memory:8000/mcp`. Set it empty in `.env` to leave the `notes_*` tools out |
 
-Optional (container env): `NOTES_PROJECT` (`main`), `NOTES_TIMEOUT` (30 s, must stay under 100),
+Alerts from ntfy (optional; empty leaves `alerts_recent` out):
+
+| Variable | What |
+| --- | --- |
+| `NTFY_READ_TOKEN` | Token of ntfy user `claude-reader` (read-only on `homelab` only). Copy in 1Password Agents, item "ntfy claude-reader token". Create/rotate: `docker exec ntfy ntfy user add claude-reader` (once; its password is never used), `docker exec ntfy ntfy access claude-reader homelab ro`, `docker exec ntfy ntfy token add claude-reader`; remove the old one with `ntfy token remove claude-reader <token>` |
+
+Optional (container env): `NTFY_URL` (`http://ntfy`), `NTFY_TOPIC` (`homelab`), `NTFY_TIMEOUT` (15 s),
+`NOTES_PROJECT` (`main`), `NOTES_TIMEOUT` (30 s, must stay under 100),
 `BUS_SSH_PORT` (22), `MAX_READ_BYTES` (2 MiB), `SEARCH_MAX_FILES` (400),
 `SEARCH_MAX_FILE_BYTES` (512 KiB), `TZ_NAME` (`America/New_York`, used for
 dates without an offset in `find_files`), `LOG_LEVEL`.

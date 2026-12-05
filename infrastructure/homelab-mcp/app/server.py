@@ -9,7 +9,8 @@ imessage.py); the mini itself is never exposed to the internet. When NOTES_MCP_U
 also offers notes_* tools (search/read, plus notes_write and notes_edit since the
 2026-11-23 AI Context cut-over) forwarded to basic-memory on the internal Docker
 network (see notes.py); basic-memory itself gets no new public URL, so these
-writes sit behind this server's OAuth.
+writes sit behind this server's OAuth. When NTFY_READ_TOKEN is set it also offers
+alerts_recent, a read-only poll of the homelab alerts topic on ntfy (see alerts.py).
 
 Auth: claude.ai talks OAuth 2.1 (dynamic client registration + PKCE) to this
 server. FastMCP's GoogleProvider proxies the actual sign-in to Google, and
@@ -39,6 +40,7 @@ from fastmcp.server.dependencies import get_access_token
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from alerts import ALERTS_INSTRUCTIONS, NtfyReader, register_alerts_tools
 from bus import BusError, MiniBus
 from imessage import IMESSAGE_INSTRUCTIONS, register_imessage_tools
 from notes import NOTES_INSTRUCTIONS, UPSTREAM_TOOLS, NotesBridge, NotesError, register_notes_tools
@@ -177,10 +179,14 @@ async def lifespan(_server):
                      f"; MISSING upstream: {', '.join(missing)}" if missing else "")
         except NotesError as e:
             log.warning("Notes tools enabled but %s; they will report an error until it is up", e)
+    if ntfy_reader is not None:
+        log.info("Alerts tool enabled: alerts_recent reads ntfy topic %r", ntfy_reader.topic)
     try:
         yield
     finally:
         await library.aclose()
+        if ntfy_reader is not None:
+            await ntfy_reader.aclose()
 
 
 def decode_text(data: bytes) -> str | None:
@@ -266,11 +272,21 @@ def build_notes() -> NotesBridge | None:
         sys.exit(f"homelab-mcp: {e}")
 
 
+def build_ntfy() -> NtfyReader | None:
+    token = env("NTFY_READ_TOKEN")
+    if not token:
+        return None
+    return NtfyReader(base_url=env("NTFY_URL", "http://ntfy"), topic=env("NTFY_TOPIC", "homelab"), token=token,
+                      timeout=float(env("NTFY_TIMEOUT", "15")))
+
+
 mini_bus = build_bus()
 notes_bridge = build_notes()
+ntfy_reader = build_ntfy()
 
 mcp = FastMCP("homelab", instructions=INSTRUCTIONS + (BUS_INSTRUCTIONS + IMESSAGE_INSTRUCTIONS if mini_bus else "")
-              + (NOTES_INSTRUCTIONS if notes_bridge else ""), auth=build_auth(), lifespan=lifespan)
+              + (NOTES_INSTRUCTIONS if notes_bridge else "") + (ALERTS_INSTRUCTIONS if ntfy_reader else ""),
+              auth=build_auth(), lifespan=lifespan)
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -515,6 +531,9 @@ IMESSAGE_TOOLS = register_imessage_tools(mcp, bus_call if mini_bus is not None e
 # ── notes via basic-memory (only when NOTES_MCP_URL is set): six read tools,
 #    plus notes_write / notes_edit labelled like the acting bus tools ──────────
 NOTES_TOOLS = register_notes_tools(mcp, notes_bridge, acts=ACTS)
+
+# ── homelab alerts from ntfy (only when NTFY_READ_TOKEN is set), read-only ──
+ALERTS_TOOLS = register_alerts_tools(mcp, ntfy_reader, LOCAL_TZ)
 
 
 def main() -> None:
