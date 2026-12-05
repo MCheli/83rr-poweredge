@@ -32,6 +32,7 @@ os.environ.setdefault("BUS_SSH_TARGET", "mark@192.0.2.10")
 os.environ.setdefault("BUS_SSH_KEY_B64", base64.b64encode(FAKE_KEY).decode())
 os.environ.setdefault("BUS_SSH_HOST_KEY", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyFakeHostKeyFakeHostKey mini")
 os.environ.setdefault("NOTES_MCP_URL", "http://basic-memory.test:8000/mcp")
+os.environ.setdefault("NTFY_READ_TOKEN", "tk_testreadtoken")
 
 from seafile import SeafileError, SeafileLibrary, normalize_path  # noqa: E402
 
@@ -205,13 +206,16 @@ NOTES_WRITE_TOOLS = {"notes_write", "notes_edit"}  # since the AI Context cut-ov
 NOTES_TOOLS = NOTES_READ_TOOLS | NOTES_WRITE_TOOLS
 IMESSAGE_TOOLS = {"imessage_recent", "imessage_search", "imessage_threads", "imessage_unanswered"}
 IMESSAGE_SEND_TOOLS = {"imessage_send"}  # since 2026-11-28; limits enforced on the mini
+ALERTS_TOOLS = {"alerts_recent"}  # since 2026-12-05, only with NTFY_READ_TOKEN
 
 
 async def test_registered_tools(tools):
     listed = {t.name: t for t in await tools.mcp.list_tools()}
-    assert set(listed) == SEAFILE_TOOLS | BUS_TOOLS | NOTES_TOOLS | IMESSAGE_TOOLS | IMESSAGE_SEND_TOOLS  # never bus_config or bus_setup
-    for name in SEAFILE_TOOLS | NOTES_READ_TOOLS | IMESSAGE_TOOLS | {"bus_sessions", "bus_status", "bus_logs",
-                                                                       "bus_wait", "bus_doctor"}:
+    assert set(listed) == (SEAFILE_TOOLS | BUS_TOOLS | NOTES_TOOLS | IMESSAGE_TOOLS | IMESSAGE_SEND_TOOLS
+                           | ALERTS_TOOLS)  # never bus_config or bus_setup
+    for name in SEAFILE_TOOLS | NOTES_READ_TOOLS | IMESSAGE_TOOLS | ALERTS_TOOLS | {"bus_sessions", "bus_status",
+                                                                                     "bus_logs", "bus_wait",
+                                                                                     "bus_doctor"}:
         assert listed[name].annotations.read_only_hint is True
     for name in ("bus_spawn", "bus_send", "bus_stop", "notes_write", "notes_edit", "imessage_send"):  # the acting tools
         assert listed[name].annotations.read_only_hint is False
@@ -814,6 +818,172 @@ def test_render_skips_binary_blocks():
         text = "hello"
 
     assert render([Txt(), Img()]) == "hello\n[image content omitted]"
+
+
+# ── alerts_recent (fake ntfy) ──────────────────────────────────────────────
+
+NTFY_LINES = [
+    {"id": "open000000001", "time": 1796400000, "event": "open", "topic": "homelab"},
+    {"id": "aaaaaaaaaaa1", "time": 1796425597, "event": "message", "topic": "homelab", "priority": 5,
+     "tags": ["rotating_light", "nginx-5xx-burst"], "title": "502s from tasks.markcheli.com - 30 in 5 min",
+     "message": "When: Dec 4 6:03 PM EST", "click": "https://logs.ops.markcheli.com/app/x"},
+    {"id": "aaaaaaaaaaa2", "time": 1796426497, "event": "message", "topic": "homelab", "priority": 2,
+     "tags": ["arrows_counterclockwise", "deploy-noise", "nginx-5xx-burst"],
+     "title": "[deploy noise] 502s from tasks.markcheli.com - 9 in 5 min", "message": "During restart of tasks"},
+    {"id": "aaaaaaaaaaa3", "time": 1796424901, "event": "message", "topic": "homelab", "priority": 4,
+     "tags": ["warning", "cron"], "title": "cron job failed: host-metrics", "message": "x" * 3000},
+    {"id": "aaaaaaaaaaa4", "time": 1796477241, "event": "message", "topic": "homelab", "priority": 2,
+     "tags": ["whale"], "title": "Watchtower updates on 83rr-poweredge", "message": "Found new image"},
+    {"id": "aaaaaaaaaaa5", "time": 1796472994, "event": "message", "topic": "homelab", "priority": 4,
+     "tags": ["test_tube"], "title": "homelab [Uptime-Kuma]", "message": "Kuma test"},
+    {"id": "aaaaaaaaaaa6", "time": 1796480000, "event": "message", "topic": "homelab",
+     "tags": ["grafana"], "title": "Disk above 85%", "message": "/storage at 86%"},
+    {"id": "keepalive001", "time": 1796480001, "event": "keepalive", "topic": "homelab"},
+]
+
+
+def fake_ntfy(lines=NTFY_LINES, status=200, calls=None, exc=None):
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if exc is not None:
+            raise exc
+        if calls is not None:
+            calls.append(request)
+        assert request.method == "GET", "alerts_recent must only issue GETs"
+        if request.headers.get("authorization") != "Bearer tk_fake":
+            return httpx2.Response(401, json={"code": 40101, "error": "unauthorized"})
+        if status != 200:
+            return httpx2.Response(status, text="nope")
+        assert request.url.path == "/homelab/json"
+        body = "\n".join(json.dumps(m) for m in lines) + "\nnot json\n"
+        return httpx2.Response(200, text=body)
+
+    return httpx2.MockTransport(handler)
+
+
+def alerts_server(**kw):
+    from zoneinfo import ZoneInfo
+
+    from alerts import NtfyReader, register_alerts_tools
+    from fastmcp import FastMCP
+
+    class S:
+        mcp = FastMCP("alerts-test")
+
+    reader = NtfyReader(base_url="http://ntfy", topic="homelab", token=kw.pop("token", "tk_fake"),
+                        transport=fake_ntfy(**kw))
+    assert register_alerts_tools(S.mcp, reader, ZoneInfo("America/New_York")) == ["alerts_recent"]
+    return S
+
+
+async def test_alerts_recent_newest_first_messages_only():
+    calls = []
+    out = await call_json(alerts_server(calls=calls), "alerts_recent", {"since": "72h"})
+    (req,) = calls
+    assert req.url.params["poll"] == "1" and req.url.params["since"].isdigit()
+    ids = [a["id"] for a in out["alerts"]]
+    assert ids == ["aaaaaaaaaaa6", "aaaaaaaaaaa4", "aaaaaaaaaaa5", "aaaaaaaaaaa2", "aaaaaaaaaaa1", "aaaaaaaaaaa3"]
+    first = out["alerts"][0]
+    assert first["priority"] == 3 and first["source"] == "grafana"  # ntfy omits the default priority
+    assert out["alerts"][4]["time"] == "2026-12-04T18:06:37-05:00"
+    assert out["alerts"][4]["click"] == NTFY_LINES[1]["click"] and "click" not in first
+    assert len(out["alerts"][5]["message"]) < 1100
+    s = out["summary"]
+    assert s["matching"] == 6 and s["by_priority"] == {"5": 1, "4": 2, "3": 1, "2": 2}
+    assert s["by_source"] == {"opensearch": 2, "grafana": 1, "watchtower": 1, "uptime-kuma": 1, "cron": 1}
+    assert "72 hours" in s["note"]
+
+
+async def test_alerts_recent_filters():
+    srv = alerts_server()
+    out = await call_json(srv, "alerts_recent", {"min_priority": 4})
+    assert {a["id"] for a in out["alerts"]} == {"aaaaaaaaaaa1", "aaaaaaaaaaa3", "aaaaaaaaaaa5"}
+    out = await call_json(srv, "alerts_recent", {"include_noise": False, "contains": "TASKS.markcheli"})
+    assert [a["id"] for a in out["alerts"]] == ["aaaaaaaaaaa1"]
+    out = await call_json(srv, "alerts_recent", {"contains": "cron"})  # tags count
+    assert [a["id"] for a in out["alerts"]] == ["aaaaaaaaaaa3"]
+    out = await call_json(srv, "alerts_recent", {"limit": 2})
+    assert len(out["alerts"]) == 2 and out["summary"]["matching"] == 6 and out["summary"]["returned"] == 2
+
+
+async def test_alerts_recent_answer_stays_under_cap():
+    many = [{"id": f"m{i:011d}", "time": 1796400000 + i, "event": "message", "title": f"t{i}", "message": "y" * 990}
+            for i in range(200)]
+    out = await call_json(alerts_server(lines=many), "alerts_recent", {"limit": 200})
+    assert len(json.dumps(out).encode()) <= 50_000 + 5_000
+    assert out["summary"]["matching"] == 200 and out["summary"]["returned"] < 200 and "cut_to_fit" in out["summary"]
+
+
+@pytest.mark.parametrize("since,expect", [
+    ("30m", 1796481000 - 1800), ("12h", 1796481000 - 43200), ("2d", 1796481000 - 172800),
+    ("1796400000", "1796400000"), ("aaaaaaaaaaa1", "aaaaaaaaaaa1"),
+    ("2026-12-05T06:00", 1796468400), ("2026-12-05T06:00:00+00:00", 1796450400), ("2026-12-05", 1796446800),
+])
+def test_ntfy_since(since, expect):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from alerts import ntfy_since
+
+    now = datetime.fromtimestamp(1796481000, timezone.utc)
+    assert ntfy_since(since, ZoneInfo("America/New_York"), now) == str(expect)
+
+
+def test_ntfy_since_rejects_garbage():
+    from zoneinfo import ZoneInfo
+
+    from alerts import ntfy_since
+    from fastmcp.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="duration"):
+        ntfy_since("yesterday", ZoneInfo("America/New_York"))
+
+
+@pytest.mark.parametrize("tags,title,source", [
+    (["rotating_light", "crash-loop"], "Crash loop: tallied-scheduler", "opensearch"),
+    (["white_check_mark"], "[homelab] OpenSearch alert test", "opensearch"),
+    (["rotating_light", "grafana"], "Host memory pressure", "grafana"),
+    (["red_circle"], "status-page [Uptime-Kuma]", "uptime-kuma"),
+    (["warning", "cron"], "cron job failed: backup", "cron"),
+    (["white_check_mark", "cron"], "cron job recovered: backup", "cron"),
+    (["warning", "dependency-track"], "New HIGH/CRITICAL CVEs", "dependency-track"),
+    (["whale"], "Watchtower updates on 83rr-poweredge", "watchtower"),
+    (["warning", "electric_plug"], "UPS on battery", "ups"),
+    (["email"], "New contact form message", "contact-form"),
+    ([], "something else", "other"),
+])
+def test_guess_source(tags, title, source):
+    from alerts import guess_source
+
+    assert guess_source(tags, title) == source
+
+
+@pytest.mark.parametrize("kw,match", [
+    ({"token": "tk_wrong"}, "refused the read token"),
+    ({"status": 500}, "HTTP 500"),
+    ({"exc": httpx2.ConnectError("boom")}, "unreachable"),
+    ({"exc": httpx2.ReadTimeout("slow")}, "in time"),
+])
+async def test_alerts_recent_errors_are_clear(kw, match):
+    from fastmcp.exceptions import ToolError
+
+    with pytest.raises(ToolError, match=match):
+        await call_json(alerts_server(**kw), "alerts_recent", {})
+
+
+def test_alerts_tool_not_offered_without_token():
+    from zoneinfo import ZoneInfo
+
+    from alerts import register_alerts_tools
+    from fastmcp import FastMCP
+
+    assert register_alerts_tools(FastMCP("x"), None, ZoneInfo("UTC")) == []
+
+
+async def test_alerts_description_says_read_only(tools):
+    listed = {t.name: t for t in await tools.mcp.list_tools()}
+    desc = listed["alerts_recent"].description
+    assert "Read-only" in desc and "72 hours" in desc and "Uptime Kuma" in desc
+    assert "alerts_recent" in tools.mcp.instructions
 
 
 # ── deploy helpers ─────────────────────────────────────────────────────────

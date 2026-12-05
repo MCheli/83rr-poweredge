@@ -175,6 +175,13 @@ topic `homelab`, deny-all auth) to Mark's phone. Publishers use the write-only
 reads with the read-only `mark` user (1Password Agents / "ntfy phone user"). ntfy setup,
 users and token rotation: `infrastructure/opensearch/config/alerting/README.md`.
 
+**Claude reads the same alerts** (since 2026-12-05): homelab-mcp's read-only
+`alerts_recent` tool polls `http://ntfy/homelab/json?poll=1` over the Docker network
+as the ntfy user `claude-reader` (read-only on `homelab` only; token `NTFY_READ_TOKEN`
+in `.env`, copy in 1Password Agents / "ntfy claude-reader token"), so a claude.ai chat
+can list the last 72 hours of pushes, filtered by priority, text or `deploy-noise`.
+Details: `infrastructure/homelab-mcp/README.md`.
+
 **Priorities:** 4–5 (high/urgent) buzz the phone; 3 makes a normal sound; 1–2 are
 silent and only show in the ntfy app. Only things that need action soon use 4+.
 

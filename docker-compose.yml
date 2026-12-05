@@ -1458,6 +1458,10 @@ services:
       # same Docker network, no public URL of its own). Set HOMELAB_MCP_NOTES_MCP_URL=
       # (empty) in .env to turn them off; basic-memory being down only disables them.
       - NOTES_MCP_URL=${HOMELAB_MCP_NOTES_MCP_URL-http://basic-memory:8000/mcp}
+      # Read-only alerts_recent tool: polls ntfy topic homelab over this network as
+      # ntfy user claude-reader (read-only on homelab only). Empty = tool not offered.
+      - NTFY_READ_TOKEN=${NTFY_READ_TOKEN:-}
+      - NTFY_URL=http://ntfy
     volumes:
       # OAuth client registrations + encrypted upstream tokens (FASTMCP_HOME)
       - homelab_mcp_data:/data
