@@ -885,7 +885,7 @@ async def test_alerts_recent_newest_first_messages_only():
     first = out["alerts"][0]
     assert first["priority"] == 3 and first["source"] == "grafana"  # ntfy omits the default priority
     assert out["alerts"][4]["time"] == "2026-12-04T18:06:37-05:00"
-    assert out["alerts"][4]["click"].startswith("https://logs.ops") and "click" not in first
+    assert out["alerts"][4]["click"] == NTFY_LINES[1]["click"] and "click" not in first
     assert len(out["alerts"][5]["message"]) < 1100
     s = out["summary"]
     assert s["matching"] == 6 and s["by_priority"] == {"5": 1, "4": 2, "3": 1, "2": 2}
