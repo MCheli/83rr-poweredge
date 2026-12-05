@@ -14,11 +14,20 @@ ARG OBSIDIAN_HEADLESS_VERSION=0.0.14
 # build is reproducible; bump it deliberately like the base image.
 ARG NPM_VERSION=12.2.3
 # apk upgrade: Alpine fixes newer than the base image.
+# Order matters (2026-12-05 crash loop): obsidian-headless is installed with the
+# npm the base image bundles, and npm is upgraded only afterwards. Installed the
+# other way round, npm 12 left better-sqlite3 (a native dependency of the client)
+# without its compiled binding, and `ob sync` died with "Could not locate the
+# bindings file" on every start. The `node -e` line is a build-time smoke test:
+# it opens an in-memory database through the installed module, so an image
+# without the binding fails to build instead of crash-looping in production.
 # npm install -g npm@<pin>: the global npm (and its vendored tar/pacote/sigstore)
 # is what Dependency-Track flags; the base image ships whichever npm Node bundled.
 RUN apk upgrade --no-cache \
-    && npm install -g "npm@${NPM_VERSION}" \
     && npm install -g "obsidian-headless@${OBSIDIAN_HEADLESS_VERSION}" \
+    && node -e "require('/usr/local/lib/node_modules/obsidian-headless/node_modules/better-sqlite3')(':memory:')" \
+    && npm install -g "npm@${NPM_VERSION}" \
+    && node -e "require('/usr/local/lib/node_modules/obsidian-headless/node_modules/better-sqlite3')(':memory:')" \
     && npm cache clean --force
 
 # node = uid/gid 1000 in the official image; matches the deploy user on the host
