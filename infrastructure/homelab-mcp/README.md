@@ -93,7 +93,7 @@ Messages has right now, seconds old).
 | Tool | What it does |
 | --- | --- |
 | `imessage_recent(since, limit)` | Newest messages: time (ISO 8601 with offset, US Eastern), chat, sender (contact name, else number/email; `me` for Mark), `is_from_me`, `is_group`, text |
-| `imessage_search(query, contact, since, limit)` | Case-insensitive text search; `contact` (name, phone or email) limits it to chats that person is in |
+| `imessage_search(query, contact, since, before, deep, limit)` | Case-insensitive text search; `contact` (name, phone or email) limits it to chats that person is in; `since`/`before` bound the dates (applied before the 20,000-row scan cap, so a window reaches any year); `deep=true` searches the full history (since 2026-12-05) |
 | `imessage_threads(since, limit)` | Chats with recent activity: participants, last message time + preview, `incoming_since_my_last_reply` |
 | `imessage_unanswered(hours, limit)` | Incoming messages (default last 48 h) Mark hasn't followed with a message or tapback in that chat; group chats included and marked |
 | `imessage_send(chat, text, image_base64?, image_filename?)` | Sends as Mark into one **existing** chat through Messages on the mini, then returns the message as read back from chat.db (`status` sent / delivered / pending) or an error. Labelled as acting (claude.ai asks first). |

@@ -86,16 +86,24 @@ def register_imessage_tools(mcp: FastMCP, call: Call | None) -> list[str]:
         return await call("imessage_recent", {"since": since, "limit": clamp(limit, 1, MAX_LIMIT, DEFAULT_LIMIT)})
 
     async def imessage_search(query: str, contact: str | None = None, since: str | None = None,
+                              before: str | None = None, deep: bool = False,
                               limit: int = DEFAULT_LIMIT) -> dict:
         """Search the text of Mark's iMessages/SMS (read-only, live), newest first.
 
         query: case-insensitive substring (max 200 characters). contact: only chats
         that person is in, by contact name, phone number or email (a group chat
         counts if they're a participant); contact_found=false in the answer means
-        nobody matched. since: ISO date/time or "24h"/"7d". limit 1-100 (default
-        25). Verification codes are removed; tapbacks and system rows are skipped.
+        nobody matched. since / before bound the dates (only messages at or after
+        since, strictly before before): ISO date/time (US Eastern unless it has an
+        offset) or "24h"/"7d". A normal search examines only the newest 20,000
+        messages (about the last year and a half; filtered.scan_truncated=true says
+        it stopped there); since/before narrow the messages first, so a date window
+        reaches any year. deep=true searches the full history (back to 2018;
+        slower, a few seconds). limit 1-100 (default 25). Verification codes are
+        removed; tapbacks and system rows are skipped.
         """
         return await call("imessage_search", {"query": query, "contact": contact, "since": since,
+                                              "before": before, "deep": True if deep else None,
                                               "limit": clamp(limit, 1, MAX_LIMIT, DEFAULT_LIMIT)})
 
     async def imessage_threads(since: str | None = None, limit: int = DEFAULT_LIMIT) -> dict:

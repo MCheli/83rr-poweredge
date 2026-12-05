@@ -374,6 +374,10 @@ async def test_imessage_args_clamped_and_unset_dropped(ssh, tools):
     assert ssh.sent()["args"] == {"limit": 25}
     await call_json(tools, "imessage_search", {"query": "x", "contact": "Sam", "since": "2026-11-20"})
     assert ssh.sent()["args"] == {"query": "x", "contact": "Sam", "since": "2026-11-20", "limit": 25}
+    await call_json(tools, "imessage_search", {"query": "x", "before": "2021-02-01", "deep": True})
+    assert ssh.sent()["args"] == {"query": "x", "before": "2021-02-01", "deep": True, "limit": 25}
+    await call_json(tools, "imessage_search", {"query": "x", "deep": False})
+    assert ssh.sent()["args"] == {"query": "x", "limit": 25}  # the default search is unchanged
 
 
 async def test_imessage_search_requires_query(tools):
