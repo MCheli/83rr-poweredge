@@ -61,8 +61,8 @@ crontab unread (no sudo). `/etc/webmin` mtime 04:02 UTC 10-18 unexplained.
   backup before Phase 2.
 - [~] **P0-5 Webmin** *(2026-12-04: LAN-only through ufw and miniserv's own allow
   list, kept current with apt. Remaining: retire it, since nothing here uses it:
-  `sudo scripts/one-time/webmin-disable.sh --check` first (read-only, shows
-  what its log has seen), then without the flag, or `--purge`. [sudo])*
+  `sudo scripts/one-time/webmin-disable.sh` first (read-only by default, shows
+  what its log has seen), then `--disable`, or `--purge`. [sudo])*
   Original note: not used by repo. `sudo systemctl disable --now webmin &&
   sudo apt purge webmin`, or restrict it to the LAN in miniserv.conf. Check
   `/var/webmin/miniserv.log` for non-LAN logins first. **[sudo]**

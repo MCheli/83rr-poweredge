@@ -19,9 +19,10 @@ This directory contains scripts that are designed to be run once during initial 
 
 ### Host hardening
 - **`webmin-disable.sh`** (2026-12-05, `docs/SECURITY_PLAN.md` P0-5): retires Webmin, which nothing in
-  this repo uses. `sudo scripts/one-time/webmin-disable.sh --check` is read-only (service state, listener
-  count, distinct LAN vs non-LAN client addresses in its own log); without a flag it stops and disables
-  the service (reversible with `systemctl enable --now webmin`); `--purge` also removes the package.
+  this repo uses. `sudo scripts/one-time/webmin-disable.sh` (or `--check`) is read-only (service state,
+  listener count, distinct LAN vs non-LAN client addresses in its own log) and changes nothing; `--disable`
+  stops and disables the service (reversible with `systemctl enable --now webmin`); `--purge` also removes
+  the package.
 
 ## Usage Warning
 

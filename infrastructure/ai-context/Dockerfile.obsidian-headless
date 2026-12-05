@@ -6,15 +6,18 @@
 # 2026-12-05: alpine3.25 build of 2026-12-04 (was alpine3.24): newer Alpine base
 # and a newer bundled npm. Dependency-Track's findings on these two containers
 # were all npm's own vendored deps (tar 7.5.22, pacote, sigstore, ...), so npm
-# itself is upgraded to the current release at build time below.
+# itself is upgraded to a pinned current release at build time below.
 FROM node:22.23.5-alpine3.25@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
 
 ARG OBSIDIAN_HEADLESS_VERSION=0.0.14
+# npm 12.2.3 = registry "latest" on 2026-12-05. Pinned (not @latest) so the
+# build is reproducible; bump it deliberately like the base image.
+ARG NPM_VERSION=12.2.3
 # apk upgrade: Alpine fixes newer than the base image.
-# npm install -g npm@latest: the global npm (and its vendored tar/pacote/sigstore)
+# npm install -g npm@<pin>: the global npm (and its vendored tar/pacote/sigstore)
 # is what Dependency-Track flags; the base image ships whichever npm Node bundled.
 RUN apk upgrade --no-cache \
-    && npm install -g npm@latest \
+    && npm install -g "npm@${NPM_VERSION}" \
     && npm install -g "obsidian-headless@${OBSIDIAN_HEADLESS_VERSION}" \
     && npm cache clean --force
 
