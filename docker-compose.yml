@@ -562,6 +562,13 @@ services:
       - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
+    # Prometheus runs in k3s since 2026-12-07 and scrapes this through the host.
+    # Published on the infrastructure network's gateway address only, not the
+    # LAN: a pod reaches 172.24.0.1 through the host, a LAN device has no route
+    # to it. If that network is ever recreated with another subnet, `up` fails
+    # here; change the address (and MCheli/homelab-k8s apps/prometheus).
+    ports:
+      - "172.24.0.1:9180:8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/healthz"]
       interval: 30s
@@ -584,6 +591,9 @@ services:
     security_opt: *no-new-privs
     command:
       - '--nginx.scrape-uri=http://nginx:80/nginx_status'
+    # Scraped by Prometheus in k3s, like cAdvisor above (gateway address only).
+    ports:
+      - "172.24.0.1:9113:9113"
     depends_on:
       - nginx
     networks:
