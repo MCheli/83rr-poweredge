@@ -244,7 +244,7 @@ services:
       # POST /contact (the site's contact form) publishes to ntfy. Same
       # write-only token OpenSearch/Kuma/Dependency-Track use. Empty token =
       # /contact returns 503 instead of silently dropping messages.
-      - NTFY_URL=http://ntfy
+      - NTFY_URL=http://192.168.1.179:30105
       - NTFY_TOPIC=homelab
       - NTFY_PUBLISH_TOKEN=${NTFY_PUBLISH_TOKEN:-}
     networks:
@@ -1150,7 +1150,15 @@ services:
   # Replaced SendGrid on 2026-10-31 (free plan out of credits). Setup and
   # message format: infrastructure/opensearch/config/alerting/README.md.
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/ntfy, NodePort 30105; its
+  # server.yml lives there now, user.db/cache.db on the ntfy-data PVC). Docker
+  # publishers use http://192.168.1.179:30105. Kept for rollback only (the
+  # ntfy_data volume is as of the cutover): `docker compose -f docker-compose.yml
+  # -f docker-compose.prod.yml --profile legacy-k8s-moved up -d ntfy`, point
+  # $ntfy_backend in nginx back to http://ntfy:80 and the publishers back to
+  # http://ntfy (docs/OBSERVABILITY.md#alerting lists them).
   ntfy:
+    profiles: ["legacy-k8s-moved"]
     # v2.38.3 (2026-11-28, was v2.37.2): security releases v2.38.0-v2.38.3
     # (message templating, SMTP library, reservations, proxy IP handling,
     # web push endpoint check). No schema change in the notes, but v2.38.3
@@ -1493,10 +1501,11 @@ services:
       # same Docker network, no public URL of its own). Set HOMELAB_MCP_NOTES_MCP_URL=
       # (empty) in .env to turn them off; basic-memory being down only disables them.
       - NOTES_MCP_URL=${HOMELAB_MCP_NOTES_MCP_URL-http://basic-memory:8000/mcp}
-      # Read-only alerts_recent tool: polls ntfy topic homelab over this network as
-      # ntfy user claude-reader (read-only on homelab only). Empty = tool not offered.
+      # Read-only alerts_recent tool: polls ntfy topic homelab (k3s NodePort on the
+      # host since 2026-12-07) as ntfy user claude-reader (read-only on homelab only).
+      # Empty = tool not offered.
       - NTFY_READ_TOKEN=${NTFY_READ_TOKEN:-}
-      - NTFY_URL=http://ntfy
+      - NTFY_URL=http://192.168.1.179:30105
     volumes:
       # OAuth client registrations + encrypted upstream tokens (FASTMCP_HOME)
       - homelab_mcp_data:/data
@@ -1604,9 +1613,9 @@ services:
       # Space-separated: logger:// feeds the OpenSearch monitor
       # watchtower-update-failure (the loud one); ntfy:// sends each update
       # session's report (updates and failures) to topic homelab at priority
-      # low (silent), over the infrastructure network with the write-only
+      # low (silent), to ntfy's k3s NodePort on the host with the write-only
       # token (empty user + token as password, which ntfy accepts).
-      - WATCHTOWER_NOTIFICATION_URL=logger:// ntfy://:${NTFY_PUBLISH_TOKEN:?set NTFY_PUBLISH_TOKEN in .env}@ntfy/homelab?scheme=http&priority=low&tags=whale
+      - WATCHTOWER_NOTIFICATION_URL=logger:// ntfy://:${NTFY_PUBLISH_TOKEN:?set NTFY_PUBLISH_TOKEN in .env}@192.168.1.179:30105/homelab?scheme=http&priority=low&tags=whale
       - WATCHTOWER_NOTIFICATIONS_HOSTNAME=83rr-poweredge
       - WATCHTOWER_LIFECYCLE_HOOKS=false
     volumes:

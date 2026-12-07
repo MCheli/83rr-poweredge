@@ -18,7 +18,9 @@ docker exec uptime-kuma rm -f /app/kuma-ntfy.js
 
 sleep 2
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
-docker cp -q ntfy:/var/lib/ntfy/cache.db "$d/cache.db" || { echo "cannot read ntfy cache"; exit 1; }
+# ntfy runs in k3s (MCheli/homelab-k8s apps/ntfy); take cache.db with its WAL.
+kubectl -n ntfy exec deploy/ntfy -- tar -C /var/lib/ntfy -cf - cache.db $(kubectl -n ntfy exec deploy/ntfy -- ls /var/lib/ntfy | grep -E '^cache\.db-(wal|shm)$') \
+  | tar -C "$d" -xf - || { echo "cannot read ntfy cache"; exit 1; }
 python3 - "$d/cache.db" "$start" <<'EOF' || fail=1
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); since = int(sys.argv[2]) - 5

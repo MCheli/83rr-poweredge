@@ -58,15 +58,13 @@ env_get() {
     printf '%s' "$v"
 }
 
-# IP of a container on the compose "infrastructure" network (host -> bridge).
-container_ip() {
-    docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$1" 2>/dev/null \
-        | awk '$1 ~ /(^|_)infrastructure$/ && $2 != "" {print $2; exit}'
-}
+# ntfy runs in k3s (MCheli/homelab-k8s apps/ntfy): its NodePort on this host
+# first (no internet hop), the public URL as the fallback.
+NTFY_LOCAL_URL="http://192.168.1.179:30105/"
 
 # ntfy_push PRIORITY TAG TITLE MESSAGE -> one push to topic homelab
 ntfy_push() {
-    local token body ip url hdr sent=false
+    local token body url hdr sent=false
     token="${NTFY_PUBLISH_TOKEN:-$(env_get NTFY_PUBLISH_TOKEN)}"
     if [[ -z "$token" ]]; then
         log "NTFY_PUBLISH_TOKEN not set; push \"$3\" skipped"
@@ -77,8 +75,7 @@ ntfy_push() {
     unset token
     body=$(python3 -c 'import json, sys; print(json.dumps({"topic": sys.argv[1], "priority": int(sys.argv[2]), "tags": [sys.argv[3], "cron"], "title": sys.argv[4], "message": sys.argv[5]}))' \
         "$NTFY_TOPIC" "$1" "$2" "$3" "$4")
-    ip=$(container_ip ntfy)
-    local urls=(${ip:+"http://${ip}/"} "https://ntfy.markcheli.com/")
+    local urls=("$NTFY_LOCAL_URL" "https://ntfy.markcheli.com/")
     [[ -z "${NTFY_URL:-}" ]] || urls=("$NTFY_URL")
     for url in "${urls[@]}"; do
         if curl -fsS -o /dev/null --max-time 15 -H @"$hdr" \

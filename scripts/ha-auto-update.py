@@ -82,6 +82,7 @@ DEFAULT_HA_URL = "http://192.168.1.121:8123"
 LOCAL_TZ = ZoneInfo("America/New_York")
 NTFY_TOPIC = "homelab"
 NTFY_PUBLIC = "https://ntfy.markcheli.com/"
+NTFY_LOCAL = "http://192.168.1.179:30105/"  # ntfy in k3s: NodePort on this host
 TASKS_PUBLIC = "https://tasks.markcheli.com"
 # Tasks in k3s (MCheli/homelab-k8s, NodePort; since 2026-12-08), straight from the host.
 TASKS_K3S = "http://192.168.1.179:30120"
@@ -353,8 +354,7 @@ class Notifier:
         if not self.ntfy_token:
             log(f"NTFY_PUBLISH_TOKEN not set; cannot send the push \"{title}\"")
             return
-        ip = container_ip("ntfy")
-        urls = ([f"http://{ip}/"] if ip else []) + [NTFY_PUBLIC]
+        urls = [NTFY_LOCAL, NTFY_PUBLIC]
         if os.environ.get("NTFY_URL"):
             urls = [os.environ["NTFY_URL"]]
         body = {"topic": NTFY_TOPIC, "title": title, "priority": priority, "tags": tags + ["home-assistant"],

@@ -168,7 +168,7 @@ ntfy_push() {
         log "NTFY_PUBLISH_TOKEN not set; cannot send the push \"${1}\""
         return 0
     fi
-    local body ip url sent=false
+    local body url sent=false
     body=$(python3 - "$NTFY_TOPIC" "$@" <<'EOF'
 import json, sys
 topic, title, tag, items = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -182,8 +182,8 @@ print(json.dumps({
 }))
 EOF
 )
-    ip=$(container_ip ntfy)
-    local urls=(${ip:+"http://${ip}/"} "https://ntfy.markcheli.com/")
+    # ntfy in k3s: its NodePort on this host first, the public URL as fallback.
+    local urls=("http://192.168.1.179:30105/" "https://ntfy.markcheli.com/")
     [[ -z "${NTFY_URL:-}" ]] || urls=("$NTFY_URL")
     for url in "${urls[@]}"; do
         if curl -fsS -o /dev/null --max-time 15 -H @"${WORK}/ntfy-hdr" \
