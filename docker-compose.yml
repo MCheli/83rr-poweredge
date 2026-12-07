@@ -1107,14 +1107,18 @@ services:
   # Daily Report (thermal-printer report generator)
   # Image published from: github.com/MCheli/daily-report
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/daily-report, NodePort
+  # 30165; Argo CD Image Updater replaces Watchtower). Printing is still paused
+  # there (REPORT_TIMES empty in its deployment.yaml). Rollback only:
+  # make k8s-rollback a=daily-report, then nginx report.ops back to
+  # http://daily-report:8080.
   daily-report:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/daily-report:latest
     container_name: daily-report
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     # Explicit environment only (no env_file): these are every name the image reads that .env
     # holds. Its GitHub section shells out to `gh`, which the image doesn't ship.
     environment:

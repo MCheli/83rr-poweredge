@@ -19,7 +19,7 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 # listed in K8S_COMPOSE_deptrack).
 K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack \
             basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp \
-            prometheus node-exporter grafana opensearch opensearch-dashboards
+            prometheus node-exporter grafana opensearch opensearch-dashboards daily-report
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 # AI Context stack (phase 5b): single writers over the vaults, SQLite files or
 # the OAuth store, so their Argo CD Applications ignore replicas and a rollback
