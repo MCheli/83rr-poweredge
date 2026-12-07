@@ -1,38 +1,26 @@
 #!/usr/bin/env bash
-# Runs ON the server: pull the new Tasks image, restart the app and its public demo, verify both.
-# Watchtower also picks up new images on its own; this is the by-hand path with checks.
+# Runs ON the server: back up the Tasks database, bring Tasks and its public demo onto the newest
+# image, verify both. Both run in k3s since 2026-12-07/08 (MCheli/homelab-k8s apps/tasks and
+# apps/tasks-demo); Argo CD Image Updater picks up new images on its own within ~2 minutes, this is
+# the by-hand path with a backup and checks. Migrations run in the entrypoint; the demo also
+# reseeds Claudius.
 set -euo pipefail
 cd ~/83rr-poweredge
-# Production files only: a plain `docker compose` would also load docker-compose.override.yml
-# (local development), which the runbooks say never to use on the server.
-dc() { docker compose -f docker-compose.yml -f docker-compose.prod.yml "$@"; }
 STAMP=$(date +%F-%H%M)
 mkdir -p ~/tasks-backups
 
 echo "== backup"
-docker exec tasks-db pg_dump -U tasks tasks | gzip > ~/tasks-backups/tasks-$STAMP.sql.gz
+kubectl -n tasks exec tasks-db-1 -c postgres -- pg_dump -U postgres tasks | gzip > ~/tasks-backups/tasks-$STAMP.sql.gz
 ls -la ~/tasks-backups/tasks-$STAMP.sql.gz
 
-echo "== pull"
-dc pull tasks tasks-demo 2>&1 | tail -3
+echo "== roll out"
+scripts/k3s-roll.sh ghcr.io/mcheli/tasks tasks tasks-demo
 
-echo "== restart (migrations run in the entrypoint; the demo also reseeds Claudius)"
-dc up -d --no-deps tasks 2>&1 | tail -3
-dc up -d tasks-demo-db tasks-demo 2>&1 | tail -3
-
-for svc in tasks tasks-demo; do
-  for i in $(seq 1 40); do
-    if docker exec "$svc" curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; then
-      echo "$svc healthy after ${i}x3s"; break
-    fi
-    sleep 3
-  done
-done
-
-echo "== containers"
-docker ps -a --format "{{.Names}} {{.Image}} {{.Status}}" | grep -E "^tasks"
-echo "== demo log tail"
-docker logs --tail 15 tasks-demo 2>&1 | grep -v "GET /api/health"
+echo "== pods"
+kubectl -n tasks get pods; kubectl -n tasks-demo get pods
+echo "== log tails"
+kubectl -n tasks logs deploy/tasks --tail 15 | grep -v "GET /api/health" || true
+kubectl -n tasks-demo logs deploy/tasks-demo --tail 15 | grep -v "GET /api/health" || true
 
 echo "== public checks"
 curl -s -o /dev/null -w "tasks health %{http_code}\n" https://tasks.markcheli.com/api/health

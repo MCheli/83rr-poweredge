@@ -375,8 +375,10 @@ K3S_VOLUMES=(
     "asa/asa-data"                   # ARK: server-files (install + ShooterGame/Saved) and steam*; Proton prefix excluded
     "plex/plex-config"               # Plex database, preferences, metadata (off-site too, minus caches)
     # Not here, as before the move: opensearch/opensearch-data (90 days of logs;
-    # monitors, template, pipeline and ISM policy are in the repo). Uptime Kuma's
-    # PVC joins when Kuma moves (scripts/k8s-move-uptime-kuma.sh).
+    # monitors, template, pipeline and ISM policy are in the repo).
+    # Phase 4 (2026-12-08):
+    "energy-monitor/energy-monitor-data"  # panel.log + UI snapshots (was the energy_monitor_data volume)
+    # Uptime Kuma's PVC joins when Kuma moves (scripts/k8s-move-uptime-kuma.sh).
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."

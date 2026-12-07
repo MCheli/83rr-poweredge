@@ -1,45 +1,26 @@
 #!/usr/bin/env bash
-# Runs ON the server: pull the new Cookbook image, restart the app and its public demo, verify both.
-# Watchtower also picks up new images on its own; this is the by-hand path with checks.
+# Runs ON the server: back up the Cookbook database, bring Cookbook and its public demo onto the
+# newest image, verify both. Both run in k3s since 2026-12-07/08 (MCheli/homelab-k8s apps/cookbook
+# and apps/cookbook-demo); Argo CD Image Updater picks up new images on its own within ~2 minutes,
+# this is the by-hand path with a backup and checks. Migrations run in the entrypoint; the demo
+# also reseeds Claudius.
 set -euo pipefail
 cd ~/83rr-poweredge
-# Production files only: a plain `docker compose` would also load docker-compose.override.yml
-# (local development), which the runbooks say never to use on the server.
-dc() { docker compose -f docker-compose.yml -f docker-compose.prod.yml "$@"; }
 STAMP=$(date +%F-%H%M)
 mkdir -p ~/cookbook-backups
 
 echo "== backup"
-if docker ps --format '{{.Names}}' | grep -qx cookbook-db; then
-  docker exec cookbook-db pg_dump -U cookbook cookbook | gzip > ~/cookbook-backups/cookbook-$STAMP.sql.gz
-  ls -la ~/cookbook-backups/cookbook-$STAMP.sql.gz
-else
-  echo "cookbook-db not running yet (first deploy); nothing to back up"
-fi
+kubectl -n cookbook exec cookbook-db-1 -c postgres -- pg_dump -U postgres cookbook | gzip > ~/cookbook-backups/cookbook-$STAMP.sql.gz
+ls -la ~/cookbook-backups/cookbook-$STAMP.sql.gz
 
-echo "== pull"
-dc pull cookbook cookbook-demo 2>&1 | tail -3
+echo "== roll out"
+scripts/k3s-roll.sh ghcr.io/mcheli/cookbook cookbook cookbook-demo
 
-echo "== databases (created if missing, never recreated: Postgres upgrades have their own runbook)"
-dc up -d --no-recreate cookbook-db cookbook-demo-db 2>&1 | tail -3
-
-echo "== restart the apps (migrations run in the entrypoint; the demo also reseeds Claudius)"
-dc up -d --no-deps cookbook cookbook-demo 2>&1 | tail -3
-
-for svc in cookbook cookbook-demo; do
-  for i in $(seq 1 40); do
-    if docker exec "$svc" python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)" >/dev/null 2>&1; then
-      echo "$svc healthy after ${i}x3s"; break
-    fi
-    sleep 3
-  done
-done
-
-echo "== containers"
-docker ps -a --format "{{.Names}} {{.Image}} {{.Status}}" | grep -E "^cookbook"
+echo "== pods"
+kubectl -n cookbook get pods; kubectl -n cookbook-demo get pods
 echo "== log tails"
-docker logs --tail 15 cookbook 2>&1 | grep -v "GET /api/health"
-docker logs --tail 15 cookbook-demo 2>&1 | grep -v "GET /api/health"
+kubectl -n cookbook logs deploy/cookbook --tail 15 | grep -v "GET /api/health" || true
+kubectl -n cookbook-demo logs deploy/cookbook-demo --tail 15 | grep -v "GET /api/health" || true
 
 echo "== public checks"
 curl -s -o /dev/null -w "cookbook health %{http_code}\n" https://cookbook.markcheli.com/api/health

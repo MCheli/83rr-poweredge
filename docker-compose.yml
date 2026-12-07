@@ -10,8 +10,8 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
-# The PostgreSQL 16 databases in Compose (tallied, tasks, cookbook, energy-monitor;
-# the demo DBs, now in k3s on CloudNativePG, keep it for rollback) share this pin. Minor bumps within 16.x keep the data
+# The PostgreSQL 16 database in Compose (tallied; the demo DBs and tasks, cookbook and
+# energy-monitor, now in k3s on CloudNativePG, keep it for rollback) share this pin. Minor bumps within 16.x keep the data
 # directory (no dump/restore); read the "Migration to Version 16.N" section of
 # the release notes first. 16.15: 2026-11-01 (was floating 16-alpine = 16.10).
 # 16.16: 2026-11-14 (PostgreSQL 12 Nov security release); digest refreshed
@@ -95,7 +95,15 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Cookbook 2.0: FastAPI + Vue app (recipes, weekly lists, Whole Foods cart, AI on each user's own
   # Anthropic key). Port 8000, its own Postgres. No server AI key: users add theirs in Settings.
+  #
+  # Moved to k3s 2026-12-08 with its database (MCheli/homelab-k8s apps/cookbook: CloudNativePG
+  # cluster cookbook-db, NodePort 30121; restore-test log in docs/postgres.md there). Both
+  # services are kept for rollback only (stopped, volume cookbook_db_data untouched; data as of
+  # the cutover). Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d cookbook`
+  # and point $cookbook_backend in nginx back to http://cookbook:8000.
   cookbook-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: cookbook-db
     restart: unless-stopped
@@ -115,13 +123,12 @@ services:
       retries: 5
 
   cookbook:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/cookbook:latest
     container_name: cookbook
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
       cookbook-db:
         condition: service_healthy
@@ -933,7 +940,14 @@ services:
   # Tasks (Cycle-based Todo App)
   # Image published from: github.com/mcheli/tasks
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-08 with its database (MCheli/homelab-k8s apps/tasks: CloudNativePG
+  # cluster tasks-db, NodePort 30120, also serves /mcp; restore-test log in docs/postgres.md
+  # there). Both services are kept for rollback only (stopped, volume tasks_db_data untouched;
+  # data as of the cutover). Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d tasks`
+  # and point both $tasks_backend lines in nginx back to http://tasks:8000.
   tasks-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: tasks-db
     restart: unless-stopped
@@ -953,13 +967,12 @@ services:
       retries: 5
 
   tasks:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/tasks:latest
     container_name: tasks
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
       tasks-db:
         condition: service_healthy
@@ -1261,7 +1274,14 @@ services:
   # LAN-only (energy.ops.markcheli.com); ships without auth — keep behind
   # the *.ops nginx allowlist. ESPHome / HA URLs are configured in-app.
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-08 with its database and data dir (MCheli/homelab-k8s
+  # apps/energy-monitor: CloudNativePG cluster energy-monitor-db, PVC energy-monitor-data,
+  # NodePort 30122 answering LAN/Docker sources only). Kept for rollback only (stopped, volumes
+  # energy_monitor_db_data and energy_monitor_data untouched). Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d energy-monitor`
+  # and point $energy_monitor_backend in nginx back to http://energy-monitor:8000.
   energy-monitor-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: energy-monitor-db
     restart: unless-stopped
@@ -1281,13 +1301,12 @@ services:
       retries: 5
 
   energy-monitor:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/panel-tool:latest
     container_name: energy-monitor
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
       energy-monitor-db:
         condition: service_healthy
