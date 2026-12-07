@@ -1,3 +1,8 @@
+# ROLLBACK COPY: ntfy runs in k3s since 2026-12-07 and its live config is
+# MCheli/homelab-k8s apps/ntfy/server.yml (same settings, listen :8080). This
+# file is only used if the Compose service is started from the
+# legacy-k8s-moved profile; keep the two in step.
+#
 # ntfy server config (ntfy.markcheli.com). Mounted read-only at /etc/ntfy/server.yml.
 # Users, access rules and tokens are NOT here: they live in user.db in the
 # ntfy_data volume and are managed with `docker exec ntfy ntfy user|access|token ...`.

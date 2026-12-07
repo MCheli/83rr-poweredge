@@ -279,32 +279,9 @@ backup_energy_monitor_db() { backup_app_pg "Energy Monitor" energy_monitor energ
 
 # Dump Dependency-Track PostgreSQL database (all DT state: projects,
 # findings, audit decisions, alert rules, encrypted secrets). The KEK that
-# decrypts those secrets is in the deptrack_data volume, backed up below.
-backup_deptrack_db() {
-    log "Backing up Dependency-Track database..."
-    local dump_file="${BACKUP_ROOT}/databases/deptrack_${TIMESTAMP}.sql"
-
-    if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would dump Dependency-Track PostgreSQL to ${dump_file}"
-        return
-    fi
-
-    # Not deployed yet (or removed): nothing to dump, not a failure. A
-    # container that exists but is stopped still fails the dump below.
-    if ! docker inspect deptrack-db >/dev/null 2>&1; then
-        log "  deptrack-db container not found, skipping"
-        return 0
-    fi
-
-    docker exec deptrack-db pg_dump -U dtrack dtrack \
-        > "${dump_file}" 2>/dev/null || {
-        error "Failed to dump Dependency-Track database"
-        return 1
-    }
-
-    gzip -f "${dump_file}"
-    success "Dependency-Track database backed up: ${dump_file}.gz"
-}
+# decrypts those secrets is in the deptrack-data PVC (backup_k3s_volumes).
+# In k3s since 2026-12-07 (CloudNativePG deptrack/deptrack-db-1).
+backup_deptrack_db() { backup_app_pg Dependency-Track deptrack deptrack-db deptrack dtrack dtrack; }
 
 # k3s databases (CloudNativePG, one cluster per app; MCheli/homelab-k8s
 # docs/postgres.md): each app's CronJob writes a nightly pg_dump at 01:30 UTC to
@@ -360,6 +337,45 @@ backup_k3s_pg_dumps() {
     return 0
 }
 
+# k3s app volumes (local-path PVCs under /data/k3s/storage, MCheli/homelab-k8s,
+# phase 5a): files an app keeps outside a database. Mirrored like the Docker
+# volumes to latest/k3s-volumes/<namespace>_<pvc>/. The host path comes from
+# the PV, so a recreated PVC is followed. A listed PVC that doesn't exist is
+# a failure (the app's data would silently stop being backed up).
+K3S_VOLUMES=(
+    "ntfy/ntfy-data"                 # ntfy users, access rules, tokens (user.db), message cache
+    "deptrack/deptrack-data"         # Dependency-Track KEK keyset (decrypts the secrets in its DB)
+)
+backup_k3s_volumes() {
+    log "Backing up k3s volumes..."
+    local dest_root="${BACKUP_ROOT}/latest/k3s-volumes" item ns pvc pv path rc
+    for item in "${K3S_VOLUMES[@]}"; do
+        ns="${item%%/*}"; pvc="${item#*/}"
+        pv=$("${KUBECTL[@]}" -n "$ns" get pvc "$pvc" -o jsonpath='{.spec.volumeName}' 2>/dev/null) || pv=""
+        path=""
+        [[ -z "$pv" ]] || path=$("${KUBECTL[@]}" get pv "$pv" -o jsonpath='{.spec.hostPath.path}{.spec.local.path}' 2>/dev/null) || path=""
+        if [[ -z "$path" ]]; then
+            record_failure "k3s volume ${ns}/${pvc}: PVC or its host path not found"
+            continue
+        fi
+        if [[ "$DRY_RUN" == true ]]; then
+            echo "  Would mirror ${path}/ to ${dest_root}/${ns}_${pvc}/"
+            continue
+        fi
+        mkdir -p "${dest_root}/${ns}_${pvc}"
+        # Same leading args as backup_docker_volumes: the NOPASSWD rule in
+        # /etc/sudoers.d/backup matches `/usr/bin/rsync -aL --delete *`.
+        rc=0
+        safe_rsync sudo rsync -aL --delete --safe-links "${path}/" "${dest_root}/${ns}_${pvc}/" 2>&1 || rc=$?
+        if [[ $rc -ne 0 && $rc -ne 24 ]]; then
+            record_failure "k3s volume ${ns}/${pvc} (rsync exit ${rc})"
+        else
+            log "  ${ns}/${pvc}: mirrored"
+        fi
+    done
+    success "k3s volumes backed up: ${dest_root}"
+}
+
 # Backup Docker volumes
 backup_docker_volumes() {
     log "Backing up Docker volumes..."
@@ -380,6 +396,9 @@ backup_docker_volumes() {
         "83rr-poweredge_energy_monitor_data"
         "83rr-poweredge_asa_server_files"
         "83rr-poweredge_uptime_kuma_data"       # monitors, notifications, status page (SQLite)
+        # ntfy and Dependency-Track run in k3s since 2026-12-07 (live data:
+        # backup_k3s_volumes); these two Compose volumes are the rollback copies
+        # as of the cutover.
         "83rr-poweredge_ntfy_data"              # ntfy users, access rules, tokens (user.db)
         "83rr-poweredge_deptrack_data"          # Dependency-Track KEK keyset (decrypts DB secrets) + file storage
         "83rr-poweredge_homelab_mcp_data"       # homelab-mcp OAuth proxy store (clients, refresh tokens; JSON files, no SQLite)
@@ -803,6 +822,7 @@ main() {
     backup_seafile_data  || record_failure "Seafile data"
     backup_ai_context
     backup_k3s_pg_dumps
+    backup_k3s_volumes
     backup_docker_volumes
 
     # Create daily snapshot

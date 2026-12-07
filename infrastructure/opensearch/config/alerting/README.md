@@ -109,12 +109,14 @@ the other containers and misses their start events, so the restart gate
 
 ### ntfy push (current, since 2026-10-31)
 
-OpenSearch and Uptime Kuma both alert through the self-hosted ntfy service
-(`ntfy` in `docker-compose.yml`, config `infrastructure/ntfy/server.yml`),
+OpenSearch and Uptime Kuma both alert through the self-hosted ntfy service,
 public at `https://ntfy.markcheli.com` so phones can subscribe. Everything
-publishes to topic **`homelab`**.
+publishes to topic **`homelab`**. Since 2026-12-07 ntfy runs in k3s
+(MCheli/homelab-k8s `apps/ntfy`, config `apps/ntfy/server.yml` there); Docker
+publishers reach it at `http://192.168.1.179:30105` (the NodePort). The Compose
+service and `infrastructure/ntfy/server.yml` are kept for rollback only.
 
-Auth is deny-all; users and tokens live in `user.db` in the `ntfy_data` volume:
+Auth is deny-all; users and tokens live in `user.db` on the `ntfy-data` PVC:
 
 | User | Access | Used by |
 |---|---|---|
@@ -123,22 +125,22 @@ Auth is deny-all; users and tokens live in `user.db` in the `ntfy_data` volume:
 | `claude-reader` | read-only `homelab` | homelab-mcp's `alerts_recent` tool (claude.ai); its token is `NTFY_READ_TOKEN` in `.env` (since 2026-12-05; rotation in `infrastructure/homelab-mcp/README.md`) |
 
 ```bash
-docker exec ntfy ntfy user list                 # users + access
-docker exec -it ntfy ntfy user add mark         # prompts for a password
-docker exec ntfy ntfy access mark homelab ro
-docker exec ntfy ntfy token list alerts         # rotate: token add / token remove, then update .env and re-run both wire steps
+kubectl -n ntfy exec deploy/ntfy -- ntfy user list          # users + access
+kubectl -n ntfy exec -it deploy/ntfy -- ntfy user add mark   # prompts for a password
+kubectl -n ntfy exec deploy/ntfy -- ntfy access mark homelab ro
+kubectl -n ntfy exec deploy/ntfy -- ntfy token list alerts   # rotate: token add / token remove, then update .env and re-run both wire steps
 ```
 
 **OpenSearch:** `python3 infrastructure/opensearch/config/alerting/wire-ntfy.py`
-(re-runnable) creates/updates channel `ntfy-homelab` (webhook `http://ntfy/`
-on the infrastructure network, Bearer token read from `.env`) and rewrites any
+(re-runnable) creates/updates channel `ntfy-homelab` (webhook
+`http://192.168.1.179:30105/`, ntfy's NodePort, Bearer token read from `.env`) and rewrites any
 action still in the old email-webhook JSON into an ntfy JSON publish:
 `{"topic":"homelab","title":…,"message":…,"priority":…}`. Priority follows the
 trigger severity (1→5 … 5→1). `--dry-run` shows the plan; `--test` /
 `--test-only` fire a one-off monitor through the channel. (OpenSearch's own
 "Send test message" button can't work here: its body isn't ntfy JSON.)
 
-**Uptime Kuma:** notification "ntfy → homelab" (type ntfy, server `http://ntfy`,
+**Uptime Kuma:** notification "ntfy → homelab" (type ntfy, server `http://192.168.1.179:30105`,
 access-token auth), linked to every monitor and set as the default for new monitors. `infrastructure/ntfy/kuma-ntfy.js`
 does this from inside the container (`wire`, token on stdin) and sends a test
 through Kuma's own ntfy provider (`test`).
@@ -293,6 +295,15 @@ it has its own `container-crash-loop` trigger. (Bucket-level monitors were tried
 the bucket key, not the per-bucket numbers.) Exit codes: 137 = SIGKILL
 (OOM-kill or `docker kill`), 143 = SIGTERM (`docker stop`), 0 = clean exit,
 -1 = not recorded.
+
+Containers excluded by name: the demos' nightly reseed restarts, watchtower,
+uptime-kuma, and the Compose services of apps that moved to k3s (ntfy,
+house-transcriber, deptrack-*, since 2026-12-07): stopping them at the cutover
+is intended, and stopping them did page twice (ntfy, house-transcriber) before
+this list existed. In k3s, pod crashes and restarts alert through the Grafana
+rules `hl-pod-restarting` / `hl-pod-not-ready`. Add each app's containers here
+before its cutover. (A rolled-back container is then not watched by this
+monitor; Kuma still probes its URL.)
 
 **healthcheck:true** is set by the ingest pipeline only for a health path plus
 one of: an Uptime Kuma UA (no XFF, or XFF starting with our own `173.48.155.66`:

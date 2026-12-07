@@ -2,7 +2,8 @@
 # =============================================================================
 # deptrack-setup.sh — first-boot + idempotent configuration of Dependency-Track
 # =============================================================================
-# Run on the server after `docker compose ... up -d deptrack-*` is healthy.
+# Run on the server once Dependency-Track is up (k3s since 2026-12-07; the
+# Compose containers only after a rollback).
 # Every step checks current state first, so re-running is safe.
 #
 #   scripts/deptrack-setup.sh init-admin
@@ -109,8 +110,9 @@ chmod 700 "$WORK"
 if [[ -z "${DT_URL:-}" ]]; then
     ip=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{"\n"}}{{end}}' deptrack-apiserver 2>/dev/null \
         | awk '$1 ~ /(^|_)infrastructure$/ && $2 != "" {print $2; exit}') || true
-    [[ -n "${ip:-}" ]] || die "deptrack-apiserver is not running"
-    DT_URL="http://${ip}:8080"
+    # In k3s since 2026-12-07: the API NodePort; the container only after a rollback.
+    DT_URL="${ip:+http://${ip}:8080}"
+    DT_URL="${DT_URL:-http://192.168.1.179:30107}"
 fi
 DT_URL="${DT_URL%/}"
 
@@ -255,7 +257,9 @@ rule = {
     "uuid": uuid, "scope": "PORTFOLIO", "level": "INFORMATIONAL",
     "enabled": enabled == "true", "logSuccessfulPublish": True, "notifyChildren": True,
     # authHeaderValue is a secret *reference* (x-secret-ref): the secret's name.
-    "publisherConfig": json.dumps({"destinationUrl": "http://ntfy/",
+    # ntfy in k3s, reached in-cluster (allowed by DT_OUTBOUND_ALLOWED_DESTINATIONS
+    # in MCheli/homelab-k8s apps/deptrack/apiserver.yaml).
+    "publisherConfig": json.dumps({"destinationUrl": "http://ntfy.ntfy.svc.cluster.local/",
                                    "authHeaderName": "Authorization",
                                    "authHeaderValue": secret}),
 }
@@ -495,7 +499,7 @@ EOF
         fi
     fi
     write_rule push "$rule_uuid" "$enabled"
-    log "push rule '${RULE_NAME}' -> http://ntfy/ (topic homelab), POLICY_VIOLATION of '${POLICY_NAME}', enabled=${enabled}"
+    log "push rule '${RULE_NAME}' -> http://ntfy.ntfy.svc.cluster.local/ (topic homelab), POLICY_VIOLATION of '${POLICY_NAME}', enabled=${enabled}"
 
     # 6. Weekly digest (scheduled rule; DT creates these disabled)
     code=$(api GET /api/v1/notification/rule)
@@ -533,9 +537,11 @@ test_alert() {
     expect "send digest rule test notification" "$code" 200
     log "test notifications dispatched (push + digest); checking ntfy's cache..."
     sleep 10
-    docker cp -q ntfy:/var/lib/ntfy/cache.db "${WORK}/cache.db" || die "cannot read ntfy cache"
-    # If the cache runs in WAL mode, the newest messages are still in the -wal file.
-    docker cp -q ntfy:/var/lib/ntfy/cache.db-wal "${WORK}/cache.db-wal" 2>/dev/null || true
+    # ntfy runs in k3s (MCheli/homelab-k8s apps/ntfy). If the cache runs in WAL
+    # mode, the newest messages are still in the -wal file.
+    kubectl -n ntfy exec deploy/ntfy -- cat /var/lib/ntfy/cache.db > "${WORK}/cache.db" || die "cannot read ntfy cache"
+    kubectl -n ntfy exec deploy/ntfy -- cat /var/lib/ntfy/cache.db-wal > "${WORK}/cache.db-wal" 2>/dev/null \
+        || rm -f "${WORK}/cache.db-wal"
     python3 - "${WORK}/cache.db" "$start" <<'EOF'
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])

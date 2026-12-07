@@ -14,7 +14,7 @@ repo; this page is the map.
 | **Grafana** | 7 provisioned dashboards, Prometheus alert rules | `infrastructure/monitoring/grafana/provisioning/` | <https://dashboard.ops.markcheli.com> |
 | **Uptime Kuma** | external up/down probes and the public status page | `scripts/setup_uptime_kuma.py` | <https://status.markcheli.com> |
 | **Dependency-Track** | CVEs in every running container's SBOM | `docs/dependency-track.md` | <https://deptrack.ops.markcheli.com> |
-| **ntfy** | where every alert ends up (topic `homelab`) | `infrastructure/ntfy/server.yml` | <https://ntfy.markcheli.com> |
+| **ntfy** | where every alert ends up (topic `homelab`); in k3s since 2026-12-07 | MCheli/homelab-k8s `apps/ntfy/server.yml` | <https://ntfy.markcheli.com> |
 
 The `*.ops` hostnames are LAN-only (nginx allowlist, see `CLAUDE.md`).
 
@@ -193,8 +193,19 @@ topic `homelab`, deny-all auth) to Mark's phone. Publishers use the write-only
 reads with the read-only `mark` user (1Password Agents / "ntfy phone user"). ntfy setup,
 users and token rotation: `infrastructure/opensearch/config/alerting/README.md`.
 
+**Where ntfy runs** (since 2026-12-07): in k3s (MCheli/homelab-k8s `apps/ntfy`,
+NodePort 30105; its `server.yml` is a ConfigMap there, `user.db`/`cache.db` on the
+`ntfy-data` PVC). Every publisher on the Docker side posts to
+`http://192.168.1.179:30105` (no internet hop): the Grafana contact points, the
+OpenSearch channel `ntfy-homelab`, Uptime Kuma's notification, Watchtower, homelab-mcp,
+and the host scripts (`cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, with
+`https://ntfy.markcheli.com` as their fallback). Dependency-Track (in k3s too) uses
+`http://ntfy.ntfy.svc.cluster.local/`; NUT and flask-api use the public URL. The old
+Docker name `http://ntfy` no longer resolves. User and ACL admin:
+`kubectl -n ntfy exec deploy/ntfy -- ntfy user|access|token ...`.
+
 **Claude reads the same alerts** (since 2026-12-05): homelab-mcp's read-only
-`alerts_recent` tool polls `http://ntfy/homelab/json?poll=1` over the Docker network
+`alerts_recent` tool polls `http://192.168.1.179:30105/homelab/json?poll=1` (ntfy's NodePort)
 as the ntfy user `claude-reader` (read-only on `homelab` only; token `NTFY_READ_TOKEN`
 in `.env`, copy in 1Password Agents / "ntfy claude-reader token"), so a claude.ai chat
 can list the last 72 hours of pushes, filtered by priority, text or `deploy-noise`.

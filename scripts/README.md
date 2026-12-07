@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (`sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (k3s phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -21,9 +21,9 @@ Main testing script that validates all infrastructure components. Should be run 
 **Tests Performed:**
 - DNS resolution for every public and `*.ops` hostname; `*.ops` records must point at `LOCAL_IP` (.env)
 - Docker container status for all compose services (+ `healthy` where a healthcheck exists)
-- k3s (since 2026-12-07; run it on the server, needs `kubectl`): each moved app's Deployment ready (personal-website, flask-api, tasks-demo, cookbook-demo, tallied-demo), each CloudNativePG cluster "Cluster in healthy state", every Argo CD Application Synced + Healthy
+- k3s (since 2026-12-07; run it on the server, needs `kubectl`): each moved app's Deployment(s) ready (personal-website, flask-api, tasks-demo, cookbook-demo, tallied-demo, ntfy, house-transcriber, deptrack-apiserver + deptrack-frontend), each CloudNativePG cluster "Cluster in healthy state", every Argo CD Application Synced + Healthy
 - OpenSearch cluster health, log indices, today's log ingestion
-- SSL certificate validation, HTTP status, expected content and response time for public services (website, flask, cookbook, plex, seafile + `/notification/ping`, home assistant, tallied/tasks `/api/health`, uptime-kuma status page) and LAN services (grafana, daily-report, energy-monitor, openclaw)
+- SSL certificate validation, HTTP status, expected content and response time for public services (website, flask, cookbook, plex, seafile + `/notification/ping`, home assistant, tallied/tasks `/api/health`, ntfy `/v1/health`, uptime-kuma status page) and LAN services (grafana, daily-report, energy-monitor, openclaw, Dependency-Track `/api/version`)
 - nginx basic-auth gate (`auth_basic "Ops Services"`) on logs/opensearch/prometheus/cadvisor `.ops` vhosts: without credentials, PASS only on a genuine nginx `401` + `WWW-Authenticate: Basic realm="Ops Services"` (labelled "Auth-gated"); set `OPS_BASIC_AUTH_USER` / `OPS_BASIC_AUTH_PASSWORD` in `.env` to test the upstreams end-to-end (expects 200 + content)
 - Minecraft server TCP connection
 - Backups: NAS mounted at `/mnt/nas` (WARN) and last `backup-heartbeat` from `backup.sh` in OpenSearch within 26h (FAIL otherwise)
@@ -327,7 +327,8 @@ Sends one test alert through OpenSearch alerting (a one-off monitor run via
 `infrastructure/opensearch/config/alerting/wire-ntfy.py --test-only`, the same
 path a real alert takes) and one through Uptime Kuma's own ntfy provider
 (`infrastructure/ntfy/kuma-ntfy.js test`), then checks that both landed in
-ntfy's message cache (topic `homelab`). Prints `ALERT TEST OK` / `ALERT TEST
+ntfy's message cache (topic `homelab`; read from the ntfy pod in k3s with
+`kubectl exec`, cache.db plus its WAL). Prints `ALERT TEST OK` / `ALERT TEST
 FAILED` and exits non-zero on failure. Reads no secrets itself. Each run sends
 two pushes to Mark's phone.
 
@@ -379,7 +380,9 @@ needs `PORTFOLIO_MANAGEMENT`, else it warns and continues). A re-run finishes
 a half-done migration. After each full run it appends DT's current portfolio totals to
 `logs/deptrack-metrics.jsonl` and writes `logs/textfile/deptrack.prom` for
 node-exporter's textfile collector (Grafana "Dependency-Track trend").
-Talks to `deptrack-apiserver` on the docker bridge (no nginx), reads
+Talks to the Dependency-Track API without nginx: its k3s NodePort
+`http://192.168.1.179:30107` since 2026-12-07 (the Compose container on the
+docker bridge only after a rollback; `DT_URL` overrides), reads
 `DT_API_KEY` / `DT_TRIAGE_API_KEY` / `NTFY_PUBLISH_TOKEN` from `.env`, logs to
 `logs/sbom-scan.log`, sends one ntfy push (topic `homelab`) on failure, one when analyses need review and one listing suppressions carried to a newer build (each also logged).
 No sudo; needs the docker group.
@@ -461,7 +464,10 @@ place), adds the weekly digest (scheduled `NEW_VULNERABILITIES_SUMMARY` rule,
 Saturdays 13:00 UTC), and creates team `sbom-scanner` with an API key written
 to `.env` as `DT_API_KEY`. `triage-key` creates team `triage`
 (VIEW_PORTFOLIO, VIEW_VULNERABILITY, VULNERABILITY_ANALYSIS) and writes its
-key to `.env` as `DT_TRIAGE_API_KEY`. Every step checks state first;
+key to `.env` as `DT_TRIAGE_API_KEY`. Since the k3s move (2026-12-07) it
+talks to the API NodePort `http://192.168.1.179:30107`, the rules post to
+`http://ntfy.ntfy.svc.cluster.local/`, and `test-alert` reads ntfy's cache from
+its pod. Every step checks state first;
 re-running is safe.
 
 **Usage:**
@@ -682,7 +688,7 @@ python3 scripts/test_ha_auto_update.py   # unit tests
 **Language:** Bash (+ a python3 one-liner for the JSON body)
 
 **Description:**
-Every line of the server's crontab runs through it. Runs the command directly (no eval) and exits with its exit code. First failure after a success: one push to topic `homelab`, priority 4, "cron job failed: NAME" (exit code, duration, host). Further failures stay quiet (state file `logs/cron-notify/NAME.failed`) until the next success sends one priority-2 "recovered". Every run also writes `logs/textfile/cron-NAME.prom` (`homelab_cron_last_run_timestamp_seconds`, `homelab_cron_last_exit_code`, `homelab_cron_last_success_timestamp_seconds`, label `job`) for the Grafana rule "Backup not succeeded in 26 h". Token: `NTFY_PUBLISH_TOKEN` from `.env`, sent in a header file (never argv or log); posts to the ntfy container's IP, falls back to the public URL. A failed push never changes the exit code.
+Every line of the server's crontab runs through it. Runs the command directly (no eval) and exits with its exit code. First failure after a success: one push to topic `homelab`, priority 4, "cron job failed: NAME" (exit code, duration, host). Further failures stay quiet (state file `logs/cron-notify/NAME.failed`) until the next success sends one priority-2 "recovered". Every run also writes `logs/textfile/cron-NAME.prom` (`homelab_cron_last_run_timestamp_seconds`, `homelab_cron_last_exit_code`, `homelab_cron_last_success_timestamp_seconds`, label `job`) for the Grafana rule "Backup not succeeded in 26 h". Token: `NTFY_PUBLISH_TOKEN` from `.env`, sent in a header file (never argv or log); posts to ntfy's k3s NodePort `http://192.168.1.179:30105/` (since 2026-12-07; before that the ntfy container's IP), falls back to the public URL. A failed push never changes the exit code.
 
 **Usage:**
 ```bash
@@ -727,7 +733,7 @@ scripts/emit_alert_metrics.sh && command cat logs/textfile/homelab-alerts.prom
 **Language:** Bash
 
 **Description:**
-Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/data/ai-context` (notes + RAW vaults with git history) and the listed Docker volumes into `latest/`, copies basic-memory's SQLite index with the SQLite backup API (`latest/ai-context-db/memory.db.gz`), hardlinks daily/weekly/monthly snapshots, prunes by the retention policy and, only if nothing failed, emits the `backup-heartbeat` doc to OpenSearch (its absence alerts). Since 2026-12-07 it also mirrors `/data/k3s-pg-dumps/` (the nightly `pg_dump` of each k3s CloudNativePG database, written at 01:30 UTC by a CronJob per app) to `latest/k3s-pg-dumps/`, and counts a namespace whose newest dump is 26 h or older as a failure (no heartbeat). Also since 2026-12-07 it writes `databases/tallied_globals_<ts>.sql.gz` (`pg_dumpall --globals-only` of `tallied-db`, the roles `pg_dump` leaves out; restore it before the Tallied dump). Full details and restore steps: `docs/BACKUP_RESTORE.md`.
+Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/data/ai-context` (notes + RAW vaults with git history) and the listed Docker volumes into `latest/`, copies basic-memory's SQLite index with the SQLite backup API (`latest/ai-context-db/memory.db.gz`), hardlinks daily/weekly/monthly snapshots, prunes by the retention policy and, only if nothing failed, emits the `backup-heartbeat` doc to OpenSearch (its absence alerts). Since 2026-12-07 it also mirrors `/data/k3s-pg-dumps/` (the nightly `pg_dump` of each k3s CloudNativePG database, written at 01:30 UTC by a CronJob per app) to `latest/k3s-pg-dumps/`, and counts a namespace whose newest dump is 26 h or older as a failure (no heartbeat). Also since 2026-12-07 it writes `databases/tallied_globals_<ts>.sql.gz` (`pg_dumpall --globals-only` of `tallied-db`, the roles `pg_dump` leaves out; restore it before the Tallied dump). Since phase 5a (2026-12-07) `backup_k3s_volumes` mirrors the k3s PVCs listed in `K3S_VOLUMES` (ntfy `ntfy-data`, deptrack `deptrack-data`; host path looked up from the PV) to `latest/k3s-volumes/<ns>_<pvc>/`, a missing one counting as a failure, and the Dependency-Track dump comes from whichever copy is live (Compose `deptrack-db` or the CNPG pod `deptrack/deptrack-db-1`). Full details and restore steps: `docs/BACKUP_RESTORE.md`.
 
 **Usage:**
 ```bash

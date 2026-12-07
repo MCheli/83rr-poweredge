@@ -11,13 +11,21 @@ image as the roll-back. Code, model choice and cleanup rules:
 
 | | |
 | --- | --- |
-| Image | `ghcr.io/mcheli/house-transcriber:latest` (private package, watchtower-managed) |
-| Compose | service `house-transcriber`, profile `transcriber`, runs as `1000:1000` (the deploy user, owner of the vault) |
-| Network | `infrastructure`; outbound to Protect (192.168.1.108:443/7441) and HA (192.168.1.121:8123). Seafile only in roll-back mode |
+| Image | `ghcr.io/mcheli/house-transcriber:latest` (private package); Argo CD Image Updater deploys new digests |
+| Runs in | **k3s since 2026-12-07**: MCheli/homelab-k8s `apps/house-transcriber`, namespace `house-transcriber`, uid/gid `1000:1000` (the deploy user, owner of the vault), read-only root, Recreate strategy (never two writers) |
+| Compose | service `house-transcriber`, profile `legacy-k8s-moved`: rollback only |
+| Network | outbound only (NetworkPolicy): Protect (192.168.1.108:443/7441), HA (192.168.1.121:8123), DNS, HTTPS to the internet (Hugging Face, only for a missing model). No ingress |
 | Ports / nginx | **none** (the R630 is internet-facing; this must stay outbound-only) |
-| Limits | 6 CPUs, 6 GB (4 GB until 2026-12-04, when the working set was 3.3–3.5 GiB); `HT_CPU_THREADS=6` |
-| State | `house_transcriber_models` volume (Whisper weights only) and the `/output` bind mount (transcript files). No audio is ever written |
-| Logs | counts, room names, errors. Never transcript text (Fluent Bit ships them to OpenSearch) |
+| Limits | CPU limit 6, memory 6 GiB (4 GB until 2026-12-04, when the working set was 3.3–3.5 GiB); `HT_CPU_THREADS=6` |
+| State | PVC `house-transcriber-models` (Whisper weights only, copied from the old `house_transcriber_models` volume, which is kept) and the hostPath `/data/ai-context/raw/house-transcripts` at `/output` (transcript files). No audio is ever written |
+| Secrets | `house-transcriber-env` (keys `HA_TOKEN`, `PROTECT_API_KEY`) created on the server from the `.env` values below (homelab-k8s `docs/app-pattern.md` "Secrets") |
+| Logs | counts, room names, errors. Never transcript text (Fluent Bit ships them to OpenSearch, `container_name: house-transcriber`). `make k8s-logs a=house-transcriber` |
+
+**Rollback to Compose**: first set `replicas: 0` in homelab-k8s
+`apps/house-transcriber/deployment.yaml` and wait for the pod to go (two instances would
+append every line twice), then `make k8s-rollback a=house-transcriber` (it refuses while the
+pod is scaled up). The weights volume is still there. The Deploy section below is the Compose
+procedure; it applies only to a rollback.
 
 ## Rules that must not change
 

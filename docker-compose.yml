@@ -1250,8 +1250,18 @@ services:
   # Images are pinned by digest and NOT watchtower-managed: bump deliberately
   # (schema migrations are one-way, back up deptrack-db first).
   # Docs + first boot: docs/dependency-track.md
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/deptrack: CloudNativePG
+  # deptrack-db on Postgres 17, KEK keyset on the deptrack-data PVC, NodePorts
+  # 30106 frontend / 30107 API). Kept for rollback only, with the data as of
+  # the cutover: `docker compose -f docker-compose.yml -f docker-compose.prod.yml
+  # --profile legacy-k8s-moved up -d deptrack-db deptrack-apiserver deptrack-frontend`,
+  # point $deptrack_*_backend in nginx back to the containers, and set the two
+  # ntfy rules' destinationUrl back to http://ntfy... (ntfy is in k3s too:
+  # use http://192.168.1.179:30105/ and add 192.168.1.179 to
+  # DT_OUTBOUND_ALLOWED_DESTINATIONS).
   # ═════════════════════════════════════════════════════════════════════════════
   deptrack-db:
+    profiles: ["legacy-k8s-moved"]
     # 17.12: 2026-11-14 (PostgreSQL 12 Nov security release; minor, same data dir).
     # Digest refreshed 2026-11-21 (upstream rebuild 2026-11-19, same 17.12).
     image: postgres:17.12-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
@@ -1273,6 +1283,7 @@ services:
       retries: 5
 
   deptrack-apiserver:
+    profiles: ["legacy-k8s-moved"]
     # 5.2.2 (2026-11-21): patch release, keep frontend on the same version.
     image: ghcr.io/dependencytrack/apiserver:5.2.2@sha256:cd5bed12ff30fd36980dbee2d6c3b177c37b99c63b60f5a5b15fbca0b31d0f38
     container_name: deptrack-apiserver
@@ -1313,6 +1324,7 @@ services:
       start_period: 180s
 
   deptrack-frontend:
+    profiles: ["legacy-k8s-moved"]
     # 5.2.2: nginx-unprivileged 1.31.9 base (the 18 Nov nginx security release).
     image: ghcr.io/dependencytrack/frontend:5.2.2@sha256:fd15b6cdc38692518a703eab0ed2867fa34e1276034cbe00773c61a9975cf719
     container_name: deptrack-frontend
@@ -1532,15 +1544,19 @@ services:
   # text. CPU-capped so Plex/Seafile/OpenSearch keep their headroom. Profile
   # "transcriber": starts only once COMPOSE_PROFILES includes it.
   # Docs: docs/house-transcriber.md
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/house-transcriber: same
+  # hostPath output folder, weights copied to a PVC, outbound-only
+  # NetworkPolicy, Argo CD Image Updater instead of Watchtower). Kept for
+  # rollback only, never alongside the pod (both would append every line):
+  # scale the k8s Deployment to 0 in git first, then `docker compose -f
+  # docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d house-transcriber`.
   # ═════════════════════════════════════════════════════════════════════════════
   house-transcriber:
-    profiles: ["transcriber"]
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/house-transcriber:latest
     container_name: house-transcriber
     restart: unless-stopped
     logging: *default-logging
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     # The deploy user (owner of /data/ai-context), so the transcript files belong to
     # the vault like everything else there. The models volume was chowned to
     # 1000:1000 once at the cut-over (docs/house-transcriber.md, Deploy).

@@ -16,8 +16,13 @@ The server runs two stacks side by side:
 | tasks-demo + its Postgres (CloudNativePG) | https://tasks-demo.markcheli.com | 30102 | 2026-12-07 |
 | cookbook-demo + its Postgres (CloudNativePG) | https://cookbook-demo.markcheli.com | 30103 | 2026-12-07 |
 | tallied-demo + its Postgres (CloudNativePG) | https://money-demo.markcheli.com | 30104 | 2026-12-07 |
+| ntfy (homelab alerts to the phone) | https://ntfy.markcheli.com | 30105 | 2026-12-07 |
+| house-transcriber (camera speech → AI Context RAW vault; outbound only) | - | - | 2026-12-07 |
+| Dependency-Track + its Postgres 17 (CloudNativePG) | https://deptrack.ops.markcheli.com (LAN) | 30106 UI, 30107 API | 2026-12-07 |
 
-NGINX (still Docker) proxies each moved app to `http://192.168.1.179:<NodePort>`. Argo CD Image Updater replaces Watchtower for them. Their databases run on the CloudNativePG operator, dumped nightly to `/data/k3s-pg-dumps` and copied to the NAS by `scripts/backup.sh`. kube-state-metrics (NodePort 30910) feeds Prometheus, so pod restarts and pods that aren't Ready alert through Grafana to ntfy. Every moved app's Compose service is kept, stopped, under the profile `legacy-k8s-moved` for rollback. How to run kubectl, deploy and roll back: [Kubernetes (k3s)](#kubernetes-k3s) below; manifests, app pattern and the database move procedure live in MCheli/homelab-k8s.
+Uptime Kuma stays in Compose for now: most of its internal monitors probe Docker service names, which a pod can't reach.
+
+NGINX (still Docker) proxies each moved app to `http://192.168.1.179:<NodePort>`; Docker containers and host scripts reach ntfy the same way (`http://192.168.1.179:30105`). Argo CD Image Updater replaces Watchtower for the `ghcr.io/mcheli/*` images (ntfy and Dependency-Track stay digest-pinned and are bumped by hand, as before). App files on k3s volumes (ntfy's user database, Dependency-Track's key set) are mirrored to the NAS by `scripts/backup.sh` too. Their databases run on the CloudNativePG operator, dumped nightly to `/data/k3s-pg-dumps` and copied to the NAS by `scripts/backup.sh`. kube-state-metrics (NodePort 30910) feeds Prometheus, so pod restarts and pods that aren't Ready alert through Grafana to ntfy. Every moved app's Compose service is kept, stopped, under the profile `legacy-k8s-moved` for rollback. How to run kubectl, deploy and roll back: [Kubernetes (k3s)](#kubernetes-k3s) below; manifests, app pattern and the database move procedure live in MCheli/homelab-k8s.
 
 ## Project Structure
 
