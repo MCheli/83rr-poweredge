@@ -205,7 +205,8 @@ class InfrastructureHealthTest:
             'opensearch-dashboards': {'status': 'running', 'health': 'healthy'},
             'fluent-bit': {'status': 'running', 'health': None},
             'flask-api': {'status': 'running', 'health': 'healthy'},
-            'personal-website': {'status': 'running', 'health': 'healthy'},
+            # personal-website runs in k3s since 2026-12-07
+            # (MCheli/homelab-k8s); its public URL above still covers it.
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
             'cookbook-demo': {'status': 'running', 'health': 'healthy'},

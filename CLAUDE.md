@@ -131,7 +131,7 @@ Pull requests are merged with the approved helper on the Mac mini, `~/.local/bin
 The main stack is `docker-compose.yml` + `docker-compose.prod.yml`; entries 27 and 31 have standalone compose files. Images marked digest-pinned are not watchtower-managed and are bumped deliberately; the `ghcr.io/mcheli/*` app images carry the Watchtower label and update themselves.
 
 1. **nginx** - Reverse proxy and SSL termination, built from `infrastructure/nginx` (image `ghcr.io/mcheli/nginx`). `conf.d/` and `certs/` are bind-mounted (config edits need only `nginx -t` + reload); `nginx.conf` (log format) is baked into the image and needs a rebuild. On the `infrastructure`, `demo-proxy` and `openclaw_nginx-openclaw` networks.
-2. **personal-website** - Nuxt.js personal portfolio (image from ghcr.io/mcheli/personal-website)
+2. **personal-website** - Nuxt.js personal portfolio (image from ghcr.io/mcheli/personal-website). **Runs in k3s since 2026-12-07** (private repo MCheli/homelab-k8s, `apps/personal-website`, NodePort 30100; Argo CD Image Updater deploys new images, not Watchtower). nginx proxies to `192.168.1.179:30100`; the Compose service is kept under profile `legacy-k8s-moved` for rollback only.
 3. **cookbook** / **cookbook-db** - Cookbook app (FastAPI + Vue, image from ghcr.io/mcheli/cookbook, port 8000): public recipes, Google sign-in for anyone, weekly lists, Whole Foods cart, AI on each user's own Anthropic key (no server AI key). **cookbook-demo** / **cookbook-demo-db**: the read-only public demo (Claudius Banks seed, internal network for its DB, reached by nginx over `demo-proxy` and not on `infrastructure`, explicit env only; cron restarts it nightly). Deploy with checks: `scripts/cookbook-deploy.sh`
 4. **flask-api** - Python Flask REST API (image from ghcr.io/mcheli/flask-api)
 5. **minecraft** - Minecraft Java Edition server (Paper, `itzg/minecraft-server`, digest-pinned), port 25565 straight to the host (not proxied). The world is in the `minecraft_data_local` volume.
@@ -143,7 +143,7 @@ The main stack is `docker-compose.yml` + `docker-compose.prod.yml`; entries 27 a
 11. **grafana** - Metrics dashboards (7 provisioned dashboards) and the Prometheus alert rules that push to ntfy (`infrastructure/monitoring/grafana/provisioning/`)
 12. **prometheus** - Metrics collection and storage (30-day retention)
 13. **cadvisor** - Container resource monitoring
-14. **fluent-bit** - Log shipper: Docker logs, Docker events and the Plex, Seafile and fail2ban log files → OpenSearch
+14. **fluent-bit** - Log shipper: Docker logs, Docker events, k3s pod logs (`/var/log/containers`, kube-system excluded; `container_name` = k8s container name, plus `k8s_namespace`/`k8s_pod`, `source: k8s`) and the Plex, Seafile and fail2ban log files → OpenSearch
 15. **node-exporter** - Host system metrics (CPU, memory, disk) plus textfile metrics written by cron scripts (`logs/textfile/`)
 16. **nginx-exporter** - NGINX metrics for Prometheus
 17. **tallied** / **tallied-scheduler** - Personal finance dashboard (image from ghcr.io/mcheli/tallied); the scheduler is the same image running background jobs.
