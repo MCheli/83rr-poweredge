@@ -108,6 +108,10 @@ energy.ops.markcheli.com/ 200"
 edge_check() {  # port
     local port=${1:-443} fail=0 hp want got
     while read -r hp want; do
+        # Through the staging NodePort the host arrives as 10.42.0.1, which
+        # every *.ops allow list refuses (403) by construction; those are
+        # compared from the LAN (k8s-edge-parity.sh) and checked on 443 after.
+        case "$port:$hp" in 443:*) ;; *.ops.markcheli.com/*) continue ;; esac
         got=$(curl -sk -o /dev/null -w '%{http_code}' -m 15 --resolve "${hp%%/*}:$port:$NODE" "https://${hp%%/*}:$port/${hp#*/}")
         if [ "$got" = "$want" ]; then log "  $hp $got"; else log "  $hp $got (want $want)"; fail=1; fi
     done <<< "$EDGE_CHECKS"
