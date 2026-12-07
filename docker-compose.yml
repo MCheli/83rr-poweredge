@@ -10,8 +10,8 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
-# The five PostgreSQL 16 databases (tallied, tallied-demo, tasks, tasks-demo,
-# energy-monitor) share this pin. Minor bumps within 16.x keep the data
+# The PostgreSQL 16 databases in Compose (tallied, tasks, cookbook, energy-monitor;
+# the demo DBs, now in k3s on CloudNativePG, keep it for rollback) share this pin. Minor bumps within 16.x keep the data
 # directory (no dump/restore); read the "Migration to Version 16.N" section of
 # the release notes first. 16.15: 2026-11-01 (was floating 16-alpine = 16.10).
 # 16.16: 2026-11-14 (PostgreSQL 12 Nov security release); digest refreshed
@@ -153,7 +153,15 @@ services:
   # database holding only the made-up Claudius Banks seed (rebuilt on every start; cron restarts it
   # nightly). Never give it env_file: .env or the production database: startup refuses Google,
   # owner and test-user settings and any database with real users.
+  #
+  # Moved to k3s 2026-12-07 with its database (MCheli/homelab-k8s apps/cookbook-demo:
+  # CloudNativePG cluster cookbook-demo-db, NodePort 30103; restore-test log in docs/postgres.md
+  # there). Both services are kept for rollback only (stopped, volume cookbook_demo_db_data
+  # untouched). Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d cookbook-demo`
+  # and point $cookbook_demo_backend in nginx back to http://cookbook-demo:8000.
   cookbook-demo-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: cookbook-demo-db
     restart: unless-stopped
@@ -173,13 +181,12 @@ services:
       retries: 5
 
   cookbook-demo:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/cookbook:latest
     container_name: cookbook-demo
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
       cookbook-demo-db:
         condition: service_healthy
@@ -798,7 +805,16 @@ services:
   # database holding only the Claudius Banks seed; read-only, reseeded on every start (cron
   # restarts it nightly). Never give it env_file: .env or the production database: startup
   # refuses AI/Google secrets and any database with real users.
+  #
+  # Moved to k3s 2026-12-07 with its database (MCheli/homelab-k8s apps/tallied-demo:
+  # CloudNativePG cluster tallied-demo-db, NodePort 30104; the tallied_app and
+  # tallied_sql_runner_* roles came over in the restore; restore-test log in docs/postgres.md
+  # there). Both services are kept for rollback only (stopped, volume tallied_demo_db_data
+  # untouched). Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d tallied-demo`
+  # and point $tallied_demo_backend in nginx back to http://tallied-demo:8000.
   tallied-demo-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: tallied-demo-db
     restart: unless-stopped
@@ -818,13 +834,12 @@ services:
       retries: 5
 
   tallied-demo:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/tallied:latest
     container_name: tallied-demo
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
       tallied-demo-db:
         condition: service_healthy

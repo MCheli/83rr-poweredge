@@ -21,6 +21,7 @@ Main testing script that validates all infrastructure components. Should be run 
 **Tests Performed:**
 - DNS resolution for every public and `*.ops` hostname; `*.ops` records must point at `LOCAL_IP` (.env)
 - Docker container status for all compose services (+ `healthy` where a healthcheck exists)
+- k3s (since 2026-12-07; run it on the server, needs `kubectl`): each moved app's Deployment ready (personal-website, flask-api, tasks-demo, cookbook-demo, tallied-demo), each CloudNativePG cluster "Cluster in healthy state", every Argo CD Application Synced + Healthy
 - OpenSearch cluster health, log indices, today's log ingestion
 - SSL certificate validation, HTTP status, expected content and response time for public services (website, flask, cookbook, plex, seafile + `/notification/ping`, home assistant, tallied/tasks `/api/health`, uptime-kuma status page) and LAN services (grafana, daily-report, energy-monitor, openclaw)
 - nginx basic-auth gate (`auth_basic "Ops Services"`) on logs/opensearch/prometheus/cadvisor `.ops` vhosts: without credentials, PASS only on a genuine nginx `401` + `WWW-Authenticate: Basic realm="Ops Services"` (labelled "Auth-gated"); set `OPS_BASIC_AUTH_USER` / `OPS_BASIC_AUTH_PASSWORD` in `.env` to test the upstreams end-to-end (expects 200 + content)
@@ -726,7 +727,7 @@ scripts/emit_alert_metrics.sh && command cat logs/textfile/homelab-alerts.prom
 **Language:** Bash
 
 **Description:**
-Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/data/ai-context` (notes + RAW vaults with git history) and the listed Docker volumes into `latest/`, copies basic-memory's SQLite index with the SQLite backup API (`latest/ai-context-db/memory.db.gz`), hardlinks daily/weekly/monthly snapshots, prunes by the retention policy and, only if nothing failed, emits the `backup-heartbeat` doc to OpenSearch (its absence alerts). Full details and restore steps: `docs/BACKUP_RESTORE.md`.
+Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/data/ai-context` (notes + RAW vaults with git history) and the listed Docker volumes into `latest/`, copies basic-memory's SQLite index with the SQLite backup API (`latest/ai-context-db/memory.db.gz`), hardlinks daily/weekly/monthly snapshots, prunes by the retention policy and, only if nothing failed, emits the `backup-heartbeat` doc to OpenSearch (its absence alerts). Since 2026-12-07 it also mirrors `/data/k3s-pg-dumps/` (the nightly `pg_dump` of each k3s CloudNativePG database, written at 01:30 UTC by a CronJob per app) to `latest/k3s-pg-dumps/`, and counts a namespace whose newest dump is 26 h or older as a failure (no heartbeat). Full details and restore steps: `docs/BACKUP_RESTORE.md`.
 
 **Usage:**
 ```bash
