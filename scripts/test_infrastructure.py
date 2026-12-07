@@ -106,6 +106,13 @@ class InfrastructureHealthTest:
                 'expected_content': '"status"',
                 'description': 'Knowledge (notes vault reader) API health'
             },
+            'homelab-mcp': {
+                # k3s since 2026-12-07 (NodePort 30142). Every MCP call needs an
+                # OAuth token; the public OAuth metadata shows the app answers.
+                'url': 'https://mcp.markcheli.com/.well-known/oauth-authorization-server',
+                'expected_content': '"issuer"',
+                'description': 'homelab-mcp (claude.ai connector) OAuth metadata'
+            },
             'ntfy': {
                 # k3s since 2026-12-07 (NodePort 30105); the alert path to the phone.
                 'url': 'https://ntfy.markcheli.com/v1/health',
@@ -228,7 +235,8 @@ class InfrastructureHealthTest:
             # personal-website, flask-api and the three demos (tasks-demo,
             # cookbook-demo, tallied-demo, each with its CloudNativePG database)
             # run in k3s since 2026-12-07 (MCheli/homelab-k8s), as do ntfy,
-            # house-transcriber and Dependency-Track: see expected_k3s below;
+            # house-transcriber, Dependency-Track and the AI Context stack
+            # (basic-memory, Obsidian Sync, knowledge, homelab-mcp): see expected_k3s below;
             # their URLs above still cover them.
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
@@ -267,6 +275,12 @@ class InfrastructureHealthTest:
             'ntfy': {'deployment': 'ntfy', 'cnpg': None},
             'house-transcriber': {'deployment': 'house-transcriber', 'cnpg': None},
             'deptrack': {'deployment': ['deptrack-apiserver', 'deptrack-frontend'], 'cnpg': 'deptrack-db'},
+            # AI Context notes stack (phase 5b, 2026-12-07)
+            'basic-memory': {'deployment': 'basic-memory', 'cnpg': None},
+            'obsidian-sync-notes': {'deployment': 'obsidian-sync-notes', 'cnpg': None},
+            'obsidian-sync-raw': {'deployment': 'obsidian-sync-raw', 'cnpg': None},
+            'knowledge': {'deployment': 'knowledge', 'cnpg': None},
+            'homelab-mcp': {'deployment': 'homelab-mcp', 'cnpg': None},
         }
 
         self.results = []

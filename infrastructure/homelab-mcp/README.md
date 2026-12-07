@@ -210,24 +210,59 @@ needs a unique name, so a retry after a timeout can't start a second session.
   answers them (see Tools above); sending is only possible into chats that
   already exist, at most 10 an hour, audited on the mini. No message text is logged here; the ssh
   reply is parsed and handed straight back to the caller.
-- **Network:** no published ports. nginx proxies only the MCP and OAuth paths;
-  everything else on the host is a 404. Seafile (`http://seafile`) and
-  basic-memory (`http://basic-memory:8000/mcp`, which has no auth of its own)
-  are reached on the internal Docker network, never over the internet;
-  basic-memory gets no public URL or port of its own. Its LAN vhost
-  (`memory.ops.markcheli.com`) is limited to the Mac mini (192.168.1.161)
-  since basic-memory writes to the real vault; everything else reaches it
-  only through this connector's OAuth. ntfy (k3s, `http://192.168.1.179:30105`)
-  is reached with a token that can only read topic `homelab`.
-- **Container:** non-root, read-only root filesystem, all capabilities dropped,
-  `no-new-privileges`. State (OAuth client registrations, Fernet-encrypted
-  upstream tokens) lives in the `homelab_mcp_data` volume.
+- **Network:** runs in k3s since 2026-12-07 (NodePort 30142; nginx proxies
+  only the MCP and OAuth paths; everything else on the host is a 404). Its
+  NetworkPolicy allows out only basic-memory and ntfy (in-cluster), the Mac
+  mini's ssh (192.168.1.161:22; the pod leaves as the server's LAN IP, so the
+  `from=` in the mini's `authorized_keys` still matches), DNS and HTTPS on the
+  internet: Google OAuth and Seafile, now at `https://files.markcheli.com`
+  (the Docker name `seafile` doesn't resolve in a pod; the library token
+  travels over TLS through Cloudflare). basic-memory
+  (`http://basic-memory.basic-memory.svc.cluster.local:8000/mcp`, no auth of
+  its own) has no public URL; its own NetworkPolicy refuses LAN devices, and
+  its LAN vhost (`memory.ops.markcheli.com`) admits only the Mac mini
+  (192.168.1.161) since basic-memory writes to the real vault. ntfy is read
+  with a token that can only read topic `homelab`.
+- **Container:** non-root (10001:999), read-only root filesystem, all
+  capabilities dropped, no privilege escalation, seccomp RuntimeDefault, no
+  service-account token. State (OAuth client registrations, Fernet-encrypted
+  upstream tokens) lives on the PVC `homelab-mcp-data` (the Compose volume
+  `homelab_mcp_data` is the rollback copy as of the cutover).
 - **Logs:** request URLs from the HTTP client are suppressed, since Seafile
   download links carry one-time tokens.
 
+## Running in k3s (since 2026-12-07)
+
+MCheli/homelab-k8s `apps/homelab-mcp`: one pod, `Recreate` (one writer of the
+OAuth store), NodePort 30142, the Argo CD Application ignores `replicas`.
+
+- **Config**: the variables below live in the root `.env` as before; the pod
+  reads them from the Secret `homelab-mcp-env`, created on the server from
+  `.env` with the names the app reads (`ALLOWED_EMAILS`, `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`, `JWT_SIGNING_KEY`, `SEAFILE_REPO_TOKEN`,
+  `BUS_SSH_TARGET`, `BUS_SSH_KEY_B64`, `BUS_SSH_HOST_KEY`, `NTFY_READ_TOKEN`).
+  After changing one in `.env`, recreate the Secret and `make k8s-restart
+  a=homelab-mcp`. URLs (Seafile, basic-memory, ntfy) are plain env in the
+  Deployment.
+- **New code**: there is no registry image. Build here, import into k3s, bump
+  the tag (homelab-k8s `docs/runbook.md` "Locally built images"):
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml build homelab-mcp
+  id=$(docker image inspect homelab-mcp:local -f '{{.Id}}' | cut -c8-19)
+  docker tag homelab-mcp:local homelab-mcp:$id
+  docker save homelab-mcp:$id | sudo k3s ctr -n k8s.io images import -
+  # homelab-k8s: apps/homelab-mcp/kustomization.yaml newTag: <id> (PR); Argo CD rolls it (a few seconds down)
+  ```
+- **Checks**: `make k8s-logs a=homelab-mcp` (expect "Connected to Seafile
+  library" and "Notes tools enabled"); `curl -s -o /dev/null -w '%{http_code}'
+  -X POST https://mcp.markcheli.com/mcp` → 401.
+- **Rollback**: `scripts/k8s-rollback-homelab-mcp.sh` (pod to 0, OAuth store
+  copied back into the Compose volume, the Compose container, nginx back).
+
 ## Configuration
 
-Set in the root `.env` (values live in 1Password):
+Set in the root `.env` (values live in 1Password; in k3s they reach the pod
+through the Secret `homelab-mcp-env`, see above):
 
 | Variable | What |
 | --- | --- |
@@ -248,15 +283,15 @@ Notes via basic-memory (on by default):
 
 | Variable | What |
 | --- | --- |
-| `HOMELAB_MCP_NOTES_MCP_URL` | basic-memory's MCP endpoint; compose defaults to `http://basic-memory:8000/mcp`. Set it empty in `.env` to leave the `notes_*` tools out |
+| `HOMELAB_MCP_NOTES_MCP_URL` | Compose rollback only: basic-memory's MCP endpoint, default `http://192.168.1.179:30140/mcp`. The pod has `NOTES_MCP_URL=http://basic-memory.basic-memory.svc.cluster.local:8000/mcp` in its Deployment; set it empty there to leave the `notes_*` tools out |
 
 Alerts from ntfy (optional; empty leaves `alerts_recent` out):
 
 | Variable | What |
 | --- | --- |
-| `NTFY_READ_TOKEN` | Token of ntfy user `claude-reader` (read-only on `homelab` only). Copy in 1Password Agents, item "ntfy claude-reader token". Create/rotate: `docker exec ntfy ntfy user add claude-reader` (once; its password is never used), `docker exec ntfy ntfy access claude-reader homelab ro`, `docker exec ntfy ntfy token add claude-reader`; remove the old one with `ntfy token remove claude-reader <token>` |
+| `NTFY_READ_TOKEN` | Token of ntfy user `claude-reader` (read-only on `homelab` only). Copy in 1Password Agents, item "ntfy claude-reader token". Create/rotate (ntfy runs in k3s): `kubectl -n ntfy exec deploy/ntfy -- ntfy user add claude-reader` (once; its password is never used), `... ntfy access claude-reader homelab ro`, `... ntfy token add claude-reader`; remove the old one with `ntfy token remove claude-reader <token>` |
 
-Optional (container env): `NTFY_URL` (code default `http://ntfy`; compose sets `http://192.168.1.179:30105`), `NTFY_TOPIC` (`homelab`), `NTFY_TIMEOUT` (15 s),
+Optional (container env): `NTFY_URL` (code default `http://ntfy`; the pod uses `http://ntfy.ntfy.svc.cluster.local`, the Compose rollback `http://192.168.1.179:30105`), `NTFY_TOPIC` (`homelab`), `NTFY_TIMEOUT` (15 s),
 `NOTES_PROJECT` (`main`), `NOTES_TIMEOUT` (30 s, must stay under 100),
 `BUS_SSH_PORT` (22), `MAX_READ_BYTES` (2 MiB), `SEARCH_MAX_FILES` (400),
 `SEARCH_MAX_FILE_BYTES` (512 KiB), `TZ_NAME` (`America/New_York`, used for
@@ -275,9 +310,8 @@ dates without an offset in `find_files`), `LOG_LEVEL`.
 3. **Signing key:** `openssl rand -hex 32` → `HOMELAB_MCP_JWT_SIGNING_KEY`.
 4. **DNS:** Cloudflare → `mcp.markcheli.com` A `173.48.155.66`, **proxied**
    (the dashboard; `cloudflare_dns_manager.py` creates unproxied records).
-5. **Deploy** (on the server, after the PR is merged and pulled). The service
-   has the compose profile `mcp`, so add `COMPOSE_PROFILES=mcp` to `.env` (keeps
-   it running on later plain `up -d` runs); naming it, as below, also starts it:
+5. **Deploy** (history: how it was first deployed under Compose, 2026-11;
+   today it runs in k3s, see "Running in k3s" above):
    ```bash
    cd ~/83rr-poweredge
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build homelab-mcp

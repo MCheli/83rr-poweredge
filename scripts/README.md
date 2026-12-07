@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (k3s phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (k3s phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -739,7 +739,7 @@ Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/da
 ```bash
 scripts/backup.sh                     # full run (what cron runs at 02:00 UTC, through cron-notify.sh)
 scripts/backup.sh --dry-run           # what would be copied and pruned
-scripts/backup.sh --only ai-context   # AI Context mirror + basic-memory DB + homelab_mcp_data only (no snapshot/cleanup/heartbeat)
+scripts/backup.sh --only ai-context   # AI Context mirror + basic-memory DB + the homelab-mcp-data and knowledge-data PVCs only (no snapshot/cleanup/heartbeat)
 ```
 
 **When to Use:**
