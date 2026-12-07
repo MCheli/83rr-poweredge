@@ -88,7 +88,13 @@
                       "fluent-bit",
                       "tallied",
                       "tallied-scheduler",
-                      "tallied-db"
+                      "tallied-db",
+                      "tasks",
+                      "tasks-db",
+                      "cookbook",
+                      "cookbook-db",
+                      "energy-monitor",
+                      "energy-monitor-db"
                     ]
                   }
                 },

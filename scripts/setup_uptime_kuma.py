@@ -74,7 +74,7 @@ LAN_MONITORS = [
     ("Prometheus", "http://192.168.1.179:30160/-/healthy"),
     ("OpenSearch Dashboards", "http://192.168.1.179:30163/api/status"),
     ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
-    ("Energy Monitor", "http://energy-monitor:8000/api/health"),
+    ("Energy Monitor", "http://192.168.1.179:30122/api/health"),
     ("Daily Report", "http://192.168.1.179:30165/health"),
     # Depends on where Kuma runs (CADVISOR_URL in main()): from the Compose
     # container by its Docker name; from a pod at 172.24.0.1:9180, the port

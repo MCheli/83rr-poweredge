@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (k3s phase 8: new `k8s-move-p8.sh`, `k8s-edge-conf.py`, `k8s-edge-parity.sh` for the edge nginx and Tallied moves. Earlier: new `ha-nws-wind-alert.py`: active NWS wind alerts for home → HA helpers for the inflatables wind hold, cron */5. k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (k3s phase 4: `cookbook-deploy.sh`/`tasks-deploy.sh` deploy in k3s, new `k3s-roll.sh`, `backup.sh` dumps Tasks/Cookbook/Energy Monitor from CloudNativePG and mirrors the energy-monitor and Uptime Kuma PVCs, `setup_uptime_kuma.py` probes Energy Monitor at its NodePort, `alert-test.sh` runs Kuma's test in its k3s pod. Phase 8: new `k8s-move-p8.sh`, `k8s-edge-conf.py`, `k8s-edge-parity.sh` for the edge nginx and Tallied moves. Earlier: new `ha-nws-wind-alert.py`: active NWS wind alerts for home → HA helpers for the inflatables wind hold, cron */5. k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -518,22 +518,24 @@ scripts/logq.sh errors 0.25 tasks || echo "new errors after deploy"
 
 **Referenced in:** docs/log-noise-2026-11.md, docs/grafana-sqlite-locked.md
 
-### 14. `cookbook-deploy.sh` 🏗️ DEPLOYMENT
-**Purpose:** By-hand deploy of the Cookbook app and its public demo, with a backup and checks
-**Size:** 2KB
+### 14. `cookbook-deploy.sh` / `tasks-deploy.sh` / `k3s-roll.sh` 🏗️ DEPLOYMENT
+**Purpose:** By-hand deploy of Cookbook or Tasks and its public demo (all in k3s), with a backup and checks
+**Size:** 2KB each
 **Language:** Bash (runs on the server)
 
 **Description:**
-Dumps `cookbook-db` to `~/cookbook-backups/` (skipped on the first deploy), pulls `ghcr.io/mcheli/cookbook:latest`, creates `cookbook-db`/`cookbook-demo-db` only if missing (`--no-recreate`: it never restarts or upgrades a database), recreates `cookbook` and `cookbook-demo` with `--no-deps` (migrations run in the entrypoint; the demo reseeds Claudius Banks), waits for both health checks, then checks the public URLs: health, auth config, the public recipe count, and that a write to the demo is refused with 403. Uses `docker-compose.yml` + `docker-compose.prod.yml` explicitly, never the dev override file. Same shape as `tasks-deploy.sh`, which also uses both production files since 2026-11-25 (it ran a bare `docker compose` before). Watchtower deploys new images on its own; this is the path with checks.
+Since 2026-12-08 the apps and their demos run in k3s (MCheli/homelab-k8s) and Argo CD Image Updater rolls a new `:latest` image out by itself within ~2 minutes. The deploy scripts are the path with checks: dump the production database from its CloudNativePG pod (`<app>-db-1`, as postgres) to `~/cookbook-backups/` or `~/tasks-backups/`, run `k3s-roll.sh` (reads the digest behind `ghcr.io/mcheli/<app>:latest`, restarts the Image Updater controller when an app is behind so it checks now, waits until each Deployment runs that digest and its rollout is complete; migrations run in the entrypoint, the demos reseed Claudius Banks), then check the public URLs: health, auth config, (Cookbook) the public recipe count, and that a write to the demo is refused with 403. Before 2026-12-08 they pulled and recreated the Compose services; that would now start the rollback-only containers, so never use `docker compose` for these apps.
 
 **Usage:**
 ```bash
-ssh 83rr-poweredge 'bash ~/83rr-poweredge/scripts/cookbook-deploy.sh'
+ssh 83rr-poweredge 'bash ~/83rr-poweredge/scripts/cookbook-deploy.sh'   # or: make deploy-cookbook
+ssh 83rr-poweredge 'bash ~/83rr-poweredge/scripts/tasks-deploy.sh'      # or: make deploy-tasks
+ssh 83rr-poweredge '~/83rr-poweredge/scripts/k3s-roll.sh ghcr.io/mcheli/<image> <app> [<app>...]'
 ```
 
 **When to Use:**
-- First deploy of Cookbook 2.0, and any deploy you want verified end to end
-- Not needed for routine image updates (Watchtower)
+- Any deploy you want verified end to end, or "now" instead of within 2 minutes
+- Not needed for routine image updates (Image Updater)
 
 **Referenced in:** github.com/MCheli/cookbook docs/DEPLOYING.md
 
@@ -733,7 +735,7 @@ scripts/emit_alert_metrics.sh && command cat logs/textfile/homelab-alerts.prom
 **Language:** Bash
 
 **Description:**
-Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/data/ai-context` (notes + RAW vaults with git history) and the listed Docker volumes into `latest/`, copies basic-memory's SQLite index with the SQLite backup API (`latest/ai-context-db/memory.db.gz`), hardlinks daily/weekly/monthly snapshots, prunes by the retention policy and, only if nothing failed, emits the `backup-heartbeat` doc to OpenSearch (its absence alerts). Since 2026-12-07 it also mirrors `/data/k3s-pg-dumps/` (the nightly `pg_dump` of each k3s CloudNativePG database, written at 01:30 UTC by a CronJob per app) to `latest/k3s-pg-dumps/`, and counts a namespace whose newest dump is 26 h or older as a failure (no heartbeat). Also since 2026-12-07 it writes `databases/tallied_globals_<ts>.sql.gz` (`pg_dumpall --globals-only` of `tallied-db`, the roles `pg_dump` leaves out; restore it before the Tallied dump). Since phase 5a (2026-12-07) `backup_k3s_volumes` mirrors the k3s PVCs listed in `K3S_VOLUMES` (ntfy `ntfy-data`, deptrack `deptrack-data`; host path looked up from the PV) to `latest/k3s-volumes/<ns>_<pvc>/`, a missing one counting as a failure, and the Dependency-Track dump comes from whichever copy is live (Compose `deptrack-db` or the CNPG pod `deptrack/deptrack-db-1`). Full details and restore steps: `docs/BACKUP_RESTORE.md`.
+Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/data/ai-context` (notes + RAW vaults with git history) and the listed Docker volumes into `latest/`, copies basic-memory's SQLite index with the SQLite backup API (`latest/ai-context-db/memory.db.gz`), hardlinks daily/weekly/monthly snapshots, prunes by the retention policy and, only if nothing failed, emits the `backup-heartbeat` doc to OpenSearch (its absence alerts). Since 2026-12-07 it also mirrors `/data/k3s-pg-dumps/` (the nightly `pg_dump` of each k3s CloudNativePG database, written at 01:30 UTC by a CronJob per app) to `latest/k3s-pg-dumps/`, and counts a namespace whose newest dump is 26 h or older as a failure (no heartbeat). Also since 2026-12-07 it writes `databases/tallied_globals_<ts>.sql.gz` (`pg_dumpall --globals-only` of `tallied-db`, the roles `pg_dump` leaves out; restore it before the Tallied dump). Since phase 5a (2026-12-07) `backup_k3s_volumes` mirrors the k3s PVCs listed in `K3S_VOLUMES` (ntfy `ntfy-data`, deptrack `deptrack-data`; host path looked up from the PV) to `latest/k3s-volumes/<ns>_<pvc>/`, a missing one counting as a failure, and the Dependency-Track dump comes from whichever copy is live (Compose `deptrack-db` or the CNPG pod `deptrack/deptrack-db-1`). The Tasks, Cookbook and Energy Monitor dumps (`databases/{tasks,cookbook,energy_monitor}_<ts>.sql.gz`) come from whichever copy is live (`backup_app_pg`): the Compose DB container while it runs (before 2026-12-08, or after a rollback), otherwise the CloudNativePG pod `<app>-db-1` in k3s. Full details and restore steps: `docs/BACKUP_RESTORE.md`.
 
 **Usage:**
 ```bash
@@ -999,7 +1001,9 @@ scripts/
 ├── sbom-scan.sh                     # 🔐 Nightly container SBOMs -> Dependency-Track
 ├── install-syft.sh                  # 🔐 Pinned, verified Syft install
 ├── deptrack-setup.sh                # 🏗️ Dependency-Track first boot / config
-├── cookbook-deploy.sh               # 🏗️ Cookbook app + demo deploy with checks
+├── cookbook-deploy.sh               # 🏗️ Cookbook app + demo deploy with checks (k3s)
+├── tasks-deploy.sh                  # 🏗️ Tasks app + demo deploy with checks (k3s)
+├── k3s-roll.sh                      # 🏗️ k3s apps onto the newest :latest now (Image Updater)
 ├── ha-auto-update.py                # 🏗️ Daily Home Assistant updates (soak, backup, health checks)
 ├── test_ha_auto_update.py           # Unit tests for ha-auto-update.py
 ├── ha-unifi-bandwidth-guard.py      # 🚀 HA UniFi RX/TX sensors: keep only the allowlist (cron */10)
