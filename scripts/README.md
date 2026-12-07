@@ -176,6 +176,9 @@ Cron collector (every 10 min, as `mcheli`) that ships two signals into
 `logs-homelab-*` so the OpenSearch alerting monitors can fire:
 - `security_unexpected_port` — a TCP port is LISTENing that is not in the
   script's `ALLOWED_PORTS` allowlist (rogue/new service, bad container publish).
+  k3s hostNetwork sockets that must stay on loopback are checked per socket
+  instead (`k3s_loopback`: bound to 127.0.0.1/::1, named process, in a k3s
+  pod): the Plex helpers and the local image registry on 5000.
 - `security_external_db_conn` — an ESTABLISHED connection to a sensitive
   backend port (OpenSearch 9200/9300, Postgres 5432, Grafana 3000) from a
   non-loopback, non-docker-bridge peer (firewall/NAT gap or lateral movement).
