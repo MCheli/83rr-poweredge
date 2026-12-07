@@ -53,6 +53,15 @@
 /src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Drivers
 /src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Updates
 /src/nas/latest/docker-volumes/83rr-poweredge_plex_config/**/Transcode
+# The same for the live copy, the k3s PVC mirror since 2026-12-07.
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Cache
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Codecs
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Logs
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Crash Reports
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Diagnostics
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Drivers
+/src/nas/latest/k3s-volumes/plex_plex-config/Library/Application Support/Plex Media Server/Updates
+/src/nas/latest/k3s-volumes/plex_plex-config/**/Transcode
 
 # --- Config copy of the repo checkout -----------------------------------------
 # Logs only; the checkout's untracked secret files (.env, certs, openclaw) stay.

@@ -42,6 +42,7 @@ have. Paths in a snapshot start with `/src/...`:
 | `/src/nas/latest/ai-context-db` | NAS | consistent copy of basic-memory's SQLite index |
 | `/src/nas/latest/config` | NAS copy of the repo checkout, `~/letsencrypt`, `/root/.nas-credentials` | includes every untracked secret file in the checkout (`.env`, nginx keys and `.htpasswd`, openclaw runtime data, ARK `GameUserSettings.ini`) |
 | `/src/nas/latest/seafile` | NAS copy of `/storage/seafile` | all Seafile libraries (block storage) and seahub data |
+| `/src/nas/latest/k3s-volumes/{asa_asa-data,minecraft_minecraft-data,plex_plex-config}` | NAS copies of the k3s PVCs of ARK, Minecraft and Plex (in k3s since 2026-12-07) | the live worlds and Plex config, with the same ARK/Plex exclusions as their old Docker volumes below (whose copies are frozen as of the move) |
 | `/src/nas/latest/docker-volumes/*` | NAS copies of the Docker volumes | grafana, knowledge (`app.sqlite`), minecraft world, ntfy, uptime-kuma, deptrack KEK, energy-monitor, homelab-mcp OAuth store, Plex config (databases + `Preferences.xml`), ARK saves; minus the exclusions below. New volumes added to `backup.sh` are included automatically |
 | `/src/share` | `/storage/share` | the Samba share (not in the NAS backup) |
 | `/src/home/{secrets,config-deptrack,ssh,kube}` | `~/.secrets` (Cloudflare DNS token for certbot), `~/.config/deptrack`, `~/.ssh`, `~/.kube` | small credential files not covered elsewhere |

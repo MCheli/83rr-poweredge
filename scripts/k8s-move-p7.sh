@@ -328,6 +328,138 @@ plex_cutover() {
     log "plex: in k3s after $(( $(date +%s) - t0 )) s"
 }
 
+# ---------------------------------------------------------------- app: seafile
+# Data in place (/storage/seafile, hostPath); MariaDB by dump + restore.
+SF_DBS="ccnet_db seafile_db seahub_db"
+SF_USER="'seafile'@'%.%.%.%'"
+SF_REHEARSAL=/storage/seafile-k3s-rehearsal
+db_old() { docker exec -i seafile-db sh -c 'exec mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" "$@"' sh "$@"; }
+db_new() { kubectl -n seafile exec -i deploy/seafile-db -- sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" "$@"' sh "$@"; }
+dump_old() {
+    docker exec seafile-db sh -c 'exec mariadb-dump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers --events --add-drop-database --databases '"$SF_DBS"
+}
+row_counts() {  # db_old|db_new: exact COUNT(*) of every base table in the three databases
+    "$1" -N -e "SELECT CONCAT('SELECT ''', table_schema, '.', table_name, ''', COUNT(*) FROM \`', table_schema, '\`.\`', table_name, '\`;') FROM information_schema.tables WHERE table_schema IN ('ccnet_db','seafile_db','seahub_db') AND table_type='BASE TABLE' ORDER BY table_schema, table_name" |
+        "$1" -N
+}
+sf_restore() {  # dump the Compose DB into the k3s one (drops and recreates the three databases), copy the user
+    local f="$W/seafile-dump.sql"
+    ( umask 077; dump_old > "$f" ) || return 1
+    log "  seafile: dump $(du -h "$f" | cut -f1), $(grep -c '^INSERT' "$f") INSERT lines"
+    db_new < "$f" || return 1
+    # The seafile account with the same password hash and grants (never printed).
+    { echo "DROP USER IF EXISTS $SF_USER;"
+      db_old -N -e "SHOW CREATE USER $SF_USER" | sed 's/$/;/'
+      db_old -N -e "SHOW GRANTS FOR $SF_USER" | sed 's/$/;/'
+      echo "FLUSH PRIVILEGES;"; } | db_new || return 1
+    row_counts db_old > "$W/sf.rows.old"; row_counts db_new > "$W/sf.rows.new"
+    if cmp -s "$W/sf.rows.old" "$W/sf.rows.new"; then
+        log "  seafile DB: $(wc -l < "$W/sf.rows.new") tables, exact row counts identical ($(awk '{s+=$2} END {print s}' "$W/sf.rows.new") rows)"
+    else
+        log "  seafile DB: row counts DIFFER"; diff "$W/sf.rows.old" "$W/sf.rows.new" | head; return 1
+    fi
+    [ "$(db_old -N -e "SHOW GRANTS FOR $SF_USER" | sha256sum)" = "$(db_new -N -e "SHOW GRANTS FOR $SF_USER" | sha256sum)" ] &&
+        log "  seafile DB: user $SF_USER and grants identical"
+}
+# Function check against BASE (a URL; the Host header is files.markcheli.com):
+# ping, the admin's list of ALL libraries, the AI Context library through its
+# read-only repo token, and the sha256 of its README.md downloaded through the
+# fileserver (/seafhttp). One line of facts; the caller compares two runs.
+sf_check() {
+    SF_BASE=$1 python3 - <<'EOF'
+import hashlib, json, os, re, ssl, urllib.parse, urllib.request
+base = os.environ["SF_BASE"]
+env = {}
+for line in open(os.path.expanduser("~/83rr-poweredge/.env")):
+    k, _, v = line.strip().partition("=")
+    env[k] = v.strip("\"'")
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+def req(path, token=None, data=None, raw=False):
+    url = path if path.startswith("http") else base + path
+    h = {"Host": "files.markcheli.com", "X-Forwarded-Proto": "https", "Accept": "application/json"}
+    if token: h["Authorization"] = f"Token {token}"
+    r = urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=60, context=ctx)
+    b = r.read()
+    return b if raw else json.loads(b)
+out = {"ping": req("/api2/ping/", raw=True).decode().strip('"')}
+tok = req("/api2/auth-token/", data=urllib.parse.urlencode(
+    {"username": env["SEAFILE_ADMIN_EMAIL"], "password": env["SEAFILE_ADMIN_PASSWORD"]}).encode())["token"]
+libs = req("/api/v2.1/admin/libraries/?page=1&per_page=1000", tok)["repos"]
+out["libraries"] = len(libs)
+out["libraries_sha"] = hashlib.sha256(json.dumps(sorted((l["id"], l["name"]) for l in libs)).encode()).hexdigest()[:12]
+rt = env["HOMELAB_MCP_SEAFILE_TOKEN"]
+info = req("/api/v2.1/via-repo-token/repo-info/", rt)
+out["ai_context"] = f'{info.get("repo_name")} files={info.get("file_count")}'
+top = req("/api/v2.1/via-repo-token/dir/?path=/", rt)
+out["top_entries"] = len(top.get("dirent_list", top if isinstance(top, list) else []))
+link = req("/api/v2.1/via-repo-token/download-link/?path=/README.md", rt)
+link = link if isinstance(link, str) else link.get("url") or link.get("download_link")
+path = re.sub(r"^https?://[^/]+", "", link)
+data = req(base + path, raw=True)
+out["readme"] = f"{len(data)} bytes sha256 {hashlib.sha256(data).hexdigest()[:16]}"
+print(json.dumps(out, sort_keys=True))
+EOF
+}
+SF_PUBLIC=https://127.0.0.1
+sf_rollback() {
+    log "ROLLBACK seafile"
+    local d; for d in seafile-notification seafile seafile-redis seafile-db; do scale seafile "$d" 0; done
+    $DC --profile legacy-k8s-moved up -d seafile-db seafile-redis seafile seafile-notification
+    nginx_set "server $NODE:30201;" "server seafile:80;"
+    nginx_set "set \$seafile_notification_backend http://$NODE:30202;" "set \$seafile_notification_backend http://seafile-notification:8083;"
+}
+sf_rehearsal_pod() {  # a bare pod (not in git, Argo CD leaves it alone) on the copy of the data
+    kubectl -n seafile get deploy seafile -o json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)["spec"]["template"]
+d["metadata"]["labels"]["role"] = "rehearsal"
+c = d["spec"]["containers"][0]
+c["env"] = [e for e in c["env"] if e["name"] not in ("ENABLE_NOTIFICATION_SERVER", "INNER_NOTIFICATION_SERVER_URL", "NOTIFICATION_SERVER_URL")]
+c["env"].append({"name": "ENABLE_NOTIFICATION_SERVER", "value": "false"})
+d["spec"]["volumes"] = [{"name": "shared", "hostPath": {"path": "'"$SF_REHEARSAL"'", "type": "Directory"}}]
+print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "seafile-rehearsal", "namespace": "seafile", "labels": d["metadata"]["labels"]}, "spec": d["spec"]}))' |
+        kubectl apply -f - >/dev/null
+}
+sf_rehearse() {
+    log "seafile rehearsal: copy of /storage/seafile, k3s MariaDB restored from a live dump, Compose untouched"
+    scale seafile seafile-db 1; wait_ready seafile seafile-db 300 || die "seafile-db not ready"
+    scale seafile seafile-redis 1; wait_ready seafile seafile-redis 120 || die "seafile-redis not ready"
+    sf_restore || die "restore"
+    sudo rsync -aHAX --numeric-ids --delete /storage/seafile/ "$SF_REHEARSAL/"
+    compare_trees /storage/seafile/seafile/seafile-data "$SF_REHEARSAL/seafile/seafile-data" seafile-data || log "  (live data moved during the copy; the cutover uses the folder in place)"
+    sf_rehearsal_pod
+    kubectl -n seafile wait --for=condition=Ready pod/seafile-rehearsal --timeout=600s >/dev/null || { kubectl -n seafile logs seafile-rehearsal --tail=40; die "rehearsal pod not ready"; }
+    local ip; ip=$(kubectl -n seafile get pod seafile-rehearsal -o jsonpath='{.status.podIP}')
+    log "  live (Compose):  $(sf_check "$SF_PUBLIC")"
+    log "  rehearsal (k3s): $(sf_check "http://$NODE:30201")"
+    kubectl -n seafile delete pod seafile-rehearsal --wait=true >/dev/null
+    scale seafile seafile-redis 0; scale seafile seafile-db 0
+    log "seafile rehearsal done; pods back to 0 ($SF_REHEARSAL kept for a re-run; delete after the move)"
+}
+sf_cutover() {
+    local t0 before after
+    before=$(sf_check "$SF_PUBLIC") || die "pre-check"
+    log "  before: $before"
+    t0=$(date +%s)
+    $DC stop seafile-notification seafile || die "compose stop"
+    scale seafile seafile-db 1; wait_ready seafile seafile-db 300 || { sf_rollback; die "seafile-db not ready"; }
+    if ! sf_restore; then sf_rollback; die "restore"; fi
+    $DC stop seafile-db seafile-redis
+    scale seafile seafile-redis 1
+    scale seafile seafile 1
+    if ! wait_ready seafile seafile 600; then sf_rollback; die "seafile not ready"; fi
+    scale seafile seafile-notification 1
+    wait_ready seafile seafile-notification 120 || { sf_rollback; die "notification not ready"; }
+    nginx_set "server seafile:80;" "server $NODE:30201;"
+    nginx_set "set \$seafile_notification_backend http://seafile-notification:8083;" "set \$seafile_notification_backend http://$NODE:30202;"
+    after=$(sf_check "$SF_PUBLIC") || { sf_rollback; die "post-check failed"; }
+    log "  after:  $after"
+    local np; np=$(curl -sk -o /dev/null -w '%{http_code}' -m 10 --resolve files.markcheli.com:443:127.0.0.1 https://files.markcheli.com/notification/ping)
+    log "  /notification/ping via nginx: $np"
+    if [ "$before" != "$after" ] || [ "$np" != 200 ]; then sf_rollback; die "checks differ"; fi
+    log "seafile: in k3s after $(( $(date +%s) - t0 )) s"
+}
+
 # ---------------------------------------------------------------- waiting for empty servers
 wait_empty() {  # count-fn app
     local n end=$(( $(date +%s) + 7200 ))
@@ -353,6 +485,10 @@ presync:minecraft) bind_pvc minecraft minecraft-data && d=$(pvc_path minecraft m
 presync:asa)       bind_pvc asa asa-data && d=$(pvc_path asa asa-data) && asa_sync "$d" && sudo du -sh "$d" ;;
 presync:plex)      bind_pvc plex plex-config && d=$(pvc_path plex plex-config) && sync_into "$PLEX_SRC" "$d" && sudo du -sh "$d" ;;
 presync:openclaw)  log "openclaw: state stays in place (hostPath), nothing to copy" ;;
+presync:seafile)   sf_rehearse ;;   # Seafile's presync is the full rehearsal on a copy
+cutover:seafile)   sf_cutover ;;
+rollback:seafile)  sf_rollback ;;
+check:seafile)     log "public: $(sf_check "$SF_PUBLIC")" ;;
 cutover:openclaw)  oc_cutover ;;
 cutover:minecraft) mc_cutover ;;
 cutover:asa)       asa_cutover ;;

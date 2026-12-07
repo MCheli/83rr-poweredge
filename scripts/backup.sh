@@ -181,12 +181,26 @@ backup_seafile_db() {
         return
     fi
 
-    docker exec seafile-db mysqldump -u root -p"${SEAFILE_DB_PASS}" \
-        --all-databases --single-transaction --quick --lock-tables=false \
-        > "${dump_file}" 2>/dev/null || {
+    # The k3s pod (homelab-k8s apps/seafile, since the phase 7 move; root
+    # password from its own env) or the Compose container when it runs (before
+    # the move, or after a rollback). Neither running is a failure.
+    local rc=0
+    if [[ "$(docker inspect -f '{{.State.Running}}' seafile-db 2>/dev/null)" == true ]]; then
+        docker exec seafile-db mysqldump -u root -p"${SEAFILE_DB_PASS}" \
+            --all-databases --single-transaction --quick --lock-tables=false \
+            > "${dump_file}" 2>/dev/null || rc=$?
+    elif [[ "$("${KUBECTL[@]}" -n seafile get deploy seafile-db -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" == 1 ]]; then
+        "${KUBECTL[@]}" -n seafile exec deploy/seafile-db -- sh -c \
+            'exec mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" --all-databases --single-transaction --quick --lock-tables=false' \
+            > "${dump_file}" 2>/dev/null || rc=$?
+    else
+        rc=1
+        error "seafile-db runs neither in Compose nor in k3s"
+    fi
+    if [[ $rc -ne 0 ]]; then
         error "Failed to dump Seafile database"
         return 1
-    }
+    fi
 
     gzip -f "${dump_file}"
     success "Seafile database backed up: ${dump_file}.gz"
@@ -356,7 +370,7 @@ K3S_VOLUMES=(
     # Media and games (phase 7, 2026-12-07), mirrored live as the Compose volumes were:
     "minecraft/minecraft-data"       # the Minecraft world, server config, plugins
     "asa/asa-data"                   # ARK: server-files (install + ShooterGame/Saved) and steam*; Proton prefix excluded
-    "plex/plex-config"               # Plex database, preferences, metadata
+    "plex/plex-config"               # Plex database, preferences, metadata (off-site too, minus caches)
     # Not here, as before the move: opensearch/opensearch-data (90 days of logs;
     # monitors, template, pipeline and ISM policy are in the repo). Uptime Kuma's
     # PVC joins when Kuma moves (scripts/k8s-move-uptime-kuma.sh).

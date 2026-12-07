@@ -28,7 +28,7 @@ below are a hot copy of the data dirs and may not be crash-consistent.
 
 | Service | Dump | Container | Command |
 |---|---|---|---|
-| Seafile (MariaDB) | `seafile_<ts>.sql.gz` | `seafile-db` | `mysqldump --all-databases` |
+| Seafile (MariaDB) | `seafile_<ts>.sql.gz` | `seafile-db` (the k3s pod `seafile/seafile-db` once Seafile has moved: `kubectl exec ... mariadb-dump`; whichever side runs) | `mysqldump --all-databases` |
 | Tallied (PostgreSQL) | `tallied_<ts>.sql.gz` | `tallied-db` | `pg_dump tallied` |
 | Tallied roles (PostgreSQL) | `tallied_globals_<ts>.sql.gz` | `tallied-db` | `pg_dumpall --globals-only`: the `tld_*`, `tallied_app` and `tallied_sql_runner_*` roles with their password hashes, which `pg_dump` leaves out. Restore before the Tallied dump. The other Postgres containers hold only their owner role |
 | Tasks (PostgreSQL) | `tasks_<ts>.sql.gz` | `tasks-db` | `pg_dump tasks` |
@@ -83,6 +83,9 @@ is a backup failure.
 | `deptrack/deptrack-data` | Dependency-Track's KEK keyset: **restore it together with the `deptrack_*.sql.gz` dump** |
 | `prometheus/prometheus-data` | Prometheus's 30-day TSDB (since phase 6, 2026-12-07; copied live like the Compose volume was); restore owned 65534:65534 |
 | `grafana/grafana-data` | `grafana.db` (users, preferences, alert state, silences, annotations; dashboards and rules come from homelab-k8s provisioning); copied live, WAL files included; restore owned 472:0 |
+| `minecraft/minecraft-data` | The Minecraft world, server config and plugins (since phase 7, 2026-12-07); restore owned 1000:1000. Off-site too |
+| `asa/asa-data` | ARK: `server-files/` (the install plus `ShooterGame/Saved`, the world and server config), `steam/`, `steamcmd/`, `cluster-shared/`; the Proton prefix `steamapps/compatdata` is excluded (regenerable; `-L` on it once recursed the whole host). Root-owned. Off-site keeps only `server-files/ShooterGame/Saved` |
+| `plex/plex-config` | Plex's database, preferences and metadata, *not media*; restore keeps the owners (1000, `Library` root). Off-site without caches and logs |
 
 Not backed up, as before the move: OpenSearch's data (`opensearch/opensearch-data`,
 90 days of logs; its monitors, template, pipeline and ISM policy are in this repo
@@ -129,7 +132,7 @@ kept).
 |---|---|---|
 | `83rr-poweredge_grafana_data` | 42 M | Dashboards, datasources, users. Since 2026-12-07 the rollback copy as of the k3s cutover (live: `k3s-volumes/grafana_grafana-data`) |
 | `83rr-poweredge_prometheus_data` | 3.4 G | Metrics history (~30 days TSDB retention). Since 2026-12-07 the rollback copy as of the k3s cutover (live: `k3s-volumes/prometheus_prometheus-data`) |
-| `83rr-poweredge_minecraft_data_local` | 366 M | World saves (the live volume; every compose invocation mounts `minecraft_data_local` since 2026-11-01, before that only `docker-compose.override.yml` did; until 2026-10-31 backups copied the stale `minecraft_data` from January instead) |
+| `83rr-poweredge_minecraft_data_local` | 366 M | World saves. Since 2026-12-07 the rollback copy as of the k3s cutover (live: `k3s-volumes/minecraft_minecraft-data`); the same goes for `plex_config` and `asa_server_files` (live: `plex_plex-config`, `asa_asa-data`) |
 | `83rr-poweredge_plex_config` | 312 M | Plex's metadata DB only — *not media* |
 | `83rr-poweredge_tallied_db_data` | 81 M | Postgres data dir (use `.sql.gz` for restore) |
 | `83rr-poweredge_tasks_db_data` | 47 M | Postgres data dir (use `.sql.gz` for restore) |
@@ -281,6 +284,13 @@ for vol in 83rr-poweredge_grafana_data 83rr-poweredge_prometheus_data \
 done
 ```
 
+The game worlds and Plex run in k3s since 2026-12-07: once Argo CD has
+recreated their PVCs (`minecraft-data`, `asa-data`, `plex-config`; bind each with
+`scripts/k8s-move-p7.sh presync <app>`'s throwaway pod or by scaling the app to 1
+and back to 0), copy `latest/k3s-volumes/<ns>_<pvc>/` into the PVC folder
+(`kubectl get pv` shows it) with `sudo rsync -aHAX --numeric-ids`, then scale the
+Deployment to 1. ARK's Proton prefix isn't in the backup; the image recreates it.
+
 ### Step 6b — Restore AI Context
 
 Restore the folder before starting `basic-memory`, the Obsidian Sync clients or
@@ -337,9 +347,10 @@ Replay the dumps over what came up:
 # Pick the most recent file for each service in /mnt/nas/83rr-backup/databases/
 # Example with placeholder timestamps — substitute the actual newest file:
 
-# Seafile
+# Seafile (in k3s after phase 7; the Compose container after a rollback:
+# docker exec -i seafile-db mysql -u root -p"$SEAFILE_DB_ROOT_PASSWORD")
 gunzip -c /mnt/nas/83rr-backup/databases/seafile_<ts>.sql.gz | \
-  docker exec -i seafile-db mysql -u root -p"$SEAFILE_DB_ROOT_PASSWORD"
+  kubectl -n seafile exec -i deploy/seafile-db -- sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
 
 # Tallied: roles first (the dump's GRANTs and ownership need them). The
 # "role tallied already exists" error is expected (the container made it);

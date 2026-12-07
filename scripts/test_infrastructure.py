@@ -240,14 +240,12 @@ class InfrastructureHealthTest:
             # house-transcriber, Dependency-Track, the AI Context stack
             # (basic-memory, Obsidian Sync, knowledge, homelab-mcp) and the
             # observability stack (Prometheus, node-exporter, Grafana, OpenSearch
-            # + Dashboards) with daily-report: see expected_k3s below; their URLs
-            # above still cover them. cAdvisor, the NGINX exporter and Fluent Bit
-            # stay in Docker (they read Docker itself).
+            # + Dashboards) with daily-report, and (phase 7) OpenClaw, Minecraft,
+            # ARK and Plex: see expected_k3s below; their URLs above still cover
+            # them. cAdvisor, the NGINX exporter and Fluent Bit stay in Docker
+            # (they read Docker itself).
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
-            'minecraft': {'status': 'running', 'health': 'healthy'},
-            'asa': {'status': 'running', 'health': None},
-            'plex': {'status': 'running', 'health': 'healthy'},
             'seafile': {'status': 'running', 'health': 'healthy'},
             'seafile-db': {'status': 'running', 'health': None},
             'seafile-redis': {'status': 'running', 'health': None},
@@ -261,7 +259,6 @@ class InfrastructureHealthTest:
             'energy-monitor': {'status': 'running', 'health': 'healthy'},
             'energy-monitor-db': {'status': 'running', 'health': 'healthy'},
             'uptime-kuma': {'status': 'running', 'health': 'healthy'},
-            'openclaw': {'status': 'running', 'health': 'healthy'},
             'watchtower': {'status': 'running', 'health': 'healthy'}
         }
 
@@ -290,6 +287,11 @@ class InfrastructureHealthTest:
             'opensearch': {'deployment': 'opensearch', 'cnpg': None},
             'opensearch-dashboards': {'deployment': 'opensearch-dashboards', 'cnpg': None},
             'daily-report': {'deployment': 'daily-report', 'cnpg': None},
+            # Media and games (phase 7, 2026-12-07); Seafile follows that night.
+            'openclaw': {'deployment': 'openclaw', 'cnpg': None},
+            'minecraft': {'deployment': 'minecraft', 'cnpg': None},
+            'asa': {'deployment': 'asa', 'cnpg': None},
+            'plex': {'deployment': 'plex', 'cnpg': None},
         }
 
         self.results = []
@@ -584,37 +586,19 @@ class InfrastructureHealthTest:
         print("\n🎮 Testing Minecraft Server")
         print("=" * 50)
 
-        # Check if port is published to host
-        success, output, error = self.run_command("docker ps --filter name=minecraft --format '{{.Ports}}'")
-
-        if not success or not output:
-            self.log_test("Minecraft Server", "WARN", "Could not check Minecraft port configuration")
-            return
-
-        # Check if port 25565 is published to host (would show as 0.0.0.0:25565->25565/tcp)
-        port_published = "0.0.0.0:25565" in output or ":::25565" in output
-
-        if not port_published:
-            # Port not published - container running but not externally accessible
-            # This is actually OK for LAN-only access via reverse proxy or Docker network
-            self.log_test("Minecraft Port", "PASS", "Container running (port not published to host - Docker network only)")
-            return
-
-        # Port is published, test external connectivity
+        # k3s since 2026-12-07 (homelab-k8s apps/minecraft): the pod takes 25565
+        # as a hostPort (an iptables DNAT, no host socket), so connect to the
+        # host's LAN address the way players' traffic arrives.
         import socket
-        minecraft_port = 25565
-
-        # Try localhost first (we're on the server)
+        host, minecraft_port = "192.168.1.179", 25565
         try:
-            sock = socket.create_connection(("localhost", minecraft_port), timeout=5)
+            sock = socket.create_connection((host, minecraft_port), timeout=5)
             sock.close()
-            self.log_test("Minecraft Port 25565", "PASS", f"TCP connection to localhost:{minecraft_port} successful")
+            self.log_test("Minecraft Port 25565", "PASS", f"TCP connection to {host}:{minecraft_port} successful")
         except socket.timeout:
-            self.log_test("Minecraft Port 25565", "WARN", f"TCP connection to localhost:{minecraft_port} timed out")
-        except socket.error as e:
-            self.log_test("Minecraft Port 25565", "WARN", f"TCP connection to localhost:{minecraft_port} failed: {e}")
-        except Exception as e:
-            self.log_test("Minecraft Port 25565", "WARN", f"Unexpected error testing minecraft connectivity: {e}")
+            self.log_test("Minecraft Port 25565", "FAIL", f"TCP connection to {host}:{minecraft_port} timed out")
+        except OSError as e:
+            self.log_test("Minecraft Port 25565", "FAIL", f"TCP connection to {host}:{minecraft_port} failed: {e}")
 
     def test_backup_integrity(self):
         """Test backup directory and recent backups"""
