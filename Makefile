@@ -22,7 +22,8 @@ K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntf
             basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp \
             prometheus node-exporter grafana opensearch opensearch-dashboards daily-report \
             openclaw minecraft asa plex seafile \
-            tasks cookbook energy-monitor uptime-kuma
+            tasks cookbook energy-monitor uptime-kuma \
+            tallied edge fluent-bit
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 # Seafile's namespace holds four Deployments named like these Compose services.
 K8S_COMPOSE_seafile := seafile-db seafile-redis seafile seafile-notification
@@ -40,10 +41,13 @@ K8S_HAND_SCALED := basic-memory obsidian-sync-notes obsidian-sync-raw knowledge 
 # Those that live in the standalone ai-context compose file.
 K8S_AI_CONTEXT := basic-memory obsidian-sync-notes obsidian-sync-raw
 DC_AI := docker compose -f infrastructure/ai-context/docker-compose.yml
-K8S_COMPOSE_SERVICES := $(filter-out deptrack seafile,$(K8S_APPS)) $(K8S_COMPOSE_deptrack) $(K8S_COMPOSE_seafile) $(K8S_COMPOSE_DBS)
+# Phase 8: the edge (Compose nginx, its exporter, cAdvisor, Fluent Bit) and
+# Tallied. Rollbacks through scripts/k8s-move-p8.sh (k8s-rollback a=edge|tallied|fluent-bit).
+K8S_COMPOSE_P8 := nginx nginx-exporter cadvisor fluent-bit tallied tallied-db tallied-scheduler
+K8S_COMPOSE_SERVICES := $(filter-out deptrack seafile,$(K8S_APPS)) $(K8S_COMPOSE_deptrack) $(K8S_COMPOSE_seafile) $(K8S_COMPOSE_DBS) $(K8S_COMPOSE_P8)
 KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
 # The k3s app (namespace) a Compose service belongs to.
-k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(if $(filter $(1),$(K8S_COMPOSE_seafile)),seafile,$(1)))
+k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(if $(filter $(1),$(K8S_COMPOSE_seafile)),seafile,$(if $(filter $(1),nginx nginx-exporter cadvisor),edge,$(if $(filter $(1),tallied-db tallied-scheduler),tallied,$(1)))))
 
 define refuse_k8s
 	@if [ -n "$(filter $(s),$(K8S_COMPOSE_SERVICES))" ]; then \
@@ -257,11 +261,14 @@ health:
 # NGINX Commands
 # =============================================================================
 
+# The edge nginx runs in k3s since phase 8 (MCheli/homelab-k8s apps/edge). Its
+# config is a ConfigMap there (edit by PR); the reloader sidecar tests and
+# reloads on its own. These run the same commands in the pod by hand.
 nginx-test:
-	$(DC) exec nginx nginx -t
+	$(KUBECTL) -n edge exec deploy/nginx -c nginx -- nginx -t -c /etc/nginx/main/nginx.conf
 
 nginx-reload:
-	$(DC) exec nginx nginx -s reload
+	$(KUBECTL) -n edge exec deploy/nginx -c nginx -- nginx -s reload -c /etc/nginx/main/nginx.conf
 
 # =============================================================================
 # Monitoring Stack Commands
@@ -298,9 +305,12 @@ k8s-status:
 	@$(KUBECTL) get clusters.postgresql.cnpg.io -A
 
 # d=DEPLOYMENT picks one when the namespace has several (deptrack: d=deptrack-apiserver).
+# Workload whose logs `k8s-logs a=APP` follows when it isn't deploy/APP.
+K8S_LOGS_edge := deploy/nginx -c nginx
+K8S_LOGS_fluent-bit := ds/fluent-bit
 k8s-logs:
 	$(need_app)
-	$(KUBECTL) -n $(a) logs -f --tail=100 deploy/$(or $(d),$(a))
+	$(KUBECTL) -n $(a) logs -f --tail=100 $(or $(if $(d),deploy/$(d)),$(K8S_LOGS_$(a)),deploy/$(a))
 
 # Every Deployment in the app's namespace (or only d=DEPLOYMENT).
 k8s-restart:
@@ -328,6 +338,9 @@ k8s-rollback:
 	$(need_app)
 	@if [ "$(a)" = homelab-mcp ]; then scripts/k8s-rollback-homelab-mcp.sh; exit $$?; fi
 	@if [ "$(a)" = uptime-kuma ]; then scripts/k8s-move-uptime-kuma.sh rollback; exit $$?; fi
+	@if [ "$(a)" = edge ] || [ "$(a)" = nginx ]; then scripts/k8s-move-p8.sh edge-rollback; exit $$?; fi
+	@if [ "$(a)" = tallied ]; then scripts/k8s-move-p8.sh tallied-rollback; exit $$?; fi
+	@if [ "$(a)" = fluent-bit ]; then scripts/k8s-move-p8.sh fluent-bit-rollback; exit $$?; fi
 	@if [ -n "$(filter $(a),$(K8S_P7))" ]; then scripts/k8s-move-p7.sh rollback $(a); exit $$?; fi
 	@if [ "$(a)" = house-transcriber ] && [ "$$($(KUBECTL) -n $(a) get deploy $(a) -o jsonpath='{.spec.replicas}')" != 0 ]; then \
 		echo "Scale house-transcriber to 0 in MCheli/homelab-k8s first: two instances would append every line twice."; exit 1; fi

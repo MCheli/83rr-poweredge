@@ -4,10 +4,10 @@ This document provides Claude Code with comprehensive instructions for managing 
 
 > `.claude/project-context.md` and `.claude/requirements.md` are **out of date** (they predate the k3s move and still list removed services such as Marimo). This file is authoritative; ignore those two until they are rewritten.
 
-## 🎯 Current Architecture (Phase 6 + k3s move, as of December 2026)
+## 🎯 Current Architecture (k3s, as of December 2026)
 
-**Deployment Method**: Docker Compose (most services) + k3s with Argo CD (moved apps, GitOps repo MCheli/homelab-k8s, private)
-**Reverse Proxy**: NGINX (Docker; also the edge for k3s apps via NodePorts)
+**Deployment Method**: k3s with Argo CD for everything (GitOps repo MCheli/homelab-k8s, private) since phase 8 of the move (2026-12-07). Nothing runs in Docker Compose; its definitions and volumes are rollback copies (profile `legacy-k8s-moved`) until the final pruning.
+**Reverse Proxy**: NGINX in k3s (homelab-k8s `apps/edge`: the same nginx and vhosts as the old container, hostPorts 80/443, config as ConfigMaps, certificates as TLS Secrets)
 **SSL Certificates**: Cloudflare Origin Certificate for public sites (valid to 2040); Let's Encrypt for `*.ops` and the status page (auto-renewed)
 **DNS Provider**: Cloudflare
 **Container Runtime**: Docker + k3s v1.37 (own containerd) on Ubuntu 24.04 LTS (Dell PowerEdge R630, 192.168.1.179; clock in UTC)
@@ -39,7 +39,7 @@ This document provides Claude Code with comprehensive instructions for managing 
 | OpenSearch | k3s `opensearch` (PVC `opensearch-data`; same cluster UUID, monitors, channel, template, pipeline, ISM) | 30162 | `make k8s-rollback a=opensearch` (data as of cutover); `fluent-bit.conf` and nginx back to `opensearch:9200` |
 | OpenSearch Dashboards | k3s `opensearch-dashboards` (stateless; saved objects live in OpenSearch) | 30163 | `make k8s-rollback a=opensearch-dashboards` |
 | daily-report | k3s `daily-report` (printing still paused: `REPORT_TIMES` empty in its deployment.yaml) | 30165 | `make k8s-rollback a=daily-report`; nginx report.ops back to `http://daily-report:8080` |
-| Uptime Kuma | k3s `uptime-kuma` (PVC `uptime-kuma-data`, kuma.db; replicas hand-scaled like the other SQLite apps; ARK is a push monitor through nginx; cAdvisor probed at `172.24.0.1:9180`) | 30164 | `make k8s-rollback a=uptime-kuma` (= `scripts/k8s-move-uptime-kuma.sh rollback`, pod to 0 first; data as of cutover); nginx `$kuma_backend` back to `http://uptime-kuma:3001`; re-run `setup_uptime_kuma.py` |
+| Uptime Kuma | k3s `uptime-kuma` (PVC `uptime-kuma-data`, kuma.db; replicas hand-scaled like the other SQLite apps; ARK is a push monitor through nginx) | 30164 | `make k8s-rollback a=uptime-kuma` (= `scripts/k8s-move-uptime-kuma.sh rollback`, pod to 0 first; data as of cutover); nginx `$kuma_backend` back to `http://uptime-kuma:3001`; re-run `setup_uptime_kuma.py` |
 | tasks + DB (also the Tasks MCP connector `/mcp`) | k3s `tasks` (CloudNativePG `tasks-db`) | 30120 | `make k8s-rollback a=tasks` (starts `tasks-db` too; data as of cutover); both `$tasks_backend` lines back to `http://tasks:8000` |
 | cookbook + DB | k3s `cookbook` (CloudNativePG `cookbook-db`) | 30121 | `make k8s-rollback a=cookbook`; `$cookbook_backend` back to `http://cookbook:8000` |
 | energy-monitor + DB | k3s `energy-monitor` (CloudNativePG `energy-monitor-db`, PVC `energy-monitor-data`; no auth, so its NodePort answers LAN/Docker/pod sources only; egress to the LAN for the ESPHome meter) | 30122 | `make k8s-rollback a=energy-monitor`; `$energy_monitor_backend` back to `http://energy-monitor:8000` and the Kuma monitor |
@@ -48,8 +48,11 @@ This document provides Claude Code with comprehensive instructions for managing 
 | ARK (asa) | k3s `asa` (PVC `asa-data` = the four `asa_*` volumes as sub-folders; **hostPort 7777/udp**; RCON only via `kubectl -n asa exec deploy/asa -- asa-ctrl rcon --exec ...`) | - | `make k8s-rollback a=asa` (world as of cutover) |
 | Plex | k3s `plex` (**hostNetwork**: 32400/32469/1900 on the host as before; PVC `plex-config`; `/storage/media` read-only in place; no GPU) | - | `make k8s-rollback a=plex` (pod to 0, Compose service, nginx back to `plex:32400`) |
 | Seafile + MariaDB + Redis + notification | k3s `seafile` since the night of 2026-12-07 (Deployments `seafile`, `seafile-db`, `seafile-redis`, `seafile-notification`; `/storage/seafile` in place as a hostPath; MariaDB on PVC `seafile-db-data`, moved by dump/restore) | 30201 web, 30202 notification | `make k8s-rollback a=seafile` (all four pods to 0, Compose services, nginx back; DB as of cutover) |
-| cAdvisor, NGINX exporter, Fluent Bit | **stay in Docker** (they read the Docker daemon, the nginx container and host log files). cAdvisor and the exporter publish on `172.24.0.1:9180` / `:9113` for Prometheus in k3s | - | - |
-| everything else | Docker Compose | - | - |
+| Tallied + scheduler + public Postgres | k3s `tallied` since 2026-12-07 (CloudNativePG `tallied-db`; the host's **5432** is Service `tallied-db-public`'s externalIP, eTP Local so clients keep their address; fail2ban bans in mangle PREROUTING before the DNAT; Fluent Bit rebuilds the Compose log line as `container_name tallied-db`) | 30242 (Docker nginx rollback), 30243 (LAN 5432 door) | `make k8s-rollback a=tallied` (= `scripts/k8s-move-p8.sh tallied-rollback`: pods to 0, 5432 back, Compose services, nginx; DB as of cutover) |
+| edge nginx (every vhost) | k3s `edge` since 2026-12-07 (Deployment `nginx`: hostPorts 80/443, reloader + NGINX exporter sidecars; vhosts in homelab-k8s `apps/edge/conf.d/production.conf`) | hostPorts 80/443 | `make k8s-rollback a=edge` (= `docker start nginx`: Docker's DNAT wins over the hostPorts at once; the Compose nginx uses this repo's `production.conf` and the NodePorts) |
+| Fluent Bit | k3s `fluent-bit` DaemonSet since 2026-12-07 (same inputs and `container_name` values; no Docker event stream; runs on the node labelled `homelab.markcheli.com/fluent-bit=k3s`) | - | `make k8s-rollback a=fluent-bit` |
+| cAdvisor, NGINX exporter, Watchtower | **retired** 2026-12-07: Prometheus scrapes the kubelet's cAdvisor and the edge's exporter sidecar; Argo CD Image Updater replaced Watchtower | - | cAdvisor/exporter: profile `legacy-k8s-moved` + revert homelab-k8s `apps/prometheus/prometheus.yml` |
+| everything else | nothing is left in Docker | - | - |
 
 **Reaching ntfy**: Docker containers and host scripts publish to `http://192.168.1.179:30105` (the NodePort, no internet hop); pods use `http://ntfy.ntfy.svc.cluster.local`; phones and anything off the LAN use `https://ntfy.markcheli.com`. Never `http://ntfy` (that Docker name is gone). User/ACL admin: `kubectl -n ntfy exec deploy/ntfy -- ntfy user|access|token ...`.
 
@@ -61,10 +64,11 @@ This document provides Claude Code with comprehensive instructions for managing 
 - **Makefile**: `make k8s-status`, `k8s-logs a=APP`, `k8s-restart a=APP`, `k8s-psql a=APP`, `k8s-dump a=APP`, `k8s-rollback a=APP`. `make deploy/pull/restart s=APP` refuse moved apps (naming a profiled Compose service would start the old container).
 - **Deploy**: new images arrive by themselves (Argo CD Image Updater, digest behind `:latest`, rolling update with no downtime); config changes are PRs to MCheli/homelab-k8s; Secrets are created on the server from `.env` (homelab-k8s `docs/app-pattern.md`). Argo CD UI: https://192.168.1.179:30443 (LAN).
 - **Pattern for moving an app**: homelab-k8s `docs/app-pattern.md` (stateless) and `docs/postgres.md` (database: CNPG cluster, NetworkPolicies, nightly dump, the restore test every database must pass, restore-test log). NodePorts: `docs/ports.md` there (30000-32000 only; Plex owns 32400).
-- **Rollback**: `make k8s-rollback a=APP`, then set the app's nginx backend back to the Compose upstream named in the comment above it, `nginx -t`, reload. Phase 7 apps (openclaw, minecraft, asa, plex, seafile) roll back in one step through `scripts/k8s-move-p7.sh rollback APP` (nginx included).
+- **Rollback**: `make k8s-rollback a=APP`, then set the app's nginx backend back to the Compose upstream named in the comment above it, `nginx -t`, reload. Since phase 8 a single-app rollback also means bringing the Docker nginx back first (`make k8s-rollback a=edge`), since only it can reach Compose containers by name. Phase 7 apps (openclaw, minecraft, asa, plex, seafile) roll back in one step through `scripts/k8s-move-p7.sh rollback APP` (nginx included).
 - **Planned stops never page**: before stopping anything Kuma watches, open a Kuma maintenance window (`venv/bin/python scripts/kuma-maintenance.py start "<why>" "<monitor>"`, end it afterwards: no Down and no Up push), and add any Compose container you stop to `container-died`'s must_not list (apply it live with `apply-monitors.py`). Host ports: hostNetwork/hostPort pods meet ufw (INPUT policy DROP) where Docker's publishing bypassed it, and their sockets show up in `emit_security_telemetry.sh`'s port check.
 - **Game servers and Plex**: Minecraft and ARK take their game ports as hostPorts (an iptables DNAT, no host socket: `sudo iptables -t nat -S | grep -- '--dport 7777'`); Plex runs on hostNetwork, and ufw admits 172.16.0.0/12 to 32400 (nginx) and the LAN to 32400/32469/1900. The UPS pre-shutdown saves both worlds through `k3s kubectl exec`; `scripts/kuma-push-ark.sh` reports the asa pod's readiness (= 7777/udp bound).
-- **Observability**: Prometheus, Grafana and OpenSearch themselves run in k3s (see the table). Fluent Bit (Docker) ships pod logs with the Compose `container_name`; Prometheus scrapes kube-state-metrics, node-exporter (both in-cluster), cAdvisor and the NGINX exporter (Docker, `172.24.0.1`); Grafana rules `hl-pod-restarting` / `hl-pod-not-ready` push to ntfy; `scripts/sbom-scan.sh` also scans k3s images; `scripts/test_infrastructure.py` checks Deployments, DaemonSets, CNPG clusters and Argo CD apps. Grafana alert rules, dashboards and contact points are edited in homelab-k8s `apps/grafana/`.
+- **Edge nginx**: vhost changes are PRs to homelab-k8s `apps/edge/conf.d/production.conf` (no restart: the `reloader` sidecar runs `nginx -t` and reloads within ~15 s, and refuses a config that fails the test, logging `RELOAD REFUSED`); `make nginx-test` / `make nginx-reload` run in the pod. This repo's `infrastructure/nginx/conf.d/production.conf` is the Docker rollback's copy; keep both in step or regenerate the edge's with `scripts/k8s-edge-conf.py`. Let's Encrypt renewal (`renew-letsencrypt-certs.sh`) refreshes the edge's TLS Secrets. The node's own requests reach `*.ops` as 192.168.1.179 (allowed); pods' requests arrive as 10.42.0.1 (refused), as before.
+- **Observability**: Prometheus, Grafana and OpenSearch themselves run in k3s (see the table). Fluent Bit (a DaemonSet) ships pod logs with the Compose `container_name`; Prometheus scrapes kube-state-metrics, node-exporter (both in-cluster), the kubelet's cAdvisor (job `cadvisor`, `name` relabelled like before) and the edge's NGINX exporter sidecar; Grafana rules `hl-pod-restarting` / `hl-pod-not-ready` push to ntfy; `scripts/sbom-scan.sh` also scans k3s images; `scripts/test_infrastructure.py` checks Deployments, DaemonSets, CNPG clusters and Argo CD apps. Grafana alert rules, dashboards and contact points are edited in homelab-k8s `apps/grafana/`.
 - **Backups**: each CNPG database is dumped nightly (01:30 UTC) to `/data/k3s-pg-dumps/<app>/`; `scripts/backup.sh` mirrors that to the NAS and fails if a dump is 26 h old. App files on PVCs (ntfy `ntfy-data`, Dependency-Track `deptrack-data`, knowledge `knowledge-data`, homelab-mcp `homelab-mcp-data`, Prometheus `prometheus-data`, Grafana `grafana-data`, Minecraft `minecraft-data`, ARK `asa-data` (without the Proton prefix), Plex `plex-config`, energy-monitor `energy-monitor-data`, Uptime Kuma `uptime-kuma-data`) are mirrored by `backup_k3s_volumes` to `latest/k3s-volumes/<ns>_<pvc>/` (list `K3S_VOLUMES` in backup.sh; add every new PVC that holds state; OpenSearch's logs are not backed up, as before the move).
 - **Host limits**: `fs.inotify.max_user_instances=1024` (`infrastructure/sysctl/`): with k3s next to Docker the default 128 ran out and Fluent Bit could not start its inputs.
 - **Temporary**: agents have passwordless sudo on the server (`/etc/sudoers.d/91-claude-k8s-move`) until the move is finished.
@@ -183,7 +187,7 @@ Pull requests are merged with the approved helper on the Mac mini, `~/.local/bin
 ### Active Services
 The main stack is `docker-compose.yml` + `docker-compose.prod.yml`; entries 27 and 31 have standalone compose files. Entries marked **in k3s** run in the cluster instead (see "Hybrid state" above); their Compose definitions stay for rollback only. Images marked digest-pinned are not watchtower-managed and are bumped deliberately; the `ghcr.io/mcheli/*` app images carry the Watchtower label and update themselves.
 
-1. **nginx** - Reverse proxy and SSL termination, built from `infrastructure/nginx` (image `ghcr.io/mcheli/nginx`). `conf.d/` and `certs/` are bind-mounted (config edits need only `nginx -t` + reload); `nginx.conf` (log format) is baked into the image and needs a rebuild. On the `infrastructure`, `demo-proxy` and `openclaw_nginx-openclaw` networks.
+1. **nginx** - Reverse proxy and SSL termination. **In k3s since 2026-12-07** (homelab-k8s `apps/edge`, Deployment `nginx`, hostPorts 80/443; image `nginx-edge` built from `infrastructure/nginx/Dockerfile.edge` and imported into containerd; `nginx.conf`, `00-tls.conf` and the vhosts as ConfigMaps, reloaded in place by the `reloader` sidecar; the three certificates as TLS Secrets, the htpasswd as a Secret; NGINX exporter sidecar). Moved after a request-by-request parity test (`scripts/k8s-edge-parity.sh`); switched with `scripts/k8s-move-p8.sh edge-switch` (~10 s). The Compose service (built from `infrastructure/nginx`, bind-mounted `conf.d/` and `certs/`) is the stopped rollback: `docker start nginx`.
 2. **personal-website** - Nuxt.js personal portfolio (image from ghcr.io/mcheli/personal-website). **Runs in k3s since 2026-12-07** (private repo MCheli/homelab-k8s, `apps/personal-website`, NodePort 30100; Argo CD Image Updater deploys new images, not Watchtower). nginx proxies to `192.168.1.179:30100`; the Compose service is kept under profile `legacy-k8s-moved` for rollback only.
 3. **cookbook** / **cookbook-db** - Cookbook app (FastAPI + Vue, image from ghcr.io/mcheli/cookbook, port 8000): public recipes, Google sign-in for anyone, weekly lists, Whole Foods cart, AI on each user's own Anthropic key (no server AI key). **cookbook-demo** / **cookbook-demo-db**: the read-only public demo (Claudius Banks seed), **in k3s since 2026-12-07** (homelab-k8s `apps/cookbook-demo`, CloudNativePG `cookbook-demo-db`, NodePort 30103, NetworkPolicy: app reaches only its DB and the internet; cron `kubectl rollout restart`s it nightly to reseed); its Compose services are stopped under profile `legacy-k8s-moved` (volume kept). Deploy with checks: `scripts/cookbook-deploy.sh` (production cookbook only)
 4. **flask-api** - Python Flask REST API (image from ghcr.io/mcheli/flask-api). **Runs in k3s since 2026-12-07** (MCheli/homelab-k8s `apps/flask-api`, NodePort 30101, Image Updater; secrets in the k8s Secret `flask-api-env` made from `.env`; ntfy via its public URL). nginx proxies flask.markcheli.com and www…/api/ to `192.168.1.179:30101`; Compose service under profile `legacy-k8s-moved` for rollback only.
@@ -194,21 +198,21 @@ The main stack is `docker-compose.yml` + `docker-compose.prod.yml`; entries 27 a
 9. **opensearch** - Log aggregation and search (daily `logs-homelab-*` indices, 90-day retention, log-based alert monitors). **In k3s since 2026-12-07** (homelab-k8s `apps/opensearch`, NodePort 30162, data on PVC `opensearch-data`; moved with an identical copy of the data directory, Compose service under `legacy-k8s-moved`). Everything on the host reaches it at `http://192.168.1.179:30162`.
 10. **opensearch-dashboards** - OpenSearch visualization (4 saved log dashboards). **In k3s since 2026-12-07** (`apps/opensearch-dashboards`, NodePort 30163, stateless).
 11. **grafana** - Metrics dashboards (7 provisioned dashboards) and the Prometheus alert rules that push to ntfy, incl. `hl-pod-restarting` / `hl-pod-not-ready` for k3s pods. **In k3s since 2026-12-07** (`apps/grafana`, NodePort 30161, grafana.db on PVC `grafana-data`). Its provisioning (dashboards, rules, contact points, policy) is in homelab-k8s `apps/grafana/` now; `infrastructure/monitoring/grafana/provisioning/` here is the Compose rollback's copy.
-12. **prometheus** - Metrics collection and storage (30-day retention). **In k3s since 2026-12-07** (`apps/prometheus`, NodePort 30160, TSDB on PVC `prometheus-data`, scrape config `apps/prometheus/prometheus.yml`: in-cluster kube-state-metrics and node-exporter, cAdvisor and the NGINX exporter at `172.24.0.1`; job/instance labels kept from Compose). A merged config change rolls the pod; `make prometheus-reload` forces a reload.
-13. **cadvisor** - Container resource monitoring. Stays in Docker (reads the Docker daemon); published on `172.24.0.1:9180` (the infrastructure network's gateway, not the LAN) for Prometheus in k3s.
-14. **fluent-bit** - Log shipper: Docker logs, Docker events, k3s pod logs (`/var/log/containers`, kube-system excluded; `container_name` = k8s container name, plus `k8s_namespace`/`k8s_pod`, `source: k8s`) and the Plex, Seafile and fail2ban log files → OpenSearch at its NodePort. Stays in Docker: a DaemonSet would need docker.sock and `/var/lib/docker` mounted for the Docker half of its inputs.
+12. **prometheus** - Metrics collection and storage (30-day retention). **In k3s since 2026-12-07** (`apps/prometheus`, NodePort 30160, TSDB on PVC `prometheus-data`, scrape config `apps/prometheus/prometheus.yml`: in-cluster kube-state-metrics, node-exporter and the edge's NGINX exporter, the kubelet's cAdvisor on 10250; job/instance labels kept from Compose). A merged config change rolls the pod; `make prometheus-reload` forces a reload.
+13. **cadvisor** - **Retired 2026-12-07**: container metrics come from the kubelet's built-in cAdvisor (Prometheus job `cadvisor`, ServiceAccount token, `name` relabelled as before; homelab-k8s `apps/prometheus`). Its cadvisor.ops UI and Kuma monitor went with it; the Compose service is a stopped rollback copy.
+14. **fluent-bit** - Log shipper: k3s pod logs (`/var/log/containers`, kube-system excluded; `container_name` = k8s container name, plus `k8s_namespace`/`k8s_pod`, `source: k8s`; the CNPG tallied-db log rebuilt as the Compose line), any Docker container's logs, and the Plex, Seafile and fail2ban log files → OpenSearch. **A k3s DaemonSet since 2026-12-07** (homelab-k8s `apps/fluent-bit`, config there; tail positions in `/data/k3s/fluent-bit`; no Docker event stream, so `container-died` has nothing to watch any more and pod crashes alert through `hl-pod-restarting`/`hl-pod-not-ready`). The config here (`infrastructure/fluent-bit/`) is the rollback's.
 15. **node-exporter** - Host system metrics (CPU, memory, disk) plus textfile metrics written by cron scripts (`logs/textfile/`). **In k3s since 2026-12-07** (`apps/node-exporter`, a DaemonSet with the same host view; ClusterIP only).
-16. **nginx-exporter** - NGINX metrics for Prometheus. Stays in Docker next to nginx; published on `172.24.0.1:9113`.
-17. **tallied** / **tallied-scheduler** - Personal finance dashboard (image from ghcr.io/mcheli/tallied); the scheduler is the same image running background jobs.
-18. **tallied-db** - PostgreSQL database for Tallied. Port 5432 is public on purpose (per-household `tld_*` roles, hostssl + scram; `tallied`/`tallied_app` and the Database page's per-tenant query logins `tallied_sql_runner_*` rejected from outside Docker). Host fail2ban jail `postgresql-tallied` bans guessing on 5432 in DOCKER-USER (log fed by Fluent Bit to `/var/log/pg-auth/`); bans and `tld_` logins alert via ntfy. Docs: `infrastructure/fail2ban/README.md`
+16. **nginx-exporter** - NGINX metrics for Prometheus. **Retired 2026-12-07** as a container: a sidecar of the k3s edge nginx (Service `nginx-metrics.edge:9113`, job `nginx-exporter`, same instance label).
+17. **tallied** / **tallied-scheduler** - Personal finance dashboard (image from ghcr.io/mcheli/tallied); the scheduler is the same image running background jobs. **In k3s since 2026-12-07** (homelab-k8s `apps/tallied`, Image Updater; Secret `tallied-env` from `.env`; NodePort 30242 only for the Docker nginx rollback).
+18. **tallied-db** - PostgreSQL database for Tallied. Port 5432 is public on purpose (per-household `tld_*` roles, hostssl + scram; `tallied`/`tallied_app`/`postgres` and the Database page's per-tenant query logins `tallied_sql_runner_*` only from pods, never from the masqueraded 10.42.0.1). **In k3s since 2026-12-07** (CloudNativePG `tallied-db`, moved after a restore test with identical row counts; the host's 5432 is Service `tallied-db-public`'s externalIP with eTP Local, so clients keep their address; nightly dump + roles in `/data/k3s-pg-dumps/tallied/`). Host fail2ban jail `postgresql-tallied` bans guessing on 5432 (and the LAN NodePort 30243) in mangle PREROUTING, before kube-proxy's DNAT (log fed by Fluent Bit, which rebuilds the Compose log line from CNPG's JSON, to `/var/log/pg-auth/`); lockout proven from a TEST-NET address on 2026-12-07; bans and `tld_` logins alert via ntfy. Docs: `infrastructure/fail2ban/README.md`, homelab-k8s `docs/runbook.md` "Tallied: public 5432"
 19. **tallied-demo** / **tallied-demo-db** - Tallied public demo at money-demo.markcheli.com: read-only, made-up Claudius Banks data. **In k3s since 2026-12-07** (homelab-k8s `apps/tallied-demo`, CloudNativePG `tallied-demo-db`, NodePort 30104; the app connects as `tallied_app`, which with the `tallied_sql_runner_*` roles came over in the restore; NetworkPolicy: app reaches only its DB and the internet; no scheduler; cron `kubectl rollout restart`s it nightly to reseed). Compose services stopped under profile `legacy-k8s-moved` (volume kept).
 20. **tasks** / **tasks-db** - Cycle-based todo app (image from ghcr.io/mcheli/tasks), Google SSO auth. The app also serves the **Tasks MCP connector** for claude.ai at https://tasks.markcheli.com/mcp (OAuth; sign-in limited to the same allowlist as homelab-mcp, `HOMELAB_MCP_ALLOWED_EMAILS`; never on the demo). **In k3s since 2026-12-07** (homelab-k8s `apps/tasks`, NodePort 30120, CloudNativePG `tasks-db`; Compose services under `legacy-k8s-moved`, volume kept). Deploy with checks: `scripts/tasks-deploy.sh`
 21. **tasks-demo** / **tasks-demo-db** - Tasks public demo at tasks-demo.markcheli.com, **in k3s since 2026-12-07** like the Tallied demo (homelab-k8s `apps/tasks-demo`, CloudNativePG `tasks-demo-db`, NodePort 30102, nightly `kubectl rollout restart` reseed); Compose services stopped under profile `legacy-k8s-moved` (volume kept).
 22. **daily-report** - Thermal-printer daily report generator (image from ghcr.io/mcheli/daily-report) for the LAN printer at 192.168.1.147:9100. Scheduled printing is **paused** since 2026-11-23 (printer unplugged): `REPORT_TIMES` is empty. **In k3s since 2026-12-07** (homelab-k8s `apps/daily-report`, NodePort 30165, Image Updater; Prometheus in-cluster, Secret `daily-report-env`); to resume printing set `REPORT_TIMES` to `05:00` (US Eastern) in its `deployment.yaml` there (PR). The preview page and `/trigger` (report.ops) still work.
 23. **energy-monitor** / **energy-monitor-db** - Panel tool that maps breaker circuits to energy-monitor CT channels (image `ghcr.io/mcheli/panel-tool`, from MCheli/energy-monitor). LAN-only at energy.ops.markcheli.com; it has no login of its own, so it must stay behind the `*.ops` allowlist. **In k3s since 2026-12-07** (homelab-k8s `apps/energy-monitor`, NodePort 30122 limited by NetworkPolicy to LAN/Docker/pod sources, CloudNativePG `energy-monitor-db`, PVC `energy-monitor-data`). It stores no readings: the live state comes from the ESPHome meter (192.168.1.224) on each request.
-24. **uptime-kuma** - Uptime monitor and the public status page https://status.markcheli.com (digest-pinned slim image). Probes the public, LAN and game endpoints and alerts through ntfy; monitors, notification and status page are set up by `scripts/setup_uptime_kuma.py`. **In k3s since 2026-12-07** (homelab-k8s `apps/uptime-kuma`, NodePort 30164, PVC `uptime-kuma-data`; moved with `scripts/k8s-move-uptime-kuma.sh`, task #288): its monitors probe moved services at their NodePorts and cAdvisor at `172.24.0.1:9180`, and "ARK Server" is a push monitor fed every minute by `scripts/kuma-push-ark.sh` (cron, through nginx; token `KUMA_ARK_PUSH_TOKEN`). Its ntfy notification posts to `http://192.168.1.179:30105`.
+24. **uptime-kuma** - Uptime monitor and the public status page https://status.markcheli.com (digest-pinned slim image). Probes the public, LAN and game endpoints and alerts through ntfy; monitors, notification and status page are set up by `scripts/setup_uptime_kuma.py`. **In k3s since 2026-12-07** (homelab-k8s `apps/uptime-kuma`, NodePort 30164, PVC `uptime-kuma-data`; moved with `scripts/k8s-move-uptime-kuma.sh`, task #288): its monitors probe moved services at their NodePorts, and "ARK Server" is a push monitor fed every minute by `scripts/kuma-push-ark.sh` (cron, through nginx; token `KUMA_ARK_PUSH_TOKEN`). Its ntfy notification posts to `http://192.168.1.179:30105`.
 25. **ntfy** - Push notifications for homelab alerts (ntfy.markcheli.com, deny-all auth, topic `homelab`). **In k3s since 2026-12-07** (homelab-k8s `apps/ntfy`, NodePort 30105, server.yml as a ConfigMap there, user.db/cache.db on PVC `ntfy-data`; Compose service under `legacy-k8s-moved`). OpenSearch alerting, Uptime Kuma, Grafana, Watchtower, the cron wrapper, NUT, homelab-mcp's `alerts_recent` and Dependency-Track all publish to (or read from) it (replaced email alerting 2026-10-31); the URL each one uses is in the "Reaching ntfy" note above. Routes: `docs/OBSERVABILITY.md#alerting`; ntfy setup: `infrastructure/opensearch/config/alerting/README.md`
-26. **watchtower** - Automatic updates for containers with the label `com.centurylinklabs.watchtower.enable=true` (the `ghcr.io/mcheli/*` apps still in Compose; k3s apps are updated by Argo CD Image Updater), polling every 5 minutes. Each update session's report goes to ntfy (silent priority); failures also page through the OpenSearch `watchtower-update-failure` monitor. Digest-pinned itself.
+26. **watchtower** - **Retired 2026-12-07** (container removed, Compose service and its `watchtower-update-failure` monitor retired): every `ghcr.io/mcheli/*` app runs in k3s, where Argo CD Image Updater follows the digest behind `:latest` (one ImageUpdater per app in homelab-k8s `argocd/applications/`; status `kubectl -n argocd get imageupdaters`). Third-party images are digest-pinned and bumped deliberately.
 27. **openclaw** - Self-hosted agent/automation runtime (image `ghcr.io/openclaw/openclaw`, pinned by digest in `infrastructure/openclaw/docker-compose.yml`), on `openclaw-net` (egress) plus the internal `openclaw_nginx-openclaw` network; runtime data (secrets, credentials, workspace, agent state) under `infrastructure/openclaw/` (gitignored). **In k3s since 2026-12-07** (homelab-k8s `apps/openclaw`, NodePort 30200, the same folders mounted in place; Secret `openclaw-env` from `infrastructure/openclaw/.env`; `trustedProxies` in openclaw.json also lists 10.42.0.1/32, where nginx's NodePort traffic arrives from). Only the Discord channel is in use; the control UI is proxied by the main nginx at https://openclaw.ops.markcheli.com (LAN-only, :443 only — the old :80 ESP32 WebSocket path was removed 2026-11-01).
 28. **deptrack-apiserver / deptrack-frontend / deptrack-db** - OWASP Dependency-Track v5 (LAN-only, deptrack.ops.markcheli.com): CVE tracking of every running container's SBOM. `scripts/sbom-scan.sh` (Syft, cron 03:30 UTC) uploads nightly; new HIGH/CRITICAL findings go to ntfy. Images pinned by digest, not watchtower-managed. **In k3s since 2026-12-07** (homelab-k8s `apps/deptrack`: namespace `deptrack`, CloudNativePG `deptrack-db` on Postgres 17, KEK keyset on PVC `deptrack-data`, NodePorts 30106 UI / 30107 API; the scanner uses the API NodePort). Docs + runbook: `docs/dependency-track.md`
 29. **homelab-mcp** - claude.ai connector (remote MCP server): read-only tools for the Seafile "AI Context" library (a backup copy of the notes since the 2026-11-23 cut-over), `notes_*` tools forwarded to basic-memory in-cluster (fixed allowlist: 6 read tools plus `notes_write`/`notes_edit` since the cut-over, the only write path for AI notes; project pinned; no delete/move; writes refused under `templates/`; `HOMELAB_MCP_NOTES_MCP_URL`), plus optional `bus_*` tools that start Claude Code sessions on the Mac mini by ssh over the LAN (forced command into bus-gateway in the private mac-mini-collector repo; the mini has no public port) and, over that same link, four **read-only iMessage tools** (`imessage_recent`, `imessage_search`, `imessage_threads`, `imessage_unanswered`, since 2026-11-23: bus-gateway forwards them to the mini's iMessage service, `collector imessage-serve`, a LaunchAgent under the collector's Full-Disk-Access launcher that opens chat.db `mode=ro` and listens on a 0600 Unix socket; verification codes dropped, tapbacks skipped, limit ≤100, text ≤1,000 chars, answers ≤50 KB; no message text in any log; no new secret or port), plus `imessage_send` since 2026-11-28 (existing chats only, exact match or an error listing candidates, ≤2,000 chars + one image ≤10 MB, 10/hour, append-only audit log and `~/.session-bus/imessage-send-off` on the mini; MCP request bodies raised to 16 MB in server.py and nginx for the image), plus the read-only `alerts_recent` tool since 2026-12-05 (polls ntfy topic `homelab` through its k3s NodePort as ntfy user `claude-reader`, read-only; `NTFY_READ_TOKEN` in `.env`; off when unset), built locally from `infrastructure/homelab-mcp` (not GHCR, not watchtower-managed). **In k3s since 2026-12-07** (homelab-k8s `apps/homelab-mcp`, NodePort 30142, OAuth store on PVC `homelab-mcp-data`, the image imported into containerd; Seafile through `https://files.markcheli.com`, basic-memory and ntfy in-cluster, the Mac mini by ssh); the Compose service is under `legacy-k8s-moved`, rollback `scripts/k8s-rollback-homelab-mcp.sh`. Google OAuth sign-in limited to `HOMELAB_MCP_ALLOWED_EMAILS`; Seafile access via a read-only library token (startup refuses an rw token). Edge-routed at https://mcp.markcheli.com (MCP endpoint `/mcp`). Docs: `infrastructure/homelab-mcp/README.md`
@@ -232,7 +236,7 @@ Plain files with an install header, installed on the host by hand (or by an agen
 - **logrotate** - `infrastructure/logrotate/83rr-backup` (caps the backup log)
 
 ### Service Dependencies
-- **nginx** must start first (other services proxy through it)
+- **nginx** (the k3s edge) carries every vhost; an edge pod restart (image or pod-spec change) is a few seconds without any site, since hostPorts allow one pod at a time
 - **prometheus** should start before **grafana** (datasource dependency)
 - All other services are independent
 
@@ -277,7 +281,6 @@ Each service can use `.env` files from its infrastructure directory:
 
 - **https://dashboard.ops.markcheli.com** - Grafana dashboards (user `admin`, password in `.env` as `GRAFANA_ADMIN_PASSWORD`; rotated 2026-10-18, compose refuses to start without it)
 - **https://prometheus.ops.markcheli.com** - Prometheus metrics
-- **https://cadvisor.ops.markcheli.com** - Container monitoring
 - **https://logs.ops.markcheli.com** - OpenSearch Dashboards
 - **https://opensearch.ops.markcheli.com** - OpenSearch API
 - **https://report.ops.markcheli.com** - Daily report HTML preview + ad-hoc trigger API (LAN-only, bearer token required for `/trigger`)
@@ -316,7 +319,7 @@ Three certificates are in use (check with `grep -h ssl_certificate infrastructur
 **Renewal (2039-2040)**: create a new Origin Certificate for `*.markcheli.com` in the Cloudflare dashboard (SSL/TLS → Origin Server), then:
 ```bash
 cp new-certs/wildcard-markcheli.crt new-certs/wildcard-markcheli.key infrastructure/nginx/certs/
-docker compose exec nginx nginx -t && docker compose exec nginx nginx -s reload
+make nginx-test && make nginx-reload   # in the k3s edge pod (it also reloads by itself when its Secrets change)
 ```
 (The old API script, `cloudflare_ssl_manager.py`, is in `scripts/archive/` and is not maintained.)
 
@@ -386,9 +389,7 @@ openssl s_client -connect www.markcheli.com:443 -servername www.markcheli.com
 - Query interface for metrics
 - 30-day retention policy
 
-**cAdvisor**: https://cadvisor.ops.markcheli.com
-- Real-time container resource monitoring
-- Per-container CPU/memory/network stats
+**Container metrics**: the kubelet's built-in cAdvisor, scraped by Prometheus (job `cadvisor`); per-container CPU/memory/network in the Grafana container dashboards (the cadvisor.ops UI retired with the Compose cAdvisor on 2026-12-07)
 
 Logs, log dashboards and every alert route: **`docs/OBSERVABILITY.md`**.
 
@@ -441,7 +442,7 @@ container_memory_usage_bytes{name!=""} / 1024 / 1024 / 1024
 4. **Add NGINX routing** (if web service):
    - Edit `infrastructure/nginx/conf.d/production.conf` (public and `*.ops` vhosts both live here)
    - Add upstream and server block
-   - Reload NGINX: `docker compose exec nginx nginx -s reload`
+   - Reload NGINX: `make nginx-reload   # in the k3s edge pod`
 
 5. **Add DNS record** in Cloudflare dashboard (or `scripts/cloudflare_dns_manager.py create` for a LAN-only `*.ops` name)
 6. **Add an Uptime Kuma monitor** (`scripts/setup_uptime_kuma.py`) and, if it keeps data, add it to `scripts/backup.sh`
@@ -482,16 +483,16 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml restart <service
 ### NGINX Configuration Changes
 ```bash
 # Test NGINX configuration
-docker compose exec nginx nginx -t
+make nginx-test     # in the k3s edge pod
 
 # Reload NGINX (without downtime)
-docker compose exec nginx nginx -s reload
+make nginx-reload   # in the k3s edge pod
 
-# View NGINX error logs
-docker compose logs nginx
+# View NGINX logs (and the reloader's: -c reloader)
+make k8s-logs a=edge
 
 # Check NGINX routing
-docker compose exec nginx cat /etc/nginx/conf.d/production.conf
+kubectl -n edge exec deploy/nginx -c nginx -- cat /etc/nginx/conf.d/production.conf
 ```
 
 ---
@@ -529,7 +530,7 @@ curl -s http://192.168.1.179:30160/-/healthy  # Prometheus (k3s NodePort; answer
 docker compose logs --tail 100 | grep -i error
 
 # 4. Verify NGINX config is valid
-docker compose exec nginx nginx -t
+make nginx-test     # in the k3s edge pod
 
 # 5. Run infrastructure tests (if available)
 python scripts/test_infrastructure.py
@@ -592,8 +593,8 @@ When encountering 4XX/5XX errors:
 ```bash
 # ✅ CORRECT: Edit and reload
 vim infrastructure/nginx/conf.d/production.conf
-docker compose exec nginx nginx -t
-docker compose exec nginx nginx -s reload
+make nginx-test     # in the k3s edge pod
+make nginx-reload   # in the k3s edge pod
 # Test: curl -I https://new-service.markcheli.com
 ```
 
@@ -782,10 +783,10 @@ docker compose logs -f <service>
 $DC restart <service>
 
 # Reload NGINX config
-docker compose exec nginx nginx -s reload
+make nginx-reload   # in the k3s edge pod
 
 # Test NGINX config
-docker compose exec nginx nginx -t
+make nginx-test     # in the k3s edge pod
 
 # Health check
 curl -I https://www.markcheli.com
@@ -830,5 +831,5 @@ CLOUDFLARE_EMAIL=your_email@example.com
 ---
 
 **Last Updated**: December 7, 2026
-**Architecture Version**: Phase 6 (NGINX + Cloudflare + Docker Compose) with the k3s move under way (phase 3 of the move done: CloudNativePG, the three demos)
+**Architecture Version**: k3s + Argo CD (NGINX edge in k3s + Cloudflare); the k3s move's phase 8 (2026-12-07) left nothing running in Docker Compose. Still to come: the final pruning (Compose definitions, Docker volumes after Mark's OK, the temporary sudo rule).
 **Status**: Production-ready, all services operational

@@ -29,8 +29,8 @@ below are a hot copy of the data dirs and may not be crash-consistent.
 | Service | Dump | Container | Command |
 |---|---|---|---|
 | Seafile (MariaDB) | `seafile_<ts>.sql.gz` | `seafile-db` (the k3s pod `seafile/seafile-db` once Seafile has moved: `kubectl exec ... mariadb-dump`; whichever side runs) | `mysqldump --all-databases` |
-| Tallied (PostgreSQL) | `tallied_<ts>.sql.gz` | `tallied-db` | `pg_dump tallied` |
-| Tallied roles (PostgreSQL) | `tallied_globals_<ts>.sql.gz` | `tallied-db` | `pg_dumpall --globals-only`: the `tld_*`, `tallied_app` and `tallied_sql_runner_*` roles with their password hashes, which `pg_dump` leaves out. Restore before the Tallied dump. The other Postgres containers hold only their owner role |
+| Tallied (PostgreSQL) | `tallied_<ts>.sql.gz` | CloudNativePG `tallied/tallied-db-1` since 2026-12-07 (the Compose `tallied-db` when a rollback runs it) | `pg_dump tallied` |
+| Tallied roles (PostgreSQL) | `tallied_globals_<ts>.sql.gz` | same | `pg_dumpall --globals-only`: the `tld_*`, `tallied_app` and `tallied_sql_runner_*` roles with their password hashes, which `pg_dump` leaves out. Restore before the Tallied dump (in CNPG skip the `postgres`/`streaming_replica` lines; `homelab-k8s scripts/pg-cutover-restore.sh` filters them). The k3s CronJob also writes `roles_<ts>.sql.gz` next to its nightly dump in `/data/k3s-pg-dumps/tallied/`. The other Postgres clusters hold only their owner role |
 | Tasks (PostgreSQL) | `tasks_<ts>.sql.gz` | the k3s CNPG pod `tasks/tasks-db-1` since 2026-12-07 (`tasks-db` after a rollback; whichever runs) | `pg_dump tasks` |
 | Cookbook (PostgreSQL) | `cookbook_<ts>.sql.gz` | the k3s CNPG pod `cookbook/cookbook-db-1` since 2026-12-07 (`cookbook-db` after a rollback) | `pg_dump cookbook` |
 | Energy Monitor (PostgreSQL) | `energy_monitor_<ts>.sql.gz` | the k3s CNPG pod `energy-monitor/energy-monitor-db-1` since 2026-12-07 (`energy-monitor-db` after a rollback) | `pg_dump panel_tool` |

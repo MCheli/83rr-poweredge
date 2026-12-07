@@ -5,9 +5,37 @@ Host fail2ban (Ubuntu package, 1.0.2) with two jails:
 | Jail | Watches | Ban |
 |---|---|---|
 | `sshd` | journald (Debian default, `jail.d/defaults-debian.conf`) | not managed here |
-| `postgresql-tallied` | `/var/log/pg-auth/tallied-db.log` | tcp 5432 in Docker's `DOCKER-USER` chain |
+| `postgresql-tallied` | `/var/log/pg-auth/tallied-db.log` | tcp 5432 and 30243 in mangle `PREROUTING` (before any DNAT) |
 
 This directory holds the `postgresql-tallied` jail (added 2026-11-25).
+
+**Since 2026-12-07 tallied-db runs in k3s** (MCheli/homelab-k8s `apps/tallied`,
+CloudNativePG; the host's 5432 is the Service `tallied-db-public`'s externalIP
+with `externalTrafficPolicy: Local`, so the client's address reaches Postgres).
+What changed for the jail:
+
+- **Where the ban sits**: kube-proxy DNATs 5432 in nat PREROUTING and its
+  forwarded packets never pass `DOCKER-USER`, so the ban moved to mangle
+  PREROUTING (`action.d/iptables-mangle-prerouting.conf`), which runs before
+  every nat rule (Docker's and kube-proxy's) and still sees the original port.
+  It also covers 30243, the Service's LAN NodePort.
+- **The log line**: CloudNativePG logs Postgres as JSON. Fluent Bit (a k3s
+  DaemonSet now; `cnpg_tallied_db` in `infrastructure/fluent-bit/docker_metadata.lua`
+  and its homelab-k8s copy) rebuilds the exact Compose line
+  (`<time> [pid] host=<ip> user=<u> db=<d> FATAL:  ...`) as `container_name
+  tallied-db`, so the filter, the ingest pipeline and the monitors below are
+  unchanged. The host comes only from CNPG's `connection_from` field; a user
+  name can't forge it (tested).
+- **pg_hba** is in homelab-k8s `apps/tallied/postgres.yaml`: the same rules with
+  the pod network (10.42.0.0/16) in place of Docker's, and the privileged roles
+  never trusted from 10.42.0.1 (masqueraded host/Docker traffic).
+- **Proof** (2026-12-07 19:00 UTC, `scripts/k8s-move-p8.sh f2b-proof`): from a
+  scratch Docker network on TEST-NET-1 (192.0.2.10, routed mode, no
+  masquerade): 15 failures logged with `host=192.0.2.10`, banned, the next
+  connections timed out; OpenSearch had the `pg_auth_failure` and `fail2ban_ban`
+  documents; `fail2ban-bans` fired in a dry run. The Postgres/fail2ban monitors
+  ignore 192.0.2.0/24 so such tests page nobody. After the cutover (20:25 UTC)
+  the public 5432 path was tested the same way: TLS, real address, counted.
 
 ## Why 5432 is public and what the jail does
 
@@ -30,11 +58,12 @@ What was missing was a limit on retries and any visibility. Now:
    to `/var/log/pg-auth/tallied-db.log`, log text only. The copies don't go to
    OpenSearch (the originals do). logrotate: `logrotate-pg-auth` (daily,
    14 kept, 20 MB cap, copytruncate).
-3. **The jail bans the address on 5432 only.** Docker-published ports never
-   pass ufw's INPUT chain, so the ban is `iptables-multiport` with
-   `chain=DOCKER-USER`, `blocktype=DROP` (Docker 29 here uses iptables-nft;
-   fail2ban's iptables actions write to the same nf_tables `ip filter` table).
-   After DNAT the destination port is the container's, also 5432.
+3. **The jail bans the address on 5432 only** (plus 30243, the k3s LAN door).
+   Until 2026-12-07 the ban was `iptables-multiport` in `DOCKER-USER` (a
+   Docker-published port never passes ufw's INPUT); since then it is
+   `iptables-mangle-prerouting`: a DROP in mangle PREROUTING, before Docker's
+   or kube-proxy's DNAT, on the original destination port. The jump is added
+   when the jail starts.
 4. **OpenSearch sees everything.** Fluent Bit also tails `/var/log/fail2ban.log`
    (`container_name: fail2ban`, every jail), and the ingest pipeline sets
    `event_type` (`pg_auth_failure`, `pg_connection_authorized`, `fail2ban_ban`,
@@ -83,10 +112,11 @@ steered onto another address. `fail2ban-regex` on test lines with a forged
 
 | File | Installed as |
 |---|---|
+| `action.d/iptables-mangle-prerouting.conf` | `/etc/fail2ban/action.d/iptables-mangle-prerouting.conf` (the ban, before any DNAT; since 2026-12-07) |
 | `filter.d/postgresql-tallied.conf` | `/etc/fail2ban/filter.d/postgresql-tallied.conf` |
 | `jail.d/postgresql-tallied.local` | `/etc/fail2ban/jail.d/postgresql-tallied.local` |
 | `fail2ban.d/83rr.local` | `/etc/fail2ban/fail2ban.d/83rr.local` (`dbpurgeage = 8d`) |
-| `fail2ban.service.d/after-docker.conf` | `/etc/systemd/system/fail2ban.service.d/after-docker.conf` (start after docker: the jail writes into `DOCKER-USER`) |
+| `fail2ban.service.d/after-docker.conf` | `/etc/systemd/system/fail2ban.service.d/after-docker.conf` (start after docker; a leftover from the DOCKER-USER ban, harmless) |
 | `logrotate-pg-auth` | `/etc/logrotate.d/pg-auth` |
 | `sudoers-fail2ban-status` | `/etc/sudoers.d/fail2ban-status` (440, `visudo -cf` first): passwordless `fail2ban-client status`, `status sshd`, `status postgresql-tallied` for mcheli, nothing else |
 
@@ -98,16 +128,16 @@ sudo infrastructure/fail2ban/install.sh           # install + fail2ban-client -t
 sudo infrastructure/fail2ban/install.sh --check   # status only
 ```
 
-Order on a fresh host: run install.sh (creates `/var/log/pg-auth`), then
-recreate Fluent Bit (`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps fluent-bit`),
-which mounts that directory.
+Order on a fresh host: run install.sh (creates `/var/log/pg-auth`) before the
+Fluent Bit DaemonSet starts (homelab-k8s `apps/fluent-bit`, hostPath type
+`Directory`: the pod waits for the folder).
 
 ## Everyday commands
 
 ```bash
 sudo fail2ban-client status postgresql-tallied    # passwordless for mcheli
-sudo iptables -S DOCKER-USER                      # the jump into f2b-postgresql-tallied
-sudo iptables -S f2b-postgresql-tallied           # one DROP line per banned address
+sudo iptables -t mangle -S PREROUTING | grep f2b  # the jump into f2b-postgresql-tallied
+sudo iptables -t mangle -S f2b-postgresql-tallied # one DROP line per banned address
 sudo fail2ban-client set postgresql-tallied unbanip <ip>   # let someone back in
 sudo fail2ban-regex /var/log/pg-auth/tallied-db.log /etc/fail2ban/filter.d/postgresql-tallied.conf
 ```
@@ -139,7 +169,8 @@ earlier bans age out of the database (8 days).
   fail2ban leaves them until it stops).
 - Passwordless `sudo -n fail2ban-client status postgresql-tallied` works for mcheli.
 
-The DOCKER-USER jump is added at the first ban, not at jail start.
+(Those 2026-11-25 tests ran against the Compose container with the old
+DOCKER-USER action; the k3s proof is at the top of this file.)
 
 Fluent Bit's file output writes the Docker `log` field as is, which ends in a
 newline, so the file has a blank line after each entry. fail2ban skips them.
