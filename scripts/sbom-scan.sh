@@ -37,6 +37,14 @@
 # a new "<tag>@<digest>" version on image change, old one deactivated); a
 # container with no project at all starts on "running".
 #
+# k3s (since 2026-12-07): every running pod container in the cluster is
+# scanned too, from the registry by the digest it runs. Apps moved off Compose
+# keep their project (container = namespace = the old container_name; a
+# CloudNativePG instance takes its cluster name, e.g. tasks-demo-db); other
+# pods are <namespace>-<container>. --deactivate-missing counts k3s workloads
+# as present, so a moved app is never deactivated. Needs kubectl with
+# ~/.kube/config (KUBECONFIG is set here for cron).
+#
 # After each run the current portfolio totals are appended as one JSON line to
 # logs/deptrack-metrics.jsonl and written to logs/textfile/deptrack.prom for
 # node-exporter's textfile collector (Grafana "Dependency-Track trend").
@@ -326,11 +334,62 @@ if [[ "$DT_READ" == true ]]; then
 fi
 
 # --- per-container work ----------------------------------------------------
+# k3s workloads (apps moved off Compose, cluster add-ons). Each running
+# container gets a project name that continues the Compose one:
+#   - a CloudNativePG instance (label cnpg.io/cluster) -> the cluster name
+#     (tasks-demo-db, the old Compose DB container's name);
+#   - a container named after its namespace (every moved app) -> that name;
+#   - anything else -> <namespace>-<container> (argocd-server), the same
+#     naming Fluent Bit uses for container_name.
+# K8S_REF[name] = the pod spec image, K8S_DIGEST[name] = the registry digest it
+# runs (repo@sha256:...). Syft reads these from the registry by digest (k3s
+# keeps its images in its own containerd, which Syft can't open).
+declare -A K8S_REF=() K8S_DIGEST=()
+K8S_ALL=()   # every k3s workload name, any phase (for --deactivate-missing)
+KUBECTL="${KUBECTL:-kubectl}"
+export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+k8s_inventory() {
+    local name ref digest phase
+    command -v "$KUBECTL" >/dev/null 2>&1 || { log "kubectl not found: k3s workloads not scanned"; return 0; }
+    "$KUBECTL" get pods -A -o json > "${WORK}/pods.json" 2>"${WORK}/kubectl-err" \
+        || { fail "could not list k3s pods: $(head -c 200 "${WORK}/kubectl-err")"; return 1; }
+    while read -r name phase ref digest; do
+        [[ -n "$name" ]] || continue
+        K8S_ALL+=("$name")
+        [[ "$phase" == Running && -n "$digest" ]] || continue
+        K8S_REF[$name]="$ref"
+        K8S_DIGEST[$name]="$digest"
+    done < <(python3 - "${WORK}/pods.json" <<'EOF'
+import json, sys
+for p in json.load(open(sys.argv[1]))["items"]:
+    ns, labels = p["metadata"]["namespace"], p["metadata"].get("labels") or {}
+    spec = {c["name"]: c["image"] for c in p["spec"].get("containers", [])}
+    for c in p["status"].get("containerStatuses") or []:
+        cn = c["name"]
+        if labels.get("cnpg.io/cluster") and cn == "postgres":
+            name = labels["cnpg.io/cluster"]
+        elif cn == ns:
+            name = cn
+        else:
+            name = f"{ns}-{cn}"
+        running = p["status"].get("phase") == "Running" and "running" in (c.get("state") or {})
+        digest = c.get("imageID", "")
+        print(name, "Running" if running else "Other", spec.get(cn, c.get("image", "")), digest if "@sha256:" in digest else "")
+EOF
+)
+}
+
 # image_info NAME -> "tag digest image_id image_ref" (digest is sha256:<hex>)
 image_info() {
     local name="$1" cfg_image image_id ref tag digest last repo
-    cfg_image=$(docker inspect -f '{{.Config.Image}}' "$name") || return 1
-    image_id=$(docker inspect -f '{{.Image}}' "$name") || return 1
+    if [[ -n "${K8S_DIGEST[$name]:-}" ]]; then
+        # k3s: no local image ID; the registry digest stands in for it.
+        cfg_image="${K8S_REF[$name]}"
+        image_id="sha256:${K8S_DIGEST[$name]##*@sha256:}"
+    else
+        cfg_image=$(docker inspect -f '{{.Config.Image}}' "$name") || return 1
+        image_id=$(docker inspect -f '{{.Image}}' "$name") || return 1
+    fi
     ref="${cfg_image%%@*}"
     last="${ref##*/}"
     if [[ "$last" == *:* ]]; then
@@ -901,8 +960,16 @@ scan_container() {
         bom="${WORK}/${image_id#sha256:}.cdx.json"
         log "  ${name} ${label}: generating SBOM"
         # By image ID first (exactly what runs); by the configured ref as a
-        # fallback, which resolves to the same local image.
-        if ! "$SYFT" scan "docker:${image_id}" -q -o "cyclonedx-json=${bom}" \
+        # fallback, which resolves to the same local image. k3s pods: from the
+        # registry by the digest the pod runs (~/.docker/config.json for ghcr).
+        if [[ -n "${K8S_DIGEST[$name]:-}" ]]; then
+            if ! "$SYFT" scan "registry:${K8S_DIGEST[$name]}" -q -o "cyclonedx-json=${bom}" \
+                    --source-name "$name" --source-version "$label" >"${WORK}/syft.log" 2>&1; then
+                fail "${name}: syft failed (registry ${K8S_DIGEST[$name]}): $(tail -n 3 "${WORK}/syft.log" | tr '\n' ' ' | cut -c1-200)"
+                rm -f "$bom"
+                return
+            fi
+        elif ! "$SYFT" scan "docker:${image_id}" -q -o "cyclonedx-json=${bom}" \
                 --source-name "$name" --source-version "$label" >"${WORK}/syft.log" 2>&1 \
            && ! "$SYFT" scan "docker:${image_ref}" -q -o "cyclonedx-json=${bom}" \
                 --source-name "$name" --source-version "$label" >>"${WORK}/syft.log" 2>&1; then
@@ -1181,6 +1248,10 @@ deactivate_missing() {
         fail "docker ps -a returned no containers (docker group / daemon?); nothing deactivated"
         return
     fi
+    # An app moved to k3s is not missing: its project continues under the
+    # same name. If k3s can't be listed, deactivate nothing.
+    k8s_inventory || { fail "k3s pods unknown; nothing deactivated"; return; }
+    (( ${#K8S_ALL[@]} == 0 )) || printf '%s\n' "${K8S_ALL[@]}" >> "${WORK}/running"
     if ! err=$(list_projects); then
         fail "could not list projects (${err})"
         return
@@ -1298,6 +1369,16 @@ if [[ ${#CONTAINERS[@]} -eq 0 ]]; then
     fail "docker ps returned no running containers (docker group / daemon?)"
     finish
 fi
+# k3s workloads join the list; a name that also runs in Docker (an app rolled
+# back to Compose with its pod still up) is scanned once, as the container.
+k8s_inventory
+for c in $(printf '%s\n' "${!K8S_DIGEST[@]}" | sort); do
+    if printf '%s\n' "${CONTAINERS[@]}" | grep -qxF -- "$c"; then
+        unset "K8S_DIGEST[$c]"
+        continue
+    fi
+    CONTAINERS+=("$c")
+done
 for c in "${CONTAINERS[@]}"; do
     [[ -z "$ONLY" || "$c" == "$ONLY" ]] || continue
     TOTAL=$((TOTAL + 1))

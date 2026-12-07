@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (`offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (`sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -382,6 +382,16 @@ Talks to `deptrack-apiserver` on the docker bridge (no nginx), reads
 `DT_API_KEY` / `DT_TRIAGE_API_KEY` / `NTFY_PUBLISH_TOKEN` from `.env`, logs to
 `logs/sbom-scan.log`, sends one ntfy push (topic `homelab`) on failure, one when analyses need review and one listing suppressions carried to a newer build (each also logged).
 No sudo; needs the docker group.
+
+k3s (since 2026-12-07): every running pod container in the cluster is scanned
+as well, from the registry by the digest it runs (`syft scan registry:...`;
+k3s keeps images in its own containerd). Project names continue the Compose
+ones: a moved app's container is named after its namespace and the old
+`container_name` (`flask-api`), a CloudNativePG instance takes its cluster name
+(`tasks-demo-db`), other pods are `<namespace>-<container>` (`argocd-server`).
+`--deactivate-missing` counts k3s workloads as present, so a moved app is never
+deactivated. Needs `kubectl` with `~/.kube/config` (the script sets
+`KUBECONFIG` for cron).
 
 **Usage:**
 ```bash
