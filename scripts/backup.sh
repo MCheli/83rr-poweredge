@@ -209,6 +209,30 @@ backup_tallied_db() {
     success "Tallied database backed up: ${dump_file}.gz"
 }
 
+# Dump the tallied-db cluster's roles (pg_dumpall --globals-only): pg_dump
+# leaves them out, and Tallied needs its per-household tld_* roles and the
+# tallied_app / tallied_sql_runner_* logins. Password hashes are included
+# (like the rest of databases/, a secret file). Restore these before the
+# tallied dump. The other Docker Postgres clusters hold only their owner role.
+backup_tallied_globals() {
+    log "Backing up Tallied Postgres roles..."
+    local dump_file="${BACKUP_ROOT}/databases/tallied_globals_${TIMESTAMP}.sql"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        echo "  Would dump tallied-db roles (pg_dumpall --globals-only) to ${dump_file}"
+        return
+    fi
+
+    docker exec tallied-db pg_dumpall -U tallied --globals-only \
+        > "${dump_file}" 2>/dev/null || {
+        error "Failed to dump Tallied Postgres roles"
+        return 1
+    }
+
+    gzip -f "${dump_file}"
+    success "Tallied Postgres roles backed up: ${dump_file}.gz"
+}
+
 # Dump Tasks PostgreSQL database
 backup_tasks_db() {
     log "Backing up Tasks database..."
@@ -784,6 +808,7 @@ main() {
     # Database backups (do these first while services are running)
     backup_seafile_db        || record_failure "Seafile DB dump"
     backup_tallied_db        || record_failure "Tallied DB dump"
+    backup_tallied_globals   || record_failure "Tallied Postgres roles dump"
     backup_tasks_db          || record_failure "Tasks DB dump"
     backup_cookbook_db       || record_failure "Cookbook DB dump"
     backup_energy_monitor_db || record_failure "Energy Monitor DB dump"

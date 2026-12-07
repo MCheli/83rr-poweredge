@@ -37,7 +37,7 @@ have. Paths in a snapshot start with `/src/...`:
 
 | Snapshot path | Host source | What |
 |---|---|---|
-| `/src/nas/databases/<svc>_<ts>.sql.gz` | `/mnt/nas/83rr-backup/databases/` | the **newest** dump of each database: seafile (MariaDB, all DBs), tallied, tasks, cookbook, energy_monitor, deptrack. restic's history keeps the older nights |
+| `/src/nas/databases/<svc>_<ts>.sql.gz` | `/mnt/nas/83rr-backup/databases/` | the **newest** dump of each database: seafile (MariaDB, all DBs), tallied, tallied_globals (tallied-db's roles), tasks, cookbook, energy_monitor, deptrack. restic's history keeps the older nights |
 | `/src/nas/latest/ai-context` | NAS copy of `/data/ai-context` | notes and RAW vaults with their local git history, scripts, configs, `.secrets` |
 | `/src/nas/latest/ai-context-db` | NAS | consistent copy of basic-memory's SQLite index |
 | `/src/nas/latest/config` | NAS copy of the repo checkout, `~/letsencrypt`, `/root/.nas-credentials` | includes every untracked secret file in the checkout (`.env`, nginx keys and `.htpasswd`, openclaw runtime data, ARK `GameUserSettings.ini`) |
@@ -60,12 +60,15 @@ have. Paths in a snapshot start with `/src/...`:
 | OpenSearch, Fluent Bit, Docker images | same as the NAS backup ([BACKUP_RESTORE.md](BACKUP_RESTORE.md#what-is-not-backed-up)) |
 | `/data/backups`, `/data/backups-manual`, `/data/asa*` | one-off pre-change copies; add to the targets in the script if any becomes important |
 
-**Database roles:** `pg_dump` saves one database, not the cluster's roles. The
-NAS backup also has the hot data-dir copy (which carries Tallied's per-household
-`tld_*` roles and the `tallied_app` / `tallied_sql_runner_*` logins); the
-off-site copy does not. After an off-site-only restore, recreate those roles
-before replaying the Tallied dump (or add a `pg_dumpall --globals-only` step to
-`backup.sh`; tracked as a follow-up).
+**Database roles:** `pg_dump` saves one database, not the cluster's roles.
+Since 2026-12-07 `backup.sh` also writes `tallied_globals_<ts>.sql.gz`
+(`pg_dumpall --globals-only` of `tallied-db`: Tallied's per-household `tld_*`
+roles and the `tallied_app` / `tallied_sql_runner_*` logins, with password
+hashes), and the newest one is in every snapshot. After an off-site restore,
+load it before the Tallied dump
+([BACKUP_RESTORE.md step 8](BACKUP_RESTORE.md#step-8--restore-sql-dumps-authoritative-state)).
+The other Docker Postgres clusters hold only their owner role, which the
+container creates from its environment.
 
 ### Size and cost
 
@@ -254,8 +257,8 @@ Docker, the 1Password item "R2 offsite backup (restic)", and internet access.
 6. **Bring the stack up** ([step 7](BACKUP_RESTORE.md#step-7--bring-the-stack-up)),
    then **replay the dumps** into the fresh databases
    ([step 8](BACKUP_RESTORE.md#step-8--restore-sql-dumps-authoritative-state))
-   from `~/restore/src/nas/databases/`. For Tallied, recreate the roles first
-   (see [Database roles](#what-is-not-backed-up-and-why)).
+   from `~/restore/src/nas/databases/`. For Tallied, load
+   `tallied_globals_<ts>.sql.gz` (the roles) before `tallied_<ts>.sql.gz`.
 7. **The Samba share**: `rsync -a ~/restore/src/share/ /storage/share/`.
 8. **NAS**: when a new NAS exists, `~/restore/src/nas/latest/config/nas-credentials`
    is the old mount credential; mount it and re-run `backup.sh`.

@@ -66,7 +66,7 @@ SNAPSHOT_TAG="nightly"
 NAS_MOUNT="/mnt/nas"
 NAS_BACKUP="${NAS_MOUNT}/83rr-backup"
 # Database dump series in databases/ (backup.sh): the newest of each is backed up.
-DB_SERVICES=(seafile tallied tasks cookbook energy_monitor deptrack)
+DB_SERVICES=(seafile tallied tallied_globals tasks cookbook energy_monitor deptrack)
 DUMP_MAX_AGE_H=30
 
 # Host path -> container path. Missing optional sources are skipped (a mount
