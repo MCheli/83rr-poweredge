@@ -30,7 +30,12 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # NGINX Reverse Proxy
   # ═════════════════════════════════════════════════════════════════════════════
+  # The web entry runs in k3s since 2026-12-07 (MCheli/homelab-k8s apps/edge: the
+  # same nginx and vhosts on hostPorts 80/443). Kept for rollback only (stopped;
+  # Docker's DNAT for 80/443 wins over the edge's hostPorts the moment it starts):
+  # scripts/k8s-move-p8.sh edge-rollback.
   nginx:
+    profiles: ["legacy-k8s-moved"]
     build:
       context: ./infrastructure/nginx
       dockerfile: Dockerfile
@@ -359,7 +364,10 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Fluent Bit (Log Shipper)
   # ═════════════════════════════════════════════════════════════════════════════
+  # A k3s DaemonSet since 2026-12-07 (MCheli/homelab-k8s apps/fluent-bit, tail
+  # positions carried over). Kept for rollback only: k8s-move-p8.sh fluent-bit-rollback.
   fluent-bit:
+    profiles: ["legacy-k8s-moved"]
     # 5.1.5 (2026-11-01, was floating 3.2 = 3.2.10). The classic-format config
     # below needed no changes for 4.x/5.x (see Fluent Bit's upgrade notes).
     # 5.2.1 (2026-12-05, was 5.1.5): 5.2.1 hardens file operations against
@@ -584,7 +592,10 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Monitoring: cAdvisor (Container Metrics)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Retired 2026-12-07: Prometheus scrapes the kubelet's built-in cAdvisor (job
+  # cadvisor, same labels). Kept for rollback only.
   cadvisor:
+    profiles: ["legacy-k8s-moved"]
     # Moved from gcr.io/cadvisor/cadvisor to ghcr.io/google/cadvisor at v0.53.
     # v0.61.1 (2026-12-05, was v0.60.6): newer Go toolchain and deps behind the
     # grpc-go / quick-xml findings in Dependency-Track (#189); 0.61 changes only
@@ -621,7 +632,10 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Monitoring: NGINX Exporter (NGINX Metrics)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Retired 2026-12-07: the k3s edge nginx carries the exporter as a sidecar
+  # (Prometheus job nginx-exporter). Kept for rollback only.
   nginx-exporter:
+    profiles: ["legacy-k8s-moved"]
     # 1.5.4 (2026-12-05, was 1.5.3): rebuilt 2026-12-04 with current Go and
     # golang.org/x/crypto (the x/crypto finding in Dependency-Track, #189).
     image: nginx/nginx-prometheus-exporter:1.5.4@sha256:a29a3292b9b539cdc21fae4d7d143fa337341e5891fd619c328086850b85cfbc
