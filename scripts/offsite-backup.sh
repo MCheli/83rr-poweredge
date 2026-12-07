@@ -18,6 +18,9 @@
 #   offsite-backup.sh measure        # dry run against a throwaway local repo:
 #                                    # what a backup would read/add (no R2 contact)
 #
+# OFFSITE_LIMIT_UPLOAD_KIB=5000 caps uploads at that many KiB/s (restic
+# --limit-upload) for any subcommand; unset or empty means no limit.
+#
 # Credentials: ~/.config/restic-offsite/env (mode 600, OUTSIDE the repo), one
 # KEY=value per line, no quotes or `export` (it is a docker --env-file):
 #   RESTIC_REPOSITORY=s3:https://<account-id>.r2.cloudflarestorage.com/<bucket>
@@ -88,6 +91,9 @@ KEEP_WEEKLY=4
 KEEP_MONTHLY=6
 CHECK_SUBSET="5%"
 WAIT_FOR_BACKUP_S=7200      # wait up to 2 h for a running backup.sh
+# Optional upload cap in KiB/s (restic --limit-upload), e.g. for a big first
+# upload while the home uplink is in use. Empty = no limit.
+LIMIT_UPLOAD_KIB="${OFFSITE_LIMIT_UPLOAD_KIB:-}"
 
 log()   { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 error() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: $*" >&2; }
@@ -142,9 +148,15 @@ restic() {
         -v "${CACHE_DIR}:/cache" \
         "${EXTRA_DOCKER_ARGS[@]}" \
         "${MOUNTS[@]}" \
-        "$RESTIC_IMAGE" "$@"
+        "$RESTIC_IMAGE" "${RESTIC_GLOBAL_FLAGS[@]}" "$@"
 }
 EXTRA_DOCKER_ARGS=()
+RESTIC_GLOBAL_FLAGS=()
+if [[ -n "$LIMIT_UPLOAD_KIB" ]]; then
+    [[ "$LIMIT_UPLOAD_KIB" =~ ^[1-9][0-9]*$ ]] \
+        || die "OFFSITE_LIMIT_UPLOAD_KIB must be a positive whole number of KiB/s, got '${LIMIT_UPLOAD_KIB}'"
+    RESTIC_GLOBAL_FLAGS=(--limit-upload "$LIMIT_UPLOAD_KIB")
+fi
 
 is_sunday() { [[ $(date -u +%u) -eq 7 ]]; }
 

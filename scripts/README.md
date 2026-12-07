@@ -770,6 +770,7 @@ Backs up the consistent copies `backup.sh` made on the NAS (`latest/{ai-context,
 scripts/offsite-backup.sh measure        # dry run of the selection into a throwaway local repo (no R2, no credentials)
 scripts/offsite-backup.sh init           # once; no-op if the repository exists
 scripts/offsite-backup.sh backup
+OFFSITE_LIMIT_UPLOAD_KIB=5000 scripts/offsite-backup.sh backup   # optional upload cap in KiB/s (restic --limit-upload)
 scripts/offsite-backup.sh restore-test   # restore samples, compare SHA-256, clean up
 scripts/offsite-backup.sh snapshots
 scripts/offsite-backup.sh nightly        # what cron runs (log: logs/offsite-backup.log, newest run)
