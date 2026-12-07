@@ -12,9 +12,11 @@ distro packages such as libbrotli, ...).
 | | |
 |---|---|
 | UI | https://deptrack.ops.markcheli.com (LAN only, DT's own login) |
-| API | same host, `/api` (the scanner uses the container directly) |
-| Containers | `deptrack-apiserver`, `deptrack-frontend`, `deptrack-db` (`docker-compose.yml`) |
-| Volumes | `deptrack_db_data` (Postgres 17), `deptrack_data` (`/data`: KEK keyset + file storage) |
+| API | same host, `/api` (the scanner uses the API NodePort `http://192.168.1.179:30107` directly) |
+| Runs in | **k3s since 2026-12-07**: MCheli/homelab-k8s `apps/deptrack`, namespace `deptrack`, Deployments `deptrack-apiserver` (container `apiserver`) and `deptrack-frontend` (container `frontend`), NodePorts 30107 (API) and 30106 (UI) |
+| Database | CloudNativePG cluster `deptrack-db` (Postgres 17.12, PVC `deptrack-db-1`, 40 Gi), nightly dump CronJob `deptrack-db-dump` (01:30 UTC → `/data/k3s-pg-dumps/deptrack/`) |
+| Volumes | PVC `deptrack-data` (`/data`: KEK keyset + file storage). The Compose volumes `deptrack_db_data` and `deptrack_data` are kept, frozen at the cutover, for rollback |
+| Compose | `deptrack-apiserver`, `deptrack-frontend`, `deptrack-db` under profile `legacy-k8s-moved`: rollback only |
 | Nightly scan | `scripts/sbom-scan.sh` (cron 03:30, user `mcheli`), log `logs/sbom-scan.log` |
 | Setup / config | `scripts/deptrack-setup.sh` |
 | Alerts | ntfy topic `homelab`: policy "alert: KEV, or HIGH/CRITICAL with EPSS >= 0.1 on internet-exposed" + rule "ntfy: KEV or high-EPSS on internet-exposed" (push), rule "ntfy: weekly vulnerability digest" (Saturdays) |
@@ -23,26 +25,37 @@ distro packages such as libbrotli, ...).
 ## How it fits together
 
 ```
-cron 03:30 ─▶ sbom-scan.sh ─┬─ docker ps / inspect      (container → image ID, tag, digest)
-                            ├─ syft docker:<image ID>   (CycloneDX SBOM of exactly what runs)
-                            └─ POST /api/v1/bom ───────▶ deptrack-apiserver ──▶ deptrack-db
+cron 03:30 ─▶ sbom-scan.sh ─┬─ docker ps / kubectl      (container or pod → image, tag, digest)
+                            ├─ syft                     (CycloneDX SBOM of exactly what runs)
+                            └─ POST /api/v1/bom ───────▶ :30107 deptrack-apiserver (k3s) ──▶ deptrack-db (CNPG)
                                                           │  mirrors OSV / NVD / KEV daily
-                                                          ├─ alert policy violation ─▶ http://ntfy/ ─▶ phone
-                                                          └─ Saturday digest ─────────▶ http://ntfy/ ─▶ phone
-LAN browser ─▶ nginx (deptrack.ops) ─┬─ /     ─▶ deptrack-frontend
-                                     └─ /api  ─▶ deptrack-apiserver
+                                                          ├─ alert policy violation ─▶ http://ntfy.ntfy.svc.cluster.local/ ─▶ phone
+                                                          └─ Saturday digest ─────────▶ http://ntfy.ntfy.svc.cluster.local/ ─▶ phone
+LAN browser ─▶ nginx (deptrack.ops) ─┬─ /     ─▶ :30106 deptrack-frontend
+                                     └─ /api  ─▶ :30107 deptrack-apiserver
 ```
 
-* **No host ports.** nginx reaches both containers on the `infrastructure`
-  network; the database is on the internal-only `deptrack` network. The
+* **NodePorts, LAN only through nginx.** nginx proxies both NodePorts; the
   vhost carries the usual `allow 192.168.1.0/24; deny all;` and the
-  `Content-Encoding: br` 415 rule.
-* **Outbound allowlist:** `DT_OUTBOUND_ALLOWED_DESTINATIONS=external,ntfy`, so
-  a webhook can only reach the internet or the ntfy container, not the rest
-  of the docker network.
+  `Content-Encoding: br` 415 rule. NetworkPolicies (homelab-k8s
+  `apps/deptrack/networkpolicy.yaml`): the database admits only the
+  apiserver, its dump job and the CNPG operator (as the internal `deptrack`
+  Compose network did); the apiserver may call its database, ntfy, DNS and the
+  internet, nothing on the LAN; the frontend has no egress.
+* **Outbound allowlist:** `DT_OUTBOUND_ALLOWED_DESTINATIONS=external,ntfy.ntfy.svc.cluster.local`,
+  so a webhook can only reach the internet or ntfy, not the rest of the
+  cluster or the LAN (DT checks every address a host resolves to; hostnames
+  match exactly).
 * **Pinned images** (version + digest), deliberately **not** watchtower-managed.
-  Upgrades run one-way schema migrations: back up `deptrack-db` first and
-  read the release notes (`docs/guides/upgrading/` in DependencyTrack/docs).
+  Upgrades run one-way schema migrations: dump `deptrack-db` first
+  (`make k8s-dump a=deptrack`) and read the release notes
+  (`docs/guides/upgrading/` in DependencyTrack/docs), then bump both digests
+  in homelab-k8s `apps/deptrack/kustomization.yaml`.
+* **Commands** (k3s): logs `make k8s-logs a=deptrack d=deptrack-apiserver`,
+  psql `make k8s-psql a=deptrack`, health
+  `kubectl -n deptrack exec deploy/deptrack-apiserver -- wget -qO- http://127.0.0.1:9000/health/ready`.
+  Older sections below that use `docker exec deptrack-*` describe the Compose
+  setup (first boot, history, rollback); translate them to these.
 * **JVM heap:** the apiserver has a 6 GB memory limit; the image sizes the heap
   at 80% of that (~4.8 GB). Raise the limit, not `-Xmx`.
 * **Telemetry** submission to the DT project is off.
@@ -370,8 +383,8 @@ scripts/sbom-scan.sh --migrate-stable --dry-run              # containers not ye
 scripts/sbom-scan.sh --deactivate-superseded-only --dry-run   # list superseded versions (GETs only)
 scripts/sbom-scan.sh --deactivate-superseded-only             # deactivate them, no scanning
 tail -3 logs/deptrack-metrics.jsonl                           # our trend record
-docker compose logs --tail 100 deptrack-apiserver
-docker exec deptrack-apiserver wget -qO- http://127.0.0.1:9000/health/ready
+kubectl -n deptrack logs --tail 100 deploy/deptrack-apiserver
+kubectl -n deptrack exec deploy/deptrack-apiserver -- wget -qO- http://127.0.0.1:9000/health/ready
 ```
 
 * **Image rolled back:** just a digest change; the next scan uploads the old
@@ -382,14 +395,17 @@ docker exec deptrack-apiserver wget -qO- http://127.0.0.1:9000/health/ready
   new one and rewrites `DT_API_KEY` in `.env`.
 * **Rotate the ntfy token:** update `NTFY_PUBLISH_TOKEN` in `.env`, re-run
   `deptrack-setup.sh apply` (updates the DT secret).
-* **Upgrade DT:** take a fresh `pg_dump` (`scripts/backup.sh` or the command
-  in it), bump both image tags+digests together, `up -d`, watch the logs.
+* **Upgrade DT:** take a fresh dump (`make k8s-dump a=deptrack`) and copy the
+  `deptrack-data` PVC directory, bump both digests together in homelab-k8s
+  `apps/deptrack/kustomization.yaml`, merge, watch the logs.
 * **Upgrade Syft:** see the header of `scripts/install-syft.sh`.
 
 ## Backups
 
 `scripts/backup.sh` dumps the database nightly (`databases/deptrack_<ts>.sql.gz`,
-14 kept) and copies the `deptrack_data` volume. Restore both together: the
+14 kept; from the CNPG pod since 2026-12-07) and mirrors the `deptrack-data` PVC
+(`latest/k3s-volumes/deptrack_deptrack-data/`); the CNPG CronJob keeps 7 more
+dumps in `/data/k3s-pg-dumps/deptrack/`. Restore both together: the
 volume holds the key-encryption key without which secrets stored in the DB
 (ntfy token, GitHub token) can't be decrypted. If the volume is lost, restore
 the dump anyway and re-run `deptrack-setup.sh apply` to re-enter the secrets.
@@ -423,7 +439,26 @@ Still open (tracked in the weekly sweep): Seafile 11 → 13 (separate change),
 mariadb/memcached/watchtower re-pins, and the curl/toolchain clean-up in our
 own images.
 
-## Rollback / removal
+## Rollback to Compose (after the 2026-12-07 k3s move)
+
+The Compose containers come back with the data as of the cutover (anything
+uploaded since is only in the k3s database):
+
+```bash
+cd ~/83rr-poweredge
+make k8s-rollback a=deptrack     # starts deptrack-db, -apiserver, -frontend from the legacy profile
+# nginx: point $deptrack_api_backend / $deptrack_frontend_backend back to
+# http://deptrack-apiserver:8080 / http://deptrack-frontend:8080, then
+make nginx-test && make nginx-reload
+```
+
+ntfy is in k3s too, so the Compose apiserver needs `http://192.168.1.179:30105/`
+as the rules' `destinationUrl` and `192.168.1.179` added to
+`DT_OUTBOUND_ALLOWED_DESTINATIONS` (the Docker name `ntfy` is gone). Scale the
+k3s Deployments to 0 in homelab-k8s afterwards. `sbom-scan.sh` and
+`deptrack-setup.sh` find the Compose container by themselves.
+
+## Removal (Compose era; kept for reference)
 
 ```bash
 cd ~/83rr-poweredge

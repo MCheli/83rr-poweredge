@@ -49,7 +49,10 @@
 # logs/deptrack-metrics.jsonl and written to logs/textfile/deptrack.prom for
 # node-exporter's textfile collector (Grafana "Dependency-Track trend").
 #
-# Talks to the apiserver container directly on the docker bridge (no nginx).
+# Talks to the apiserver directly, without nginx: its k3s NodePort
+# (192.168.1.179:30107; namespace deptrack, containers apiserver/frontend, so
+# the projects keep the names deptrack-apiserver/-frontend), or the Compose
+# container on the docker bridge after a rollback. DT_URL overrides both.
 # Needs: docker group, python3, curl, DT_API_KEY in .env (DT_TRIAGE_API_KEY
 # for the analysis copy). No sudo. Logs to logs/sbom-scan.log; on any failure
 # sends ONE short ntfy push (topic homelab) with the summary.
@@ -277,12 +280,12 @@ fi
 if [[ "$DT_READ" == false ]]; then
     DT_URL="http://dry-run.invalid"
 elif [[ -z "${DT_URL:-}" ]]; then
+    # Dependency-Track runs in k3s since 2026-12-07 (MCheli/homelab-k8s
+    # apps/deptrack): its API NodePort on this host. After a rollback to
+    # Compose the container answers on the infrastructure network instead.
     dt_ip=$(container_ip "$DT_CONTAINER")
-    if [[ -z "$dt_ip" ]]; then
-        fail "${DT_CONTAINER} is not running (no IP on the infrastructure network)"
-        finish
-    fi
-    DT_URL="http://${dt_ip}:8080"
+    DT_URL="${dt_ip:+http://${dt_ip}:8080}"
+    DT_URL="${DT_URL:-http://192.168.1.179:30107}"
 fi
 DT_URL="${DT_URL%/}"
 export SYFT_CHECK_FOR_APP_UPDATE=false

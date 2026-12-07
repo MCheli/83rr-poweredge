@@ -64,9 +64,26 @@ gunzip -c /mnt/nas/83rr-backup/latest/k3s-pg-dumps/tasks-demo/tasks_demo_<ts>.sq
   | kubectl -n tasks-demo exec -i tasks-demo-db-1 -c postgres -- psql -U postgres -d tasks_demo -v ON_ERROR_STOP=1
 ```
 The cluster's own data dir (`/data/k3s/storage/pvc-*`) and the k3s state
-(`/data/k3s/server`) are not backed up: the manifests are in git (Argo CD
+(`/data/k3s/server`) are not backed up as a whole: the manifests are in git (Argo CD
 recreates everything), and the dump is the authoritative copy. A dump job can be
 run by hand with `make k8s-dump a=<app>`.
+
+### k3s app volumes — `latest/k3s-volumes/<namespace>_<pvc>/`
+
+Files an app keeps outside a database live on local-path PVCs (since phase 5a,
+2026-12-07). `backup_k3s_volumes` mirrors the PVCs listed in `K3S_VOLUMES`
+(backup.sh), finding each host path from its PV; a listed PVC that is missing
+is a backup failure.
+
+| PVC | What |
+|---|---|
+| `ntfy/ntfy-data` | ntfy users, access rules, tokens (`user.db`) and the 72 h message cache |
+| `deptrack/deptrack-data` | Dependency-Track's KEK keyset: **restore it together with the `deptrack_*.sql.gz` dump** |
+
+Restore one: scale the app to 0 in homelab-k8s, then copy the folder back into
+the PVC's host path (`kubectl get pv $(kubectl -n <ns> get pvc <pvc> -o jsonpath='{.spec.volumeName}') -o jsonpath='{.spec.hostPath.path}{.spec.local.path}'`),
+`chown` it to the pod's uid (ntfy 1000:1000, deptrack 1000:0) and scale back up.
+house-transcriber's Whisper weights are left out on purpose (regenerable).
 
 To see exactly what the next run would prune (snapshots, dumps and partials, one line each),
 run `./scripts/backup.sh --dry-run`. The dry run and the real run share one selection
@@ -112,7 +129,7 @@ kept).
 | `83rr-poweredge_energy_monitor_db_data` | 47 M | Postgres data dir (use `.sql.gz` for restore) |
 | `83rr-poweredge_energy_monitor_data` | small | Snapshots and logs from the panel-tool app |
 | `83rr-poweredge_uptime_kuma_data` | 666 M | Uptime Kuma monitors, notifications, status page, heartbeat history (SQLite; copied live, WAL files included) |
-| `83rr-poweredge_ntfy_data` | <1 M | ntfy users, access rules and tokens (`user.db`); message cache |
+| `83rr-poweredge_ntfy_data` | <1 M | ntfy users, access rules and tokens (`user.db`); message cache. Since 2026-12-07 the rollback copy as of the k3s cutover (live data: `k3s-volumes/ntfy_ntfy-data`); same for `deptrack_data` below |
 | `83rr-poweredge_deptrack_data` | small | Dependency-Track's KEK keyset (`.dependency-track/keys/`). **Restore it together with the `deptrack_*.sql.gz` dump**: without it the secrets stored in the DB (ntfy token, GitHub token) can't be decrypted and must be re-entered (`scripts/deptrack-setup.sh apply`) |
 | `83rr-poweredge_homelab_mcp_data` | <1 M | homelab-mcp's OAuth proxy store (`oauth-proxy/`: registered claude.ai clients, refresh and upstream tokens; JSON files, no SQLite). Without it claude.ai just has to reconnect the connector once. Owned by uid 10001 (`mcp`) in the container |
 

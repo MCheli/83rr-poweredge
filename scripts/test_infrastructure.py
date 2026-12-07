@@ -106,6 +106,12 @@ class InfrastructureHealthTest:
                 'expected_content': '"status"',
                 'description': 'Knowledge (notes vault reader) API health'
             },
+            'ntfy': {
+                # k3s since 2026-12-07 (NodePort 30105); the alert path to the phone.
+                'url': 'https://ntfy.markcheli.com/v1/health',
+                'expected_content': '"healthy":true',
+                'description': 'ntfy push server health'
+            },
             'uptime-kuma': {
                 # "/" is a deliberate nginx 302 to the public status page.
                 'url': 'https://status.markcheli.com/status/homelab',
@@ -172,6 +178,13 @@ class InfrastructureHealthTest:
                 'url': 'https://openclaw.ops.markcheli.com',
                 'expected_content': 'OpenClaw',
                 'description': 'OpenClaw control UI'
+            },
+            'deptrack': {
+                # k3s since 2026-12-07: /api -> apiserver (NodePort 30107),
+                # / -> frontend (30106). /api/version needs no login.
+                'url': 'https://deptrack.ops.markcheli.com/api/version',
+                'expected_content': '"version"',
+                'description': 'Dependency-Track API version'
             }
         }
 
@@ -191,6 +204,7 @@ class InfrastructureHealthTest:
             'money-demo.markcheli.com',
             'knowledge.markcheli.com',
             'status.markcheli.com',
+            'ntfy.markcheli.com',
             'minecraft.markcheli.com',
             'dashboard.ops.markcheli.com',
             'prometheus.ops.markcheli.com',
@@ -199,7 +213,8 @@ class InfrastructureHealthTest:
             'opensearch.ops.markcheli.com',
             'report.ops.markcheli.com',
             'energy.ops.markcheli.com',
-            'openclaw.ops.markcheli.com'
+            'openclaw.ops.markcheli.com',
+            'deptrack.ops.markcheli.com'
         ]
 
         # Expected containers and their health criteria
@@ -212,8 +227,9 @@ class InfrastructureHealthTest:
             'fluent-bit': {'status': 'running', 'health': None},
             # personal-website, flask-api and the three demos (tasks-demo,
             # cookbook-demo, tallied-demo, each with its CloudNativePG database)
-            # run in k3s since 2026-12-07 (MCheli/homelab-k8s): see
-            # expected_k3s below; their public URLs above still cover them.
+            # run in k3s since 2026-12-07 (MCheli/homelab-k8s), as do ntfy,
+            # house-transcriber and Dependency-Track: see expected_k3s below;
+            # their URLs above still cover them.
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
             'minecraft': {'status': 'running', 'health': 'healthy'},
@@ -240,14 +256,17 @@ class InfrastructureHealthTest:
             'watchtower': {'status': 'running', 'health': 'healthy'}
         }
 
-        # Apps in k3s (MCheli/homelab-k8s): namespace -> Deployment name (both
-        # the old Compose container_name) and its CloudNativePG cluster, if any.
+        # Apps in k3s (MCheli/homelab-k8s): namespace -> Deployment name(s)
+        # (the old Compose container_name) and its CloudNativePG cluster, if any.
         self.expected_k3s = {
             'personal-website': {'deployment': 'personal-website', 'cnpg': None},
             'flask-api': {'deployment': 'flask-api', 'cnpg': None},
             'tasks-demo': {'deployment': 'tasks-demo', 'cnpg': 'tasks-demo-db'},
             'cookbook-demo': {'deployment': 'cookbook-demo', 'cnpg': 'cookbook-demo-db'},
             'tallied-demo': {'deployment': 'tallied-demo', 'cnpg': 'tallied-demo-db'},
+            'ntfy': {'deployment': 'ntfy', 'cnpg': None},
+            'house-transcriber': {'deployment': 'house-transcriber', 'cnpg': None},
+            'deptrack': {'deployment': ['deptrack-apiserver', 'deptrack-frontend'], 'cnpg': 'deptrack-db'},
         }
 
         self.results = []
@@ -362,14 +381,17 @@ class InfrastructureHealthTest:
         clusters = {(i['metadata']['namespace'], i['metadata']['name']): i for i in items if i['kind'] == 'Cluster'}
 
         for ns, want in self.expected_k3s.items():
-            d = deployments.get((ns, want['deployment']))
-            if d is None:
-                self.log_test(f"k3s: {ns}", "FAIL", "Deployment not found")
-            else:
+            names = want['deployment'] if isinstance(want['deployment'], list) else [want['deployment']]
+            for name in names:
+                label = f"k3s: {ns}" if name == ns else f"k3s: {ns}/{name}"
+                d = deployments.get((ns, name))
+                if d is None:
+                    self.log_test(label, "FAIL", "Deployment not found")
+                    continue
                 ready = d.get('status', {}).get('readyReplicas', 0) or 0
                 desired = d.get('spec', {}).get('replicas', 1)
                 status = "PASS" if desired > 0 and ready >= desired else "FAIL"
-                self.log_test(f"k3s: {ns}", status, f"{ready}/{desired} ready")
+                self.log_test(label, status, f"{ready}/{desired} ready")
             if want['cnpg']:
                 c = clusters.get((ns, want['cnpg']))
                 phase = (c or {}).get('status', {}).get('phase', 'not found')

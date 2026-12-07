@@ -14,14 +14,20 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 # Apps that run in k3s (MCheli/homelab-k8s). Their Compose services stay under
 # the profile legacy-k8s-moved for rollback only; naming one in `docker compose
 # up/pull/restart` would start the old container, so the Compose targets refuse
-# them. Namespace = Deployment = the old container_name.
-K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo
+# them. Namespace = Deployment = the old container_name, except deptrack
+# (Deployments deptrack-apiserver and deptrack-frontend; Compose services
+# listed in K8S_COMPOSE_deptrack).
+K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack
+K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
+K8S_COMPOSE_SERVICES := $(filter-out deptrack,$(K8S_APPS)) $(K8S_COMPOSE_deptrack)
 KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
+# The k3s app (namespace) a Compose service belongs to.
+k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(1))
 
 define refuse_k8s
-	@if [ -n "$(filter $(s),$(K8S_APPS))" ]; then \
-		echo "$(s) runs in k3s (MCheli/homelab-k8s); use: make k8s-restart a=$(s) / make k8s-logs a=$(s)"; \
-		echo "Its Compose service is only for rollback: make k8s-rollback a=$(s)"; exit 1; fi
+	@if [ -n "$(filter $(s),$(K8S_COMPOSE_SERVICES))" ]; then \
+		echo "$(s) runs in k3s (MCheli/homelab-k8s); use: make k8s-restart a=$(call k8s_app_of,$(s)) / make k8s-logs a=$(call k8s_app_of,$(s))"; \
+		echo "Its Compose service is only for rollback: make k8s-rollback a=$(call k8s_app_of,$(s))"; exit 1; fi
 endef
 
 # Default target
@@ -63,8 +69,8 @@ help:
 	@echo ""
 	@echo "Kubernetes (k3s; apps: $(K8S_APPS)):"
 	@echo "  make k8s-status          - Argo CD apps, Deployments, Postgres clusters"
-	@echo "  make k8s-logs a=APP      - Follow an app's logs"
-	@echo "  make k8s-restart a=APP   - Rolling restart (demos reseed on start)"
+	@echo "  make k8s-logs a=APP      - Follow an app's logs (deptrack: add d=deptrack-apiserver)"
+	@echo "  make k8s-restart a=APP   - Restart its Deployments (demos reseed on start)"
 	@echo "  make k8s-psql a=APP      - psql as postgres in an app's CNPG database"
 	@echo "  make k8s-dump a=APP      - Run the nightly pg_dump job now"
 	@echo "  make k8s-rollback a=APP  - Start the old Compose service (then edit nginx)"
@@ -264,14 +270,17 @@ k8s-status:
 	@echo "=== Postgres clusters (CloudNativePG) ==="
 	@$(KUBECTL) get clusters.postgresql.cnpg.io -A
 
+# d=DEPLOYMENT picks one when the namespace has several (deptrack: d=deptrack-apiserver).
 k8s-logs:
 	$(need_app)
-	$(KUBECTL) -n $(a) logs -f --tail=100 deploy/$(a)
+	$(KUBECTL) -n $(a) logs -f --tail=100 deploy/$(or $(d),$(a))
 
+# Every Deployment in the app's namespace (or only d=DEPLOYMENT).
 k8s-restart:
 	$(need_app)
-	$(KUBECTL) -n $(a) rollout restart deployment/$(a)
-	$(KUBECTL) -n $(a) rollout status deployment/$(a) --timeout=300s
+	@for dep in $(if $(d),deployment/$(d),$$($(KUBECTL) -n $(a) get deploy -o name)); do \
+		$(KUBECTL) -n $(a) rollout restart $$dep && \
+		$(KUBECTL) -n $(a) rollout status $$dep --timeout=600s || exit 1; done
 
 k8s-psql:
 	$(need_app)
@@ -290,7 +299,9 @@ k8s-dump:
 # infrastructure/nginx/conf.d/production.conf names the old upstream.
 k8s-rollback:
 	$(need_app)
-	$(DC) --profile legacy-k8s-moved up -d $(a)
+	@if [ "$(a)" = house-transcriber ] && [ "$$($(KUBECTL) -n $(a) get deploy $(a) -o jsonpath='{.spec.replicas}')" != 0 ]; then \
+		echo "Scale house-transcriber to 0 in MCheli/homelab-k8s first: two instances would append every line twice."; exit 1; fi
+	$(DC) --profile legacy-k8s-moved up -d $(or $(K8S_COMPOSE_$(a)),$(a))
 	@echo ""
 	@echo "Now edit production.conf: set the $(a) backend back to its Compose upstream (see the comment there), then:"
 	@echo "  make nginx-test && make nginx-reload"

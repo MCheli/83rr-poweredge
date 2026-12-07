@@ -24,7 +24,7 @@ claude.ai ──HTTPS──▶ Cloudflare ──▶ nginx (mcp.markcheli.com) �
                                                                      │  Google OAuth (sign-in)
                                                                      ├─▶ seafile:80 (read-only library token)
                                                                      ├─▶ basic-memory:8000/mcp (MCP client, 6 read + write/edit, project pinned)
-                                                                     ├─▶ ntfy:80 /homelab/json?poll=1 (read-only user claude-reader)
+                                                                     ├─▶ ntfy (k3s NodePort 30105) /homelab/json?poll=1 (read-only user claude-reader)
                                                                      └─▶ ssh (LAN) ─▶ Mac mini bus-gateway ─┬─▶ session-bus
                                                                                                            └─▶ iMessage service (0600 socket) ─▶ chat.db, mode=ro
                                                                                                                                                  └─ imessage_send ─▶ Messages.app
@@ -150,8 +150,8 @@ here), a unix time, an ntfy message id (only newer ones), or an ISO date/time
 (US Eastern unless it has an offset). `contains` matches title, message and tags
 case-insensitively; `include_noise=false` drops the OpenSearch `deploy-noise`
 alerts; `limit` is 1–200 and answers stay under about 50 KB. It sends one GET
-(`http://ntfy/homelab/json?poll=1&since=…`, 15 s timeout) on the internal
-Docker network as ntfy user `claude-reader`, which has read-only access to
+(`$NTFY_URL/homelab/json?poll=1&since=…`, 15 s timeout; `NTFY_URL` is ntfy's
+k3s NodePort `http://192.168.1.179:30105` since 2026-12-07) as ntfy user `claude-reader`, which has read-only access to
 `homelab` and nothing else, so it can't publish, and ntfy has nothing to
 acknowledge or delete. ntfy keeps 72 hours (`infrastructure/ntfy/server.yml`);
 older alerts are only in OpenSearch. A refused token (401/403), ntfy being down
@@ -217,8 +217,8 @@ needs a unique name, so a retry after a timeout can't start a second session.
   basic-memory gets no public URL or port of its own. Its LAN vhost
   (`memory.ops.markcheli.com`) is limited to the Mac mini (192.168.1.161)
   since basic-memory writes to the real vault; everything else reaches it
-  only through this connector's OAuth. ntfy (`http://ntfy`) is reached the
-  same way, with a token that can only read topic `homelab`.
+  only through this connector's OAuth. ntfy (k3s, `http://192.168.1.179:30105`)
+  is reached with a token that can only read topic `homelab`.
 - **Container:** non-root, read-only root filesystem, all capabilities dropped,
   `no-new-privileges`. State (OAuth client registrations, Fernet-encrypted
   upstream tokens) lives in the `homelab_mcp_data` volume.
@@ -256,7 +256,7 @@ Alerts from ntfy (optional; empty leaves `alerts_recent` out):
 | --- | --- |
 | `NTFY_READ_TOKEN` | Token of ntfy user `claude-reader` (read-only on `homelab` only). Copy in 1Password Agents, item "ntfy claude-reader token". Create/rotate: `docker exec ntfy ntfy user add claude-reader` (once; its password is never used), `docker exec ntfy ntfy access claude-reader homelab ro`, `docker exec ntfy ntfy token add claude-reader`; remove the old one with `ntfy token remove claude-reader <token>` |
 
-Optional (container env): `NTFY_URL` (`http://ntfy`), `NTFY_TOPIC` (`homelab`), `NTFY_TIMEOUT` (15 s),
+Optional (container env): `NTFY_URL` (code default `http://ntfy`; compose sets `http://192.168.1.179:30105`), `NTFY_TOPIC` (`homelab`), `NTFY_TIMEOUT` (15 s),
 `NOTES_PROJECT` (`main`), `NOTES_TIMEOUT` (30 s, must stay under 100),
 `BUS_SSH_PORT` (22), `MAX_READ_BYTES` (2 MiB), `SEARCH_MAX_FILES` (400),
 `SEARCH_MAX_FILE_BYTES` (512 KiB), `TZ_NAME` (`America/New_York`, used for

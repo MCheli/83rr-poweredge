@@ -57,7 +57,12 @@
                       "tasks-demo",
                       "docker-image-event",
                       "watchtower",
-                      "uptime-kuma"
+                      "uptime-kuma",
+                      "ntfy",
+                      "house-transcriber",
+                      "deptrack-apiserver",
+                      "deptrack-frontend",
+                      "deptrack-db"
                     ]
                   }
                 },
