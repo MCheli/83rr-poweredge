@@ -118,6 +118,21 @@ function normalize_docker_event(tag, timestamp, record)
     return 1, timestamp, out
 end
 
+-- For k3s pod logs (tag k8s.<namespace>.<pod>.<container>, built by the tail
+-- input's Tag_Regex). Namespaces, pod and container names can't contain dots.
+function add_k8s_fields(tag, timestamp, record)
+    local ns, pod, container = string.match(tag, "^k8s%.([^.]+)%.([^.]+)%.(.+)$")
+    if not ns then return 0, timestamp, record end
+    record["container_name"] = container
+    record["k8s_namespace"] = ns
+    record["k8s_pod"] = pod
+    record["k8s_container"] = container
+    record["source"] = "k8s"
+    -- cri parser leftovers: _p is the partial-line flag (P/F)
+    record["_p"] = nil
+    return 1, timestamp, record
+end
+
 function add_container_name(tag, timestamp, record)
     -- Extract container ID from tag (docker.<container_id>)
     -- Only docker.<64-hex id> tags from the tail input; docker.events also
