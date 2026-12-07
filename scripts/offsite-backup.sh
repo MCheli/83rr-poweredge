@@ -15,6 +15,8 @@
 #   offsite-backup.sh nightly        # cron: backup, forget (prune + check +
 #                                    # restore-test on Sundays), heartbeat
 #   offsite-backup.sh snapshots      # list snapshots
+#   offsite-backup.sh heartbeat      # send the success heartbeat by hand (after a
+#                                    # manual first backup + restore-test passed)
 #   offsite-backup.sh measure        # dry run against a throwaway local repo:
 #                                    # what a backup would read/add (no R2 contact)
 #
@@ -407,6 +409,7 @@ main() {
         restore-test) cmd_restore_test ;;
         snapshots)    cmd_snapshots ;;
         measure)      cmd_measure ;;
+        heartbeat)    emit_heartbeat ;;
         nightly)      cmd_nightly ;;
         *)            usage ;;
     esac
@@ -414,7 +417,7 @@ main() {
 
 cmd="${1:-}"
 case "$cmd" in
-    init|backup|forget|check|restore-test|snapshots|measure|nightly) ;;
+    init|backup|forget|check|restore-test|snapshots|measure|heartbeat|nightly) ;;
     *) usage ;;
 esac
 
