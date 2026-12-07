@@ -74,7 +74,8 @@ ARK_DOCKER_HOST = "Local Docker"
 # "is it reachable through nginx", which is more useful for ops.
 LAN_MONITORS = [
     ("Grafana", "http://grafana:3000/api/health"),
-    ("Prometheus", "http://prometheus:9090/-/healthy"),
+    # Moved to k3s: probed at their NodePorts, which answer Docker and pods.
+    ("Prometheus", "http://192.168.1.179:30160/-/healthy"),
     ("OpenSearch Dashboards", "http://opensearch-dashboards:5601/api/status"),
     ("OpenSearch API", "http://opensearch:9200/_cluster/health"),
     ("Energy Monitor", "http://energy-monitor:8000/api/health"),

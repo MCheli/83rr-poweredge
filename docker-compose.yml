@@ -455,7 +455,13 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Monitoring: Prometheus (Metrics Database)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 with its 30-day TSDB (MCheli/homelab-k8s
+  # apps/prometheus, NodePort 30160; scrape config there). Kept for rollback
+  # only (prometheus_data is as of the cutover): make k8s-rollback a=prometheus,
+  # then point nginx prometheus.ops, the Grafana datasource, daily-report's
+  # PROM_URL and the Kuma monitor back to http://prometheus:9090.
   prometheus:
+    profiles: ["legacy-k8s-moved"]
     # v3.15.1 (2026-11-01, was v3.13.5 LTS): Go 1.27.3 / x/net security fixes.
     # 3.15 is not LTS, so move to 3.16.x or the next LTS when 3.15 stops getting
     # patches. XOR2 chunks stay opt-in (not enabled here), so v3.13.5
@@ -530,8 +536,6 @@ services:
       - ./infrastructure/monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./infrastructure/monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./infrastructure/monitoring/grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
-    depends_on:
-      - prometheus
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
       interval: 30s
@@ -602,7 +606,11 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Monitoring: Node Exporter (Host System Metrics)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/node-exporter, a
+  # DaemonSet with the same host view and the logs/textfile directory).
+  # Rollback only: make k8s-rollback a=node-exporter.
   node-exporter:
+    profiles: ["legacy-k8s-moved"]
     # v1.13.1 (2026-12-05, was v1.12.1): current Go toolchain; 1.13.1 fixes a
     # textfile-collector panic on a metric without HELP (we feed *.prom files
     # from cron). Same collectors and flags.
@@ -1098,7 +1106,8 @@ services:
       # REPORT_TIMES disables the daily print while the preview page and /trigger keep working.
       # Set it back to 05:00 and `up -d daily-report` to resume printing.
       - REPORT_TIMES=
-      - PROM_URL=http://prometheus:9090
+      # Prometheus in k3s (NodePort 30160) since 2026-12-07.
+      - PROM_URL=http://192.168.1.179:30160
       - DAILY_REPORT_PORT=8080
       - ANTHROPIC_API_KEY=${DAILY_REPORT_ANTHROPIC_API_KEY}
       - TALLIED_API_KEY=${TALLIED_API_KEY}

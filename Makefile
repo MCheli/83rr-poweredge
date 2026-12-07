@@ -18,12 +18,13 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 # (Deployments deptrack-apiserver and deptrack-frontend; Compose services
 # listed in K8S_COMPOSE_deptrack).
 K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack \
-            basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp
+            basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp \
+            prometheus node-exporter
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 # AI Context stack (phase 5b): single writers over the vaults, SQLite files or
 # the OAuth store, so their Argo CD Applications ignore replicas and a rollback
 # scales the pod to 0 before the Compose service starts (never both at once).
-K8S_HAND_SCALED := basic-memory obsidian-sync-notes obsidian-sync-raw knowledge
+K8S_HAND_SCALED := basic-memory obsidian-sync-notes obsidian-sync-raw knowledge prometheus
 # Those that live in the standalone ai-context compose file.
 K8S_AI_CONTEXT := basic-memory obsidian-sync-notes obsidian-sync-raw
 DC_AI := docker compose -f infrastructure/ai-context/docker-compose.yml
@@ -220,7 +221,7 @@ health:
 	@$(KUBECTL) get deploy -A --no-headers 2>/dev/null | awk '{split($$3,r,"/"); if (r[1]!=r[2]) {print "  " $$1 "/" $$2 " " $$3; bad=1}} END {if (!bad) print "  none [OK]"}' || echo "  kubectl failed [FAIL]"
 	@echo ""
 	@echo "Prometheus:"
-	@docker exec prometheus wget -qO- http://localhost:9090/-/healthy && echo " [OK]" || echo " [FAIL]"
+	@curl -sf http://192.168.1.179:30160/-/healthy && echo " [OK]" || echo " [FAIL]"
 	@echo ""
 	@echo "Grafana:"
 	@docker exec grafana wget -q --spider http://localhost:3000/api/health && echo " [OK]" || echo " [FAIL]"
@@ -229,7 +230,7 @@ health:
 	@docker exec opensearch curl -sf http://localhost:9200/_cluster/health | grep -q '"status"' && echo " [OK]" || echo " [FAIL]"
 	@echo ""
 	@echo "=== Prometheus Targets ==="
-	@docker exec prometheus wget -qO- http://localhost:9090/api/v1/targets 2>/dev/null | \
+	@curl -sf http://192.168.1.179:30160/api/v1/targets 2>/dev/null | \
 		python3 -c "import sys,json; d=json.load(sys.stdin); [print(f\"  {t['labels'].get('job','?'):20} {t['health']}\") for t in d.get('data',{}).get('activeTargets',[])]" 2>/dev/null || echo "  Unable to fetch targets"
 
 # =============================================================================

@@ -5,6 +5,7 @@ datasources:
     type: prometheus
     uid: prometheus
     access: proxy
-    url: http://prometheus:9090
+    # Prometheus in k3s (NodePort 30160) since 2026-12-07; was http://prometheus:9090.
+    url: http://192.168.1.179:30160
     isDefault: true
     editable: false
