@@ -1,3 +1,7 @@
+# ROLLBACK COPY ONLY. Prometheus runs in k3s since 2026-12-07 and its live
+# scrape config is MCheli/homelab-k8s apps/prometheus/prometheus.yml (same jobs,
+# reached by NodePort/in-cluster names). This file is what the Compose service
+# under the legacy-k8s-moved profile would load.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
