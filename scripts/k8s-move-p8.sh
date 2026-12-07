@@ -325,6 +325,21 @@ nginx_set() {  # old new: only while the Docker nginx is the edge
     docker exec nginx nginx -s reload >/dev/null 2>&1
     log "  nginx: '$1' -> '$2', reloaded"
 }
+nginx_set2() {  # old1 new1 old2 new2: both lines, one nginx -t + reload
+    [ "$(docker inspect -f '{{.State.Running}}' nginx 2>/dev/null)" = true ] || { log "  (Docker nginx not running; the k3s edge uses the service name)"; return 0; }
+    local bak; bak="$W/production.conf.bak.$(date +%s)"; cp "$CONF" "$bak"
+    local o n
+    for pair in "$1|$2" "$3|$4"; do
+        o=${pair%%|*}; n=${pair#*|}
+        grep -qF "$o" "$CONF" || grep -qF "$n" "$CONF" || die "nginx line not found: $o"
+        sed -i "s|$(printf '%s' "$o" | sed 's/[$.]/\\&/g')|$(printf '%s' "$n" | sed 's/[$&]/\\&/g')|" "$CONF"
+    done
+    if ! docker exec nginx nginx -t >/dev/null 2>&1; then
+        docker exec nginx nginx -t; cp "$bak" "$CONF"; die "nginx -t failed; reverted"
+    fi
+    docker exec nginx nginx -s reload >/dev/null 2>&1
+    log "  nginx: tallied backend and upstream switched, reloaded"
+}
 pg_public() {  # on|off: the host's 5432 to the k3s Service (externalIPs)
     if [ "$1" = on ]; then
         kubectl -n tallied patch svc tallied-db-public --type merge -p "{\"spec\":{\"externalIPs\":[\"$NODE\"]}}" >/dev/null
@@ -341,12 +356,17 @@ tallied_check() {
     log "  tallied: NodePort health $np, money.markcheli.com health $pub, users in the k3s DB: ${db:-?}"
     [ "$np" = 200 ] && [ "$pub" = 200 ] && [ -n "$db" ]
 }
+# The unused static `upstream tallied` must resolve too, or nginx -t fails the
+# moment the container stops (it did at the 2026-12-07 cutover).
+TALLIED_UP_OLD='    server tallied:8000;'
+TALLIED_UP_NEW="    server $NODE:30242;"
 tallied_rollback() {
     log "ROLLBACK tallied"
     kubectl -n tallied scale deploy/tallied-scheduler deploy/tallied --replicas=0 >/dev/null
     pg_public off
-    $DC up -d --no-deps tallied-db tallied tallied-scheduler
-    nginx_set "$TALLIED_NGINX_NEW" "$TALLIED_NGINX_OLD"
+    $DC --profile legacy-k8s-moved up -d --no-deps tallied-db tallied tallied-scheduler
+    sleep 10   # the static upstream needs the container's name in Docker DNS
+    nginx_set2 "$TALLIED_UP_NEW" "$TALLIED_UP_OLD" "$TALLIED_NGINX_NEW" "$TALLIED_NGINX_OLD"
 }
 tallied_cutover() {
     local t0 out
@@ -366,7 +386,7 @@ tallied_cutover() {
     kubectl -n tallied scale deploy/tallied --replicas=1 >/dev/null
     if ! wait_ready tallied tallied 300; then tallied_rollback; die "pod not ready"; fi
     kubectl -n tallied scale deploy/tallied-scheduler --replicas=1 >/dev/null
-    nginx_set "$TALLIED_NGINX_OLD" "$TALLIED_NGINX_NEW"
+    nginx_set2 "$TALLIED_UP_OLD" "$TALLIED_UP_NEW" "$TALLIED_NGINX_OLD" "$TALLIED_NGINX_NEW"
     docker stop tallied-db >/dev/null
     pg_public on
     sleep 3
