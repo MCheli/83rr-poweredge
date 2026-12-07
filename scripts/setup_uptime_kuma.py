@@ -76,7 +76,9 @@ LAN_MONITORS = [
     ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
     ("Energy Monitor", "http://energy-monitor:8000/api/health"),
     ("Daily Report", "http://192.168.1.179:30165/health"),
-    ("cAdvisor", "http://cadvisor:8080/healthz"),
+    # Published on the infrastructure network's gateway for Prometheus in k3s;
+    # reachable from Docker and from pods alike.
+    ("cAdvisor", "http://172.24.0.1:9180/healthz"),
     # Postgres DBs intentionally not directly monitored — if any DB is
     # unhealthy its dependent app monitor will go down anyway, so DB-level
     # monitors would just produce duplicate alerts.
