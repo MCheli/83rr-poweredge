@@ -79,7 +79,7 @@ LAN_MONITORS = [
     ("OpenSearch Dashboards", "http://192.168.1.179:30163/api/status"),
     ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
     ("Energy Monitor", "http://energy-monitor:8000/api/health"),
-    ("Daily Report", "http://daily-report:8080/health"),
+    ("Daily Report", "http://192.168.1.179:30165/health"),
     ("cAdvisor", "http://cadvisor:8080/healthz"),
     # Postgres DBs intentionally not directly monitored — if any DB is
     # unhealthy its dependent app monitor will go down anyway, so DB-level
