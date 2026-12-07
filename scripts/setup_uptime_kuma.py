@@ -76,13 +76,8 @@ LAN_MONITORS = [
     ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
     ("Energy Monitor", "http://192.168.1.179:30122/api/health"),
     ("Daily Report", "http://192.168.1.179:30165/health"),
-    # Depends on where Kuma runs (CADVISOR_URL in main()): from the Compose
-    # container by its Docker name; from a pod at 172.24.0.1:9180, the port
-    # Compose publishes on the infrastructure gateway. A container on that
-    # bridge can't use the gateway port: Docker skips its DNAT for traffic from
-    # the bridge itself and ufw drops it on INPUT (cost a false "cAdvisor
-    # Down" on 2026-12-07).
-    ("cAdvisor", "CADVISOR_URL"),
+    # No cAdvisor monitor since 2026-12-07: the Compose cAdvisor retired and the
+    # kubelet's cAdvisor is a Prometheus target (Grafana alerts on a target down).
     # Postgres DBs intentionally not directly monitored — if any DB is
     # unhealthy its dependent app monitor will go down anyway, so DB-level
     # monitors would just produce duplicate alerts.
@@ -145,11 +140,9 @@ def main() -> int:
         pass
     if kuma_ip:
         kuma_url = f"http://{kuma_ip}:3001"
-        cadvisor_url = "http://cadvisor:8080/healthz"
     else:
         kuma_url = "http://192.168.1.179:30164"   # k3s (MCheli/homelab-k8s apps/uptime-kuma)
-        cadvisor_url = "http://172.24.0.1:9180/healthz"
-    lan_monitors = [(n, cadvisor_url if u == "CADVISOR_URL" else u) for n, u in LAN_MONITORS]
+    lan_monitors = LAN_MONITORS
 
     print(f"connecting to {kuma_url}")
     api = UptimeKumaApi(kuma_url, wait_events=2)

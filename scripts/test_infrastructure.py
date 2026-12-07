@@ -169,12 +169,6 @@ class InfrastructureHealthTest:
                 'description': 'Prometheus metrics database',
                 'auth_gate': 'Ops Services'
             },
-            'cadvisor': {
-                'url': 'https://cadvisor.ops.markcheli.com',
-                'expected_content': 'cAdvisor',
-                'description': 'Container metrics monitoring',
-                'auth_gate': 'Ops Services'
-            },
             'daily-report': {
                 'url': 'https://report.ops.markcheli.com/health',
                 'expected_content': '"status": "ok"',
@@ -219,7 +213,6 @@ class InfrastructureHealthTest:
             'minecraft.markcheli.com',
             'dashboard.ops.markcheli.com',
             'prometheus.ops.markcheli.com',
-            'cadvisor.ops.markcheli.com',
             'logs.ops.markcheli.com',
             'opensearch.ops.markcheli.com',
             'report.ops.markcheli.com',
@@ -230,10 +223,12 @@ class InfrastructureHealthTest:
 
         # Expected containers and their health criteria
         # (health 'healthy' = compose defines a healthcheck for it)
+        # Since phase 8 (2026-12-07) nothing is expected to run in Docker: the
+        # edge nginx (with its exporter sidecar) and Fluent Bit are in k3s
+        # (expected_k3s), cAdvisor became the kubelet's, Watchtower retired.
+        # Their Compose definitions are rollback copies (profile
+        # legacy-k8s-moved) and must stay stopped.
         self.expected_containers = {
-            'nginx': {'status': 'running', 'health': 'healthy'},
-            'nginx-exporter': {'status': 'running', 'health': None},
-            'fluent-bit': {'status': 'running', 'health': None},
             # personal-website, flask-api and the three demos (tasks-demo,
             # cookbook-demo, tallied-demo, each with its CloudNativePG database)
             # run in k3s since 2026-12-07 (MCheli/homelab-k8s), as do ntfy,
@@ -243,10 +238,7 @@ class InfrastructureHealthTest:
             # + Dashboards) with daily-report, (phase 7) OpenClaw, Minecraft,
             # ARK, Plex and Seafile, and (phase 4) tasks, cookbook and
             # energy-monitor with their databases: see expected_k3s below; their
-            # URLs above still cover them. cAdvisor, the NGINX exporter and Fluent
-            # Bit stay in Docker (they read Docker itself).
-            'cadvisor': {'status': 'running', 'health': 'healthy'},
-            # Watchtower retired 2026-12-07 (Argo CD Image Updater in k3s).
+            # URLs above still cover them.
         }
 
         # Apps in k3s (MCheli/homelab-k8s): namespace -> Deployment name(s)
@@ -286,6 +278,9 @@ class InfrastructureHealthTest:
             'tasks': {'deployment': 'tasks', 'cnpg': 'tasks-db'},
             'cookbook': {'deployment': 'cookbook', 'cnpg': 'cookbook-db'},
             'energy-monitor': {'deployment': 'energy-monitor', 'cnpg': 'energy-monitor-db'},
+            # Phase 8 (2026-12-07): the edge nginx (+ exporter sidecar) and Fluent Bit
+            'edge': {'deployment': 'nginx', 'cnpg': None},
+            'fluent-bit': {'daemonset': 'fluent-bit', 'cnpg': None},
         }
 
         self.results = []
@@ -385,6 +380,14 @@ class InfrastructureHealthTest:
                     self.log_test(f"Container: {container}", "FAIL", f"Not running: {status}")
             else:
                 self.log_test(f"Container: {container}", "FAIL", "Container not found")
+
+        # Anything running in Docker that isn't expected is a rollback in
+        # progress (or a scratch container): worth a look, not a failure.
+        extra = sorted(set(running_containers) - set(self.expected_containers))
+        if extra:
+            self.log_test("Docker", "WARN", f"Running outside k3s (rollback?): {', '.join(extra)}")
+        elif not self.expected_containers:
+            self.log_test("Docker", "PASS", "Nothing runs in Docker (everything is in k3s)")
 
     def test_k3s_workloads(self):
         """Test the k3s apps: Deployments ready, CloudNativePG clusters healthy, Argo CD synced"""
