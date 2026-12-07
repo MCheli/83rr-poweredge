@@ -10,7 +10,8 @@
 # What it does:
 #   - /var/log/pg-auth (root 750) and an empty tallied-db.log, so the jail
 #     starts before Fluent Bit has written anything
-#   - filter.d/postgresql-tallied.conf, jail.d/postgresql-tallied.local,
+#   - action.d/iptables-mangle-prerouting.conf (the ban, before any DNAT),
+#     filter.d/postgresql-tallied.conf, jail.d/postgresql-tallied.local,
 #     fail2ban.d/83rr.local -> /etc/fail2ban (root 644)
 #   - fail2ban.service.d/after-docker.conf -> /etc/systemd/system (start after docker)
 #   - logrotate-pg-auth -> /etc/logrotate.d/pg-auth
@@ -19,6 +20,8 @@
 #   - checks the config with fail2ban-client -t, then restarts fail2ban
 #     (a restart, not a reload: fail2ban.d settings are read at start; bans
 #     are restored from its database)
+#   - removes the old DOCKER-USER jump and chain of this jail (the ban moved
+#     to mangle PREROUTING on 2026-12-08), after the restart
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,11 +42,11 @@ status() {
     printf '  %-28s %s\n' "${LOG_DIR}/tallied-db.log" "$(stat -c '%s bytes, %y' "${LOG_DIR}/tallied-db.log" 2>/dev/null || echo missing)"
     if [[ $EUID -eq 0 ]]; then
         fail2ban-client status "$JAIL" 2>&1 | sed 's/^/  /' || true
-        echo "  DOCKER-USER:"
-        iptables -S DOCKER-USER 2>&1 | sed 's/^/    /' || true
-        iptables -S "f2b-${JAIL}" 2>/dev/null | sed 's/^/    /' || true
+        echo "  mangle PREROUTING (the ban sits before any DNAT):"
+        iptables -w -t mangle -S PREROUTING 2>&1 | grep -- "f2b-${JAIL}" | sed 's/^/    /' || true
+        iptables -w -t mangle -S "f2b-${JAIL}" 2>/dev/null | sed 's/^/    /' || true
     else
-        echo "  (run with sudo for jail status and the DOCKER-USER rules)"
+        echo "  (run with sudo for jail status and the ban rules)"
     fi
 }
 
@@ -77,6 +80,7 @@ install -d -o root -g root -m 750 "$LOG_DIR"
 echo "  ${LOG_DIR} ($(stat -c '%U:%G %a' "$LOG_DIR"))"
 
 echo "== config"
+put_file "${SRC_DIR}/action.d/iptables-mangle-prerouting.conf" /etc/fail2ban/action.d/iptables-mangle-prerouting.conf 644
 put_file "${SRC_DIR}/filter.d/${JAIL}.conf" "/etc/fail2ban/filter.d/${JAIL}.conf" 644
 put_file "${SRC_DIR}/jail.d/${JAIL}.local" "/etc/fail2ban/jail.d/${JAIL}.local" 644
 put_file "${SRC_DIR}/fail2ban.d/83rr.local" /etc/fail2ban/fail2ban.d/83rr.local 644
@@ -102,5 +106,12 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     fail2ban-client ping >/dev/null 2>&1 && break
     sleep 1
 done
+
+# The pre-2026-12-08 action's leftovers (fail2ban leaves an action's chain in
+# place when the action changes). Harmless but misleading.
+while iptables -w -C DOCKER-USER -p tcp -m multiport --dports 5432 -j "f2b-${JAIL}" 2>/dev/null; do
+    iptables -w -D DOCKER-USER -p tcp -m multiport --dports 5432 -j "f2b-${JAIL}"
+done
+iptables -w -F "f2b-${JAIL}" 2>/dev/null && iptables -w -X "f2b-${JAIL}" 2>/dev/null && echo "  removed the old DOCKER-USER chain f2b-${JAIL}" || true
 
 status

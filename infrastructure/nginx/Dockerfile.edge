@@ -1,0 +1,22 @@
+# The edge nginx image for k3s (MCheli/homelab-k8s apps/edge, since phase 8 of
+# the k3s move). Same base and the same Alpine upgrades as ./Dockerfile, but
+# nothing baked in: nginx.conf, conf.d, the certificates and the htpasswd file
+# come from a ConfigMap and Secrets in the cluster, so the image holds no
+# secret and no config. Built on the server and imported into k3s's
+# containerd (homelab-k8s docs/runbook.md "Locally built images"):
+#
+#   docker build -f infrastructure/nginx/Dockerfile.edge -t nginx-edge:local infrastructure/nginx
+#
+# Bump the base tag and digest together with ./Dockerfile.
+FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+
+# Alpine security fixes newer than the base image (zlib, libxml2, ...).
+RUN apk upgrade --no-cache
+
+# The image's own example config would load if the conf.d mount were ever
+# missing; the cluster mounts its ConfigMap over this directory.
+RUN rm -f /etc/nginx/conf.d/default.conf
+
+EXPOSE 80 443
+STOPSIGNAL SIGQUIT
+CMD ["nginx", "-c", "/etc/nginx/main/nginx.conf", "-g", "daemon off;"]
