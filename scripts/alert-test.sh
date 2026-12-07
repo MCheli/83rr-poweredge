@@ -12,9 +12,12 @@ fail=0
 
 python3 infrastructure/opensearch/config/alerting/wire-ntfy.py --test-only || fail=1
 
-docker cp -q infrastructure/ntfy/kuma-ntfy.js uptime-kuma:/app/kuma-ntfy.js &&
-  docker exec -i -w /app uptime-kuma node kuma-ntfy.js test </dev/null || fail=1
-docker exec uptime-kuma rm -f /app/kuma-ntfy.js
+# Uptime Kuma runs in k3s since 2026-12-07 (MCheli/homelab-k8s apps/uptime-kuma); the pod
+# can't write /app, so the helper goes to /tmp and finds Kuma's modules through NODE_PATH.
+kx() { kubectl -n uptime-kuma exec -i deploy/uptime-kuma -c uptime-kuma -- "$@"; }
+kx sh -c 'cat > /tmp/kuma-ntfy.js' < infrastructure/ntfy/kuma-ntfy.js &&
+  kx sh -c 'cd /app && NODE_PATH=/app/node_modules node /tmp/kuma-ntfy.js test' </dev/null || fail=1
+kx rm -f /tmp/kuma-ntfy.js </dev/null
 
 sleep 2
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT

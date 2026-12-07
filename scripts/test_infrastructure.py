@@ -250,7 +250,6 @@ class InfrastructureHealthTest:
             'seafile-redis': {'status': 'running', 'health': None},
             'seafile-notification': {'status': 'running', 'health': None},
             'cadvisor': {'status': 'running', 'health': 'healthy'},
-            'uptime-kuma': {'status': 'running', 'health': 'healthy'},
             # Watchtower retired 2026-12-07 (Argo CD Image Updater in k3s).
         }
 
@@ -271,8 +270,8 @@ class InfrastructureHealthTest:
             'obsidian-sync-raw': {'deployment': 'obsidian-sync-raw', 'cnpg': None},
             'knowledge': {'deployment': 'knowledge', 'cnpg': None},
             'homelab-mcp': {'deployment': 'homelab-mcp', 'cnpg': None},
-            # Observability (phase 6, 2026-12-07). Uptime Kuma is staged at 0
-            # replicas until it moves (task #288), so it's still a container above.
+            # Observability (phase 6, 2026-12-07; Uptime Kuma since that evening, #288).
+            'uptime-kuma': {'deployment': 'uptime-kuma', 'cnpg': None},
             'prometheus': {'deployment': 'prometheus', 'cnpg': None},
             'node-exporter': {'daemonset': 'node-exporter', 'cnpg': None},
             'grafana': {'deployment': 'grafana', 'cnpg': None},

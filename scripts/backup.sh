@@ -378,7 +378,7 @@ K3S_VOLUMES=(
     # monitors, template, pipeline and ISM policy are in the repo).
     # Phase 4 (2026-12-08):
     "energy-monitor/energy-monitor-data"  # panel.log + UI snapshots (was the energy_monitor_data volume)
-    # Uptime Kuma's PVC joins when Kuma moves (scripts/k8s-move-uptime-kuma.sh).
+    "uptime-kuma/uptime-kuma-data"   # kuma.db: monitors, notifications, status page (SQLite)
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."

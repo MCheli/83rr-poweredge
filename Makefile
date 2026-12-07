@@ -22,7 +22,7 @@ K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntf
             basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp \
             prometheus node-exporter grafana opensearch opensearch-dashboards daily-report \
             openclaw minecraft asa plex \
-            tasks cookbook energy-monitor
+            tasks cookbook energy-monitor uptime-kuma
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 # Phase 7 (media, games, Seafile): rollback through scripts/k8s-move-p7.sh,
 # which also scales the pod to 0 first and points nginx back.
@@ -325,6 +325,7 @@ k8s-dump:
 k8s-rollback:
 	$(need_app)
 	@if [ "$(a)" = homelab-mcp ]; then scripts/k8s-rollback-homelab-mcp.sh; exit $$?; fi
+	@if [ "$(a)" = uptime-kuma ]; then scripts/k8s-move-uptime-kuma.sh rollback; exit $$?; fi
 	@if [ -n "$(filter $(a),$(K8S_P7))" ]; then scripts/k8s-move-p7.sh rollback $(a); exit $$?; fi
 	@if [ "$(a)" = house-transcriber ] && [ "$$($(KUBECTL) -n $(a) get deploy $(a) -o jsonpath='{.spec.replicas}')" != 0 ]; then \
 		echo "Scale house-transcriber to 0 in MCheli/homelab-k8s first: two instances would append every line twice."; exit 1; fi
