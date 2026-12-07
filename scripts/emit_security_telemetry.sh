@@ -59,22 +59,30 @@ emit() {
 # to loopback, its process is named Plex* and that process lives in a k3s pod
 # (kubepods cgroup). Plex runs as uid 1000 (mcheli), so `ss -p` sees it
 # without sudo.
-plex_helper() {  # port
-  local line pid
-  line=$(ss -tlnpH "( sport = :$1 )" 2>/dev/null | head -1)
-  case "$line" in
-    *" 127.0.0.1:$1 "*|*" [::1]:$1 "*) ;;
-    *) return 1 ;;
-  esac
-  [[ "$line" =~ users:\(\(\"Plex[^\"]*\",pid=([0-9]+), ]] || return 1
-  pid=${BASH_REMATCH[1]}
-  grep -q kubepods "/proc/${pid}/cgroup" 2>/dev/null
+# The same holds for 5000: the local image registry (MCheli/homelab-k8s
+# apps/registry, hostNetwork, bound to 127.0.0.1 only, process `registry`,
+# uid 1000) that scripts/k8s-image.sh pushes to (2026-12-07). Port 5000 is not
+# in ALLOWED_PORTS, so a socket on any other address still alerts.
+k3s_loopback() {  # port process-name-regex; every socket must match
+  local lines line pid
+  lines=$(ss -tlnpH "( sport = :$1 )" 2>/dev/null)
+  [ -n "$lines" ] || return 1
+  while read -r line; do
+    case "$line" in
+      *" 127.0.0.1:$1 "*|*" [::1]:$1 "*) ;;
+      *) return 1 ;;
+    esac
+    [[ "$line" =~ users:\(\(\"($2)\",pid=([0-9]+), ]] || return 1
+    pid=${BASH_REMATCH[2]}
+    grep -q kubepods "/proc/${pid}/cgroup" 2>/dev/null || return 1
+  done <<< "$lines"
 }
 
 # ---- 1. Unexpected listening TCP ports --------------------------------------
 ss -tlnH 2>/dev/null | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | while read -r port; do
   [ -z "$port" ] && continue
-  plex_helper "$port" && continue
+  k3s_loopback "$port" 'Plex[^"]*' && continue
+  [ "$port" = 5000 ] && k3s_loopback 5000 registry && continue
   case "$ALLOWED_PORTS" in
     *" $port "*) : ;;  # known good
     *)
