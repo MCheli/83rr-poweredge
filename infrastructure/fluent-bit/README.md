@@ -1,6 +1,14 @@
 # Fluent Bit Log Shipper
 
-Fluent Bit collects logs from all Docker containers and ships them to OpenSearch for centralized log management.
+Fluent Bit collects logs and ships them to OpenSearch for centralized log management.
+
+> **Since 2026-12-07 Fluent Bit is a k3s DaemonSet** (MCheli/homelab-k8s `apps/fluent-bit`,
+> where its live config is): it reads every pod's log under `/var/log/containers` (with
+> `container_name` = the old Compose name) plus the Plex, Seafile and fail2ban log files.
+> Logs: `make k8s-logs a=fluent-bit`; restart: `kubectl -n fluent-bit rollout restart
+> ds/fluent-bit`. This folder and
+> everything below describe the Compose container, now the stopped rollback copy
+> (`make k8s-rollback a=fluent-bit`, until Tasks #290).
 
 ## Overview
 

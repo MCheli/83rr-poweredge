@@ -2,9 +2,9 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (k3s phase 4: `cookbook-deploy.sh`/`tasks-deploy.sh` deploy in k3s, new `k3s-roll.sh`, `backup.sh` dumps Tasks/Cookbook/Energy Monitor from CloudNativePG and mirrors the energy-monitor and Uptime Kuma PVCs, `setup_uptime_kuma.py` probes Energy Monitor at its NodePort, `alert-test.sh` runs Kuma's test in its k3s pod. Phase 8: new `k8s-move-p8.sh`, `k8s-edge-conf.py`, `k8s-edge-parity.sh` for the edge nginx and Tallied moves. Earlier: new `ha-nws-wind-alert.py`: active NWS wind alerts for home → HA helpers for the inflatables wind hold, cron */5. k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
-**Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
-**Architecture:** Local execution (Docker Compose + Makefile)
+**Last Updated:** December 7, 2026 (k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
+**Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
 ---
 
@@ -20,11 +20,11 @@ Main testing script that validates all infrastructure components. Should be run 
 
 **Tests Performed:**
 - DNS resolution for every public and `*.ops` hostname; `*.ops` records must point at `LOCAL_IP` (.env)
-- Docker container status for all compose services (+ `healthy` where a healthcheck exists)
-- k3s (since 2026-12-07; run it on the server, needs `kubectl`): each moved app's Deployment(s) ready (personal-website, flask-api, tasks-demo, cookbook-demo, tallied-demo, ntfy, house-transcriber, deptrack-apiserver + deptrack-frontend), each CloudNativePG cluster "Cluster in healthy state", every Argo CD Application Synced + Healthy
+- Docker: nothing should run there (a running container is reported as a rollback in progress)
+- k3s (run it on the server, needs `kubectl`): every app's Deployment(s) or DaemonSet ready (the list is `expected_k3s` in the script), each CloudNativePG cluster "Cluster in healthy state", every Argo CD Application Synced + Healthy
 - OpenSearch cluster health, log indices, today's log ingestion
 - SSL certificate validation, HTTP status, expected content and response time for public services (website, flask, cookbook, plex, seafile + `/notification/ping`, home assistant, tallied/tasks `/api/health`, ntfy `/v1/health`, uptime-kuma status page) and LAN services (grafana, daily-report, energy-monitor, openclaw, Dependency-Track `/api/version`)
-- nginx basic-auth gate (`auth_basic "Ops Services"`) on logs/opensearch/prometheus/cadvisor `.ops` vhosts: without credentials, PASS only on a genuine nginx `401` + `WWW-Authenticate: Basic realm="Ops Services"` (labelled "Auth-gated"); set `OPS_BASIC_AUTH_USER` / `OPS_BASIC_AUTH_PASSWORD` in `.env` to test the upstreams end-to-end (expects 200 + content)
+- nginx basic-auth gate (`auth_basic "Ops Services"`) on logs/opensearch/prometheus `.ops` vhosts: without credentials, PASS only on a genuine nginx `401` + `WWW-Authenticate: Basic realm="Ops Services"` (labelled "Auth-gated"); set `OPS_BASIC_AUTH_USER` / `OPS_BASIC_AUTH_PASSWORD` in `.env` to test the upstreams end-to-end (expects 200 + content)
 - Minecraft server TCP connection
 - Backups: NAS mounted at `/mnt/nas` (WARN) and last `backup-heartbeat` from `backup.sh` in OpenSearch within 26h (FAIL otherwise)
 - Git working tree / sync status
@@ -44,75 +44,7 @@ python scripts/test_infrastructure.py
 
 ---
 
-### 2. `quick_service_test.py` 🚀 QUICK VALIDATION
-**Purpose:** Fast service health checks
-**Size:** 2.0KB
-**Language:** Python 3
-
-**Description:**
-Lightweight alternative to full test suite. Quick validation of critical services for rapid feedback during development.
-
-**Tests:**
-- Public services (www, flask, minecraft)
-- LAN services (grafana, prometheus, logs, opensearch)
-- Basic HTTP response codes
-
-**Usage:**
-```bash
-source venv/bin/activate
-python scripts/quick_service_test.py
-```
-
-**Use When:**
-- Making small changes and need quick validation
-- Don't need comprehensive testing
-- Want fast feedback loop
-
----
-
-### 3. `infrastructure_manager.py` 🏗️ DEPLOYMENT CONTROLLER
-**Purpose:** Native Docker Compose infrastructure management
-**Size:** 15KB
-**Language:** Python 3
-
-**Description:**
-Master controller for infrastructure deployment using native Docker Compose (no Portainer dependency).
-
-**Features:**
-- Environment-aware deployment (development vs production)
-- Auto-build and push for production deployments
-- Health monitoring and validation
-- Service availability testing
-- Comprehensive logging
-
-**Usage:**
-```bash
-source venv/bin/activate
-
-# Deploy all services
-python scripts/infrastructure_manager.py deploy-all
-
-# Deploy specific service
-python scripts/infrastructure_manager.py deploy <service_name>
-
-# Health check all services
-python scripts/infrastructure_manager.py health-check-all
-
-# Run full tests
-python scripts/infrastructure_manager.py run-tests
-```
-
-**Key Commands:**
-- `deploy-all` - Deploy entire infrastructure
-- `deploy <service>` - Deploy specific service
-- `health-check-all` - Check health of all services
-- `run-tests` - Run comprehensive test suite
-- `logs recent` - View recent container logs
-- `logs errors` - View error logs
-
----
-
-### 4. `cloudflare_dns_manager.py` 🌐 DNS MANAGEMENT
+### 2. `cloudflare_dns_manager.py` 🌐 DNS MANAGEMENT
 **Purpose:** Cloudflare DNS record management
 **Size:** 18KB
 **Language:** Python 3
@@ -152,7 +84,7 @@ python scripts/cloudflare_dns_manager.py audit
 
 ---
 
-### 5. `opensearch_diagnostic.py` 📊 LOG DIAGNOSTICS
+### 3. `opensearch_diagnostic.py` 📊 LOG DIAGNOSTICS
 **Purpose:** OpenSearch cluster diagnostics and log analysis
 **Size:** 11KB
 **Language:** Python 3
@@ -195,12 +127,11 @@ python scripts/opensearch_diagnostic.py test-log
 ```
 
 **Integration:**
-- Can be called via `infrastructure_manager.py logs` commands
 - Provides centralized log access across all containers
 
 ---
 
-### 6. `renew-letsencrypt-certs.sh` 🔐 SSL RENEWAL
+### 4. `renew-letsencrypt-certs.sh` 🔐 SSL RENEWAL
 **Purpose:** Automated Let's Encrypt certificate renewal
 **Size:** 1.2KB
 **Language:** Bash
@@ -234,47 +165,7 @@ Automated renewal script for Let's Encrypt wildcard certificates (*.ops.markchel
 
 ---
 
-### 7. `ssh_manager.py` ⚠️ ARCHIVED / EMERGENCY ONLY
-**Purpose:** Emergency SSH operations (DEPRECATED - SSH no longer required)
-**Size:** 3.7KB
-**Language:** Python 3
-
-**Description:**
-Legacy SSH tool. **DEPRECATED:** All scripts now run locally without SSH. Keep for emergency remote troubleshooting only.
-
-**Features:**
-- Single SSH command execution
-- Multiple command batching
-- Session management
-- Connection pooling
-
-**Usage:**
-```bash
-source venv/bin/activate
-
-# Single command
-python scripts/ssh_manager.py run "docker ps"
-
-# Multiple commands
-python scripts/ssh_manager.py batch "docker ps" "docker stats --no-stream"
-```
-
-**When to Use:**
-- Docker daemon issues
-- Container accessibility problems
-- Network troubleshooting
-- System-level diagnostics
-
-**When NOT to Use:**
-- Normal deployments (use `docker compose` instead)
-- Regular management (use `infrastructure_manager.py`)
-- Log viewing (use `opensearch_diagnostic_ssh.py`)
-
-**Note:** This is a fallback tool. Primary operations should use Docker Compose directly.
-
----
-
-### 8. `emit_security_telemetry.sh` 🔐 SECURITY TELEMETRY
+### 5. `emit_security_telemetry.sh` 🔐 SECURITY TELEMETRY
 
 **Purpose:** Emit host security signals into OpenSearch for alerting
 **Size:** ~3KB
@@ -316,7 +207,7 @@ on them (public on purpose for Tallied's `tld_*` roles).
 
 ---
 
-### 9. `alert-test.sh` 🚀 ALERT PATH CHECK
+### 6. `alert-test.sh` 🚀 ALERT PATH CHECK
 
 **Purpose:** Prove that OpenSearch alerting and Uptime Kuma can still reach ntfy
 **Size:** ~2KB
@@ -348,7 +239,7 @@ out of credits) and nothing noticed.
 
 ---
 
-### 10. `sbom-scan.sh` 🔐 SBOM / CVE SCAN
+### 7. `sbom-scan.sh` 🔐 SBOM / CVE SCAN
 
 **Purpose:** Nightly SBOM of every running container, uploaded to Dependency-Track
 **Size:** ~59KB
@@ -418,7 +309,7 @@ scripts/sbom-scan.sh --deactivate-missing [--dry-run]            # no scan: deac
 
 ---
 
-### 11. `install-syft.sh` 🔐 SUPPLY CHAIN
+### 8. `install-syft.sh` 🔐 SUPPLY CHAIN
 
 **Purpose:** Install the pinned, verified Syft release used by `sbom-scan.sh`
 **Size:** ~4KB
@@ -445,7 +336,7 @@ scripts/install-syft.sh --force    # reinstall
 
 ---
 
-### 12. `deptrack-setup.sh` 🏗️ DEPLOYMENT
+### 9. `deptrack-setup.sh` 🏗️ DEPLOYMENT
 
 **Purpose:** First boot and idempotent configuration of Dependency-Track
 **Size:** ~27KB
@@ -487,7 +378,7 @@ scripts/deptrack-setup.sh test-alert    # push + digest test, verified in ntfy's
 
 ---
 
-### 13. `logq.sh` 📊 LOG DIAGNOSTICS
+### 10. `logq.sh` 📊 LOG DIAGNOSTICS
 **Purpose:** Read-only OpenSearch log query, built for deploy watches
 **Size:** 3KB
 **Language:** Bash (needs `jq` on the caller)
@@ -516,9 +407,9 @@ scripts/logq.sh errors 0.25 tasks || echo "new errors after deploy"
 - Quick "is X still happening?" checks across the 90 days of retained logs
 - Use `opensearch_diagnostic.py` or OpenSearch Dashboards (logs.ops) for browsing and anything interactive
 
-**Referenced in:** docs/log-noise-2026-11.md, docs/grafana-sqlite-locked.md
+**Referenced in:** docs/grafana-sqlite-locked.md, CLAUDE.md
 
-### 14. `cookbook-deploy.sh` / `tasks-deploy.sh` / `k3s-roll.sh` 🏗️ DEPLOYMENT
+### 11. `cookbook-deploy.sh` / `tasks-deploy.sh` / `k3s-roll.sh` 🏗️ DEPLOYMENT
 **Purpose:** By-hand deploy of Cookbook or Tasks and its public demo (all in k3s), with a backup and checks
 **Size:** 2KB each
 **Language:** Bash (runs on the server)
@@ -539,7 +430,7 @@ ssh 83rr-poweredge '~/83rr-poweredge/scripts/k3s-roll.sh ghcr.io/mcheli/<image> 
 
 **Referenced in:** github.com/MCheli/cookbook docs/DEPLOYING.md
 
-### 15. `ai-context/seafile-pull.py` 🔄 SEAFILE MIRROR (retired 2026-11-23, kept for roll-back)
+### 12. `ai-context/seafile-pull.py` 🔄 SEAFILE MIRROR (retired 2026-11-23, kept for roll-back)
 **Purpose:** Keep local Markdown folders current from a Seafile library, read-only (the AI Context trial, before the cut-over; since 2026-11-24 the daily work-laptop copy)
 **Size:** 12KB
 **Language:** Python 3 (stdlib only; runs on the server from cron)
@@ -563,7 +454,7 @@ python3 scripts/ai-context/seafile-pull.py --config /data/ai-context/pull-work-c
 
 ---
 
-### 16. `ai-context/git-autocommit.sh` 🔄 LOCAL HISTORY
+### 13. `ai-context/git-autocommit.sh` 🔄 LOCAL HISTORY
 **Purpose:** Commit whatever changed in the AI Context vault folders (local git), optionally push listed repos
 **Size:** 2KB
 **Language:** Bash (runs on the server from cron)
@@ -584,7 +475,7 @@ AUTOCOMMIT_PUSH_REPOS=/data/ai-context/notes scripts/ai-context/git-autocommit.s
 
 ---
 
-### 17. `ai-context/seafile-backup-push.py` 🔄 SEAFILE BACKUP
+### 14. `ai-context/seafile-backup-push.py` 🔄 SEAFILE BACKUP
 **Purpose:** Push the AI Context vaults on the server into the Seafile "AI Context" library (backup), the reverse of `seafile-pull.py`
 **Size:** 14KB
 **Language:** Python 3 (stdlib only; runs on the server from cron)
@@ -607,7 +498,7 @@ python3 scripts/ai-context/seafile-backup-push.py --config /data/ai-context/push
 
 ---
 
-### 18. `ai-context/bm.py` 🔄 BASIC-MEMORY CLIENT
+### 15. `ai-context/bm.py` 🔄 BASIC-MEMORY CLIENT
 **Purpose:** Command-line MCP client for basic-memory (the notes vault server), so sessions and scripts can read and write notes without an MCP host
 **Size:** 22KB
 **Language:** Python 3 (standard library only)
@@ -632,7 +523,7 @@ python3 scripts/ai-context/bm.py call bm_man '{"page": "bm_edit"}' --raw
 
 ---
 
-### 19. `ai-context/recent-ai-changes.py` 🔄 AI CHANGE LOG NOTE
+### 16. `ai-context/recent-ai-changes.py` 🔄 AI CHANGE LOG NOTE
 **Purpose:** Keep the vault note `maps/Recently changed by AI.md` current: every note written or edited through basic-memory in the last 7 days, grouped by day
 **Size:** 10KB
 **Language:** Python 3 (standard library only; runs on the server from cron, imports `bm.py` from the same directory)
@@ -656,7 +547,7 @@ python3 scripts/ai-context/recent-ai-changes.py [--days 7] [--max-lines 300]    
 
 ---
 
-### 20. `ha-auto-update.py` 🏗️ HOME ASSISTANT AUTO-UPDATE
+### 17. `ha-auto-update.py` 🏗️ HOME ASSISTANT AUTO-UPDATE
 **Purpose:** Install Home Assistant's own updates (Supervisor, add-ons, HACS, Core, OS) unattended, after a 3-day soak, with a backup and health checks
 **Size:** 31KB (+ `test_ha_auto_update.py`, unit tests for the planning logic)
 **Language:** Python 3 (standard library only; runs on the server from cron)
@@ -684,7 +575,7 @@ python3 scripts/test_ha_auto_update.py   # unit tests
 
 ---
 
-### 21. `cron-notify.sh` 🚀 CRON FAILURE ALERTS
+### 18. `cron-notify.sh` 🚀 CRON FAILURE ALERTS
 **Purpose:** Run one cron job; if it exits non-zero, send ONE ntfy push naming the job
 **Size:** 6KB
 **Language:** Bash (+ a python3 one-liner for the JSON body)
@@ -707,7 +598,7 @@ CRON_NOTIFY_STATE_DIR=$(mktemp -d) CRON_NOTIFY_TEXTFILE_DIR=/nonexistent scripts
 
 ---
 
-### 22. `emit_alert_metrics.sh` 📊 ALERT METRICS
+### 19. `emit_alert_metrics.sh` 📊 ALERT METRICS
 **Purpose:** Certificate expiry and UPS state as node-exporter textfile metrics for the Grafana alert rules
 **Size:** 4KB
 **Language:** Bash
@@ -729,7 +620,7 @@ scripts/emit_alert_metrics.sh && command cat logs/textfile/homelab-alerts.prom
 
 ---
 
-### 23. `backup.sh` ⭐ NIGHTLY BACKUP
+### 20. `backup.sh` ⭐ NIGHTLY BACKUP
 **Purpose:** Nightly backup of databases, volumes, configs, Seafile data and AI Context to the NAS (`/mnt/nas/83rr-backup`)
 **Size:** 28KB
 **Language:** Bash
@@ -751,7 +642,7 @@ scripts/backup.sh --only ai-context   # AI Context mirror + basic-memory DB + th
 
 ---
 
-### 24. `ha-unifi-bandwidth-guard.py` 🚀 HA UNIFI BANDWIDTH ALLOWLIST
+### 21. `ha-unifi-bandwidth-guard.py` 🚀 HA UNIFI BANDWIDTH ALLOWLIST
 **Purpose:** Keep Home Assistant's UniFi per-client RX/TX sensors to a short allowlist, so the recorder doesn't fill with every client's rate
 **Size:** 10KB (+ `test_ha_unifi_bandwidth_guard.py`, unit tests for the filter and websocket framing)
 **Language:** Python 3 (standard library only, including a minimal websocket client; runs on the server from cron)
@@ -776,7 +667,7 @@ python3 -m unittest scripts/test_ha_unifi_bandwidth_guard.py
 
 ---
 
-### 24a. `ha-nws-wind-alert.py` 🚀 NWS WIND ALERT → HOME ASSISTANT
+### 22. `ha-nws-wind-alert.py` 🚀 NWS WIND ALERT → HOME ASSISTANT
 **Purpose:** Mirror an active NWS wind alert for home into HA helpers, so the front-yard inflatables' wind hold trips on it and can't clear until it ends
 **Size:** 9KB (+ `test_ha_nws_wind_alert.py`, unit tests for the alert filter and the HA write plan)
 **Language:** Python 3 (standard library only; runs on the server from cron)
@@ -801,7 +692,7 @@ python3 -m unittest scripts/test_ha_nws_wind_alert.py
 
 ---
 
-### 25. `offsite-backup.sh` ⭐ OFF-SITE BACKUP
+### 23. `offsite-backup.sh` ⭐ OFF-SITE BACKUP
 **Purpose:** Encrypted off-site copy of the NAS backup (plus `/storage/share` and a few home-dir credential files) to a Cloudflare R2 bucket with restic
 **Size:** 15KB (+ `infrastructure/offsite-backup/excludes.txt`)
 **Language:** Bash (restic runs in the digest-pinned `restic/restic` container)
@@ -830,29 +721,7 @@ scripts/offsite-backup.sh nightly        # what cron runs (log: logs/offsite-bac
 
 ---
 
-### 26. `k8s-rollback-homelab-mcp.sh` ⚠️ EMERGENCY
-**Purpose:** Move homelab-mcp (mcp.markcheli.com, the claude.ai connector) back from k3s to its Compose container in one command
-**Size:** 3KB
-**Language:** Bash (runs on the server as mcheli; uses kubectl, docker compose and sudo rsync)
-
-**Description:**
-homelab-mcp runs in k3s since 2026-12-07 (MCheli/homelab-k8s `apps/homelab-mcp`, NodePort 30142). The script scales the k3s Deployment to 0 and waits for the pod to go, copies the pod's OAuth store (PVC `homelab-mcp-data`) back into the Compose volume `83rr-poweredge_homelab_mcp_data` after saving the volume's own copy under `/data/k8s-move/` (refresh tokens rotate, so the cutover-time store would sign claude.ai out), starts the Compose service (profile `legacy-k8s-moved`) and waits for its healthcheck, points nginx back at `http://homelab-mcp:8000` (`nginx -t`, reload) and checks the public OAuth metadata. It leaves `production.conf` changed: commit the revert as a PR.
-
-**Usage:**
-```bash
-scripts/k8s-rollback-homelab-mcp.sh        # on the server
-make k8s-rollback a=homelab-mcp            # same
-```
-
-**When to Use:**
-- The connector fails in k3s and a fix isn't quick (claude.ai's bus_*, notes_*, imessage_*, alerts_recent all go through it)
-- It was the armed automatic rollback of the 2026-12-07 cutover
-
-**Referenced in:** docker-compose.yml (homelab-mcp), production.conf (mcp vhost), Makefile, infrastructure/homelab-mcp/README.md
-
----
-
-### 27. `kuma-push-ark.sh` 🚀 ARK HEARTBEAT
+### 24. `kuma-push-ark.sh` 🚀 ARK HEARTBEAT
 **Purpose:** Feed Uptime Kuma's "ARK Server" push monitor from the host
 **Size:** 2KB
 **Language:** Bash (cron every minute through `cron-notify.sh`)
@@ -869,48 +738,7 @@ scripts/kuma-push-ark.sh          # what cron runs; silent when up
 
 ---
 
-### 28. `k8s-move-uptime-kuma.sh` 🏗️ DEPLOYMENT (staged)
-**Purpose:** Move Uptime Kuma from Compose to k3s once its last Docker-name monitor (energy-monitor) has a NodePort
-**Size:** 6KB
-**Language:** Bash (on the server as mcheli; kubectl, docker compose, sudo rsync, python3 sqlite3)
-
-**Description:**
-`presync` copies kuma.db into the PVC `uptime-kuma-data` while Kuma runs. `smoketest` is the restore test: a consistent copy (SQLite backup API) gets `integrity_check`, monitor/notification/status-page counts, its notifications switched off, and the k3s pod (MCheli/homelab-k8s `apps/uptime-kuma`, NodePort 30164) runs on it for 90 s, then goes back to 0. `cutover` stops the Compose container, copies the folder, compares integrity and counts source vs copy (rolls back by itself on any difference or if the pod isn't ready) and starts the pod. The header lists the nginx, compose and backup.sh changes that follow. Restore test run 2026-12-07: integrity ok, 18 monitors, pod up with 16 of 18 monitors up (the two Docker names it can't resolve).
-
-**Usage:**
-```bash
-scripts/k8s-move-uptime-kuma.sh presync
-scripts/k8s-move-uptime-kuma.sh smoketest
-scripts/k8s-move-uptime-kuma.sh cutover      # only after energy-monitor's move
-scripts/k8s-move-uptime-kuma.sh rollback
-```
-
-**Referenced in:** CLAUDE.md (Hybrid state), docker-compose.yml (uptime-kuma)
-
----
-
-### 29. `k8s-move-p7.sh` 🏗️ DEPLOYMENT
-**Purpose:** Move OpenClaw, Minecraft, ARK, Plex and Seafile from Compose to k3s (phase 7), and roll them back
-**Size:** 22KB
-**Language:** Bash (on the server as mcheli; kubectl, docker compose, sudo rsync, mariadb in the pods)
-
-**Description:**
-Per app: `secrets` builds the k8s Secret(s) from `.env` (or `infrastructure/openclaw/.env`) and compares the sha256 of each value with the running container's env (values never printed). `presync` binds the PVC and rsyncs the Compose volume into it while Compose runs. `cutover` refuses while anyone is on a game server or watching Plex (`WAIT=1` waits up to 2 h), saves game worlds over RCON, stops the Compose service, syncs again, compares the sha256 of every file (Seafile: MariaDB dump with Seafile stopped, restore, exact per-table row counts), starts the pod, runs the function checks (Minecraft seed + protocol ping; ARK RCON, startup log, hostPort DNAT; Plex library counts, a stream start, 401 for unauthenticated public requests; OpenClaw `/healthz`), points the nginx upstream at the new port (`nginx -t` + reload), and rolls itself back on any failure. `rollback` scales the pod to 0, starts the Compose service (profile `legacy-k8s-moved`) and points nginx back; `make k8s-rollback a=<app>` calls it. Open a Kuma maintenance window first (`kuma-maintenance.py`) for any app with a Kuma monitor. Runbook and evidence: MCheli/homelab-k8s docs/runbook.md "Media, games and Seafile".
-
-**Usage:**
-```bash
-scripts/k8s-move-p7.sh secrets  asa
-scripts/k8s-move-p7.sh presync  asa
-scripts/k8s-move-p7.sh cutover  asa      # WAIT=1 to wait for players to leave
-scripts/k8s-move-p7.sh rollback asa
-scripts/k8s-move-p7.sh check    plex
-```
-
-**Referenced in:** Makefile (k8s-rollback), CLAUDE.md (Hybrid state), docker-compose.yml
-
----
-
-### 30. `kuma-maintenance.py` 🚀 PLANNED-STOP SILENCE
+### 25. `kuma-maintenance.py` 🚀 PLANNED-STOP SILENCE
 **Purpose:** Open or end an Uptime Kuma maintenance window for named monitors
 **Size:** 3KB
 **Language:** Python 3 (repo venv: uptime-kuma-api), on the server
@@ -925,63 +753,47 @@ venv/bin/python scripts/kuma-maintenance.py end 2
 venv/bin/python scripts/kuma-maintenance.py list
 ```
 
-**Referenced in:** k8s-move-p7.sh, MCheli/homelab-k8s docs/runbook.md
+**Referenced in:** CLAUDE.md, MCheli/homelab-k8s docs/runbook.md
 
 ---
 
-### 31. `k8s-move-p8.sh` 🏗️ DEPLOYMENT
-**Purpose:** Phase 8 of the k3s move: the edge nginx and Tallied (with its public Postgres) leave Compose, and their rollbacks
-**Size:** 18KB
-**Language:** Bash (on the server as mcheli; kubectl, docker, sudo for iptables/fail2ban/containerd)
+### 26. `k8s-rollback.sh` ⚠️ EMERGENCY
+**Purpose:** Roll one app back from k3s to its old Docker Compose service (until Tasks #290)
+**Size:** 12KB
+**Language:** Bash (on the server as mcheli; kubectl, docker compose; homelab-mcp's OAuth-store copy needs sudo)
 
 **Description:**
-Edge: `edge-image` builds `infrastructure/nginx/Dockerfile.edge` (no config or secret baked in) and imports it into k3s's containerd; `edge-secrets` makes the three TLS Secrets and the htpasswd Secret in namespace `edge` from the files the Docker nginx serves (sha256 compared); `edge-switch` checks the edge pod is Ready and its hostPort DNAT rules for 80/443 exist, runs the host checks through the staging NodePort, then `docker stop nginx` (Docker's DNAT runs before the hostPort chain, so the edge takes 80/443 in about a second), re-runs the checks on 443 and runs `docker start nginx` by itself on a failure; `edge-rollback` is that `docker start`. Tallied: `tallied-secrets` (namespace, `tallied-env` with the database host moved to `tallied-db-rw`, `tallied-db-owner`, `ghcr-pull`, the dump folder; every value compared with both containers), `tallied-rehearse` (a live dump plus roles restored inside `BEGIN … ROLLBACK` in the CNPG pod, exact row counts), `f2b-proof` (wrong passwords from a scratch Docker network on TEST-NET-1 without masquerading to the k3s Postgres's NodePort 30243: shows the log line, the ban in mangle PREROUTING, the lockout, the OpenSearch documents, and fail2ban-bans firing in a dry run without its TEST-NET exclusion; unbans and cleans up), `tallied-cutover` (scheduler stopped, `pg-cutover-restore.sh` from homelab-k8s, pods up, nginx, the host's 5432 to the k3s Service by externalIPs; rolls back by itself) and `tallied-rollback`. Copy homelab-k8s `scripts/pg-cutover-restore.sh` and `pg-rowcounts.sql` to `~/k8s-move-p8/homelab-k8s/scripts/` first (the server has no checkout of that private repo). Secret values are never printed. Runbook: MCheli/homelab-k8s docs/runbook.md "Edge" and docs/postgres.md "Tallied: public 5432".
+The one maintained rollback since the k3s move ended (it replaced the phase 7/8, Uptime Kuma and homelab-mcp move scripts, which are in git history). `edge` starts the Docker nginx (Docker's DNAT for 80/443 wins over the k3s edge's hostPorts at once); it must come first for any app nginx serves, since only it reaches Compose containers by name. `<app>` scales the k3s Deployment(s) to 0 where two writers would clash (the SQLite/single-writer apps, games, Plex, Seafile, Tallied), starts the Compose service from the `legacy-k8s-moved` profile (databases follow through `depends_on`), swaps the app's NodePort back to its Compose upstream in `infrastructure/nginx/conf.d/production.conf` (every use of that NodePort; `nginx -t`, reload, reverted on failure) and prints any extra step (Grafana datasource, Fluent Bit output, Kuma setup). Special cases: `tallied` also removes the 5432 externalIP; `fluent-bit` unlabels the node; `homelab-mcp` copies the pod's OAuth store back into the Compose volume first (sudo). `house-transcriber` refuses until its Deployment is at 0 in git. Data comes back as of each app's cutover (2026-12-07/08). The Docker nginx serves this repo's `production.conf`, a copy as of the edge move. Rolling forward again: the script's header.
 
 **Usage:**
 ```bash
-scripts/k8s-move-p8.sh edge-secrets
-scripts/k8s-move-p8.sh edge-switch       # edge-rollback to undo
-scripts/k8s-move-p8.sh tallied-rehearse
-scripts/k8s-move-p8.sh f2b-proof
-scripts/k8s-move-p8.sh tallied-cutover   # tallied-rollback to undo
+scripts/k8s-rollback.sh edge          # first, for any app with a vhost
+scripts/k8s-rollback.sh tasks         # or: make k8s-rollback a=tasks
 ```
 
-**Referenced in:** CLAUDE.md (Hybrid state), infrastructure/fail2ban/README.md
+**When to Use:**
+- An app fails in k3s and a fix isn't quick, and Mark agreed to lose what changed since its cutover
+- Never after Tasks #290 (the volumes and this script go together)
+
+**Referenced in:** Makefile (k8s-rollback), docker-compose.yml, infrastructure/nginx/conf.d/production.conf, CLAUDE.md, README.md
 
 ---
 
-### 32. `k8s-edge-conf.py` 🏗️ DEPLOYMENT
-**Purpose:** Generate the k3s edge nginx's vhosts from `infrastructure/nginx/conf.d/production.conf`
-**Size:** 5KB
-**Language:** Python 3 (on the server: reads the k3s Services with kubectl)
+### 27. `k8s-image.sh` 🏗️ DEPLOYMENT
+**Purpose:** Build a server-built image (homelab-mcp, obsidian-headless, nginx-edge) and push it to the local registry k3s pulls from
+**Size:** 2KB
+**Language:** Bash (on the server as mcheli; docker, no sudo)
 
 **Description:**
-Copies production.conf byte for byte except the backends: `192.168.1.179:<NodePort>` becomes the Service's in-cluster name (looked up by NodePort), the remaining Docker names become their k3s Services (Plex's hostNetwork 32400 stays), the resolver becomes kube-dns and the htpasswd path the Secret's. Fails if any backend is left that a pod can't reach. The output goes to MCheli/homelab-k8s `apps/edge/conf.d/production.conf` (PR there; the edge's reloader applies it without a restart). Once the Docker nginx is retired, that file is edited directly.
+Task #292. The registry is MCheli/homelab-k8s `apps/registry`: a hostNetwork pod on 127.0.0.1:5000 (loopback only; containerd pulls `localhost:5000/...` over plain HTTP by default, Docker pushes to localhost without config). The script builds from `infrastructure/homelab-mcp`, `infrastructure/ai-context/Dockerfile.obsidian-headless` or `infrastructure/nginx/Dockerfile.edge`, tags `localhost:5000/<name>:<first 12 of the image id>` (an unchanged build gives the same tag), pushes, checks the registry lists the tag and prints the `newTag` to set in homelab-k8s. `PULL=1` refreshes the base image first (CVE rebuilds). It replaced `docker save | sudo k3s ctr images import`.
 
 **Usage:**
 ```bash
-python3 scripts/k8s-edge-conf.py > /tmp/production.conf   # then copy into homelab-k8s apps/edge/conf.d/
+make k8s-image i=homelab-mcp            # = scripts/k8s-image.sh homelab-mcp
+PULL=1 scripts/k8s-image.sh obsidian-headless
 ```
 
-**Referenced in:** k8s-move-p8.sh, MCheli/homelab-k8s apps/edge
-
----
-
-### 33. `k8s-edge-parity.sh` 🚀 QUICK
-**Purpose:** Prove the edge nginx answers like the Docker nginx, request by request
-**Size:** 6KB
-**Language:** Bash + curl (run from a LAN machine, or on the server for the public hosts)
-
-**Description:**
-Sends the same requests (every `server_name` over https and http, `/health`, plus special paths: the Brotli-body 415, Plex's `/player` 403, the OAuth metadata, `/ambient`, `/notification/ping`, the catch-all 404, ...) to two doors of 192.168.1.179 (default 443/80 vs the edge's staging NodePorts 30241/30240) and compares status, the security and routing headers, and the body's sha256. Bodies of pages that render per request are listed separately. From the server the *.ops vhosts differ by construction (the NodePort sees the host as 10.42.0.1), so check those from the LAN.
-
-**Usage:**
-```bash
-scripts/k8s-edge-parity.sh                         # 443/80 vs 30241/30240
-scripts/k8s-edge-parity.sh 192.168.1.179 443 80 30241 30240
-```
-
-**Referenced in:** k8s-move-p8.sh, MCheli/homelab-k8s docs/runbook.md "Edge"
+**Referenced in:** Makefile (k8s-image), CLAUDE.md, MCheli/homelab-k8s docs/runbook.md "Locally built images"
 
 ---
 
@@ -989,214 +801,70 @@ scripts/k8s-edge-parity.sh 192.168.1.179 443 80 30241 30240
 
 ```
 scripts/
-├── README.md                         # This file (documentation)
-├── test_infrastructure.py            # ⭐ Main testing script
-├── quick_service_test.py            # 🚀 Quick health checks
-├── infrastructure_manager.py        # 🏗️ Deployment controller
-├── cloudflare_dns_manager.py        # 🌐 DNS management
-├── opensearch_diagnostic_ssh.py     # 📊 Log diagnostics
-├── logq.sh                          # 📊 Read-only OpenSearch query (deploy watches)
-├── renew-letsencrypt-certs.sh       # 🔐 SSL renewal (automated)
-├── alert-test.sh                    # 🚀 Weekly alert path check (ntfy)
-├── sbom-scan.sh                     # 🔐 Nightly container SBOMs -> Dependency-Track
-├── install-syft.sh                  # 🔐 Pinned, verified Syft install
-├── deptrack-setup.sh                # 🏗️ Dependency-Track first boot / config
-├── cookbook-deploy.sh               # 🏗️ Cookbook app + demo deploy with checks (k3s)
-├── tasks-deploy.sh                  # 🏗️ Tasks app + demo deploy with checks (k3s)
-├── k3s-roll.sh                      # 🏗️ k3s apps onto the newest :latest now (Image Updater)
-├── ha-auto-update.py                # 🏗️ Daily Home Assistant updates (soak, backup, health checks)
-├── test_ha_auto_update.py           # Unit tests for ha-auto-update.py
-├── ha-unifi-bandwidth-guard.py      # 🚀 HA UniFi RX/TX sensors: keep only the allowlist (cron */10)
-├── test_ha_unifi_bandwidth_guard.py # Unit tests for ha-unifi-bandwidth-guard.py
-├── ha-nws-wind-alert.py             # 🚀 NWS wind alert → HA helpers for the inflatables wind hold (cron */5)
-├── test_ha_nws_wind_alert.py        # Unit tests for ha-nws-wind-alert.py
-├── ssh_manager.py                   # ⚠️ Emergency SSH
-├── ai-context/                      # 🔄 Notes vault: bm.py (basic-memory client) + BM-CLIENT.md, recent-ai-changes.py, git-autocommit.sh, seafile-backup-push.py, seafile-pull.py (retired)
-├── one-time/                        # One-time setup scripts
-│   ├── README.md
-│   ├── setup_data_disk.sh
-│   ├── migrate_docker_to_data_disk.sh
-│   ├── restart_and_verify_docker.sh
-│   ├── cleanup_docker_backup.sh
-│   └── seafile_conf_migrate.py      # Seafile 11→12→13 config edits (docs/seafile-upgrade-2026-11.md)
-└── archive/                         # Obsolete/migration scripts
-    ├── (18 archived scripts from Phase 5 migration)
-    └── README.md
+├── README.md                         # This file
+├── test_infrastructure.py            # ⭐ Main testing script (on the server)
+├── backup.sh, offsite-backup.sh      # ⭐ Nightly NAS backup, off-site restic copy
+├── cron-notify.sh                    # 🚀 Cron wrapper: failures → ntfy, results → textfile metrics
+├── emit_alert_metrics.sh, emit_security_telemetry.sh   # 📊 / 🔐 textfile metrics and security telemetry (cron)
+├── k8s-rollback.sh                   # ⚠️ Rollback to Compose (until Tasks #290)
+├── k8s-image.sh                      # 🏗️ Server-built images → local registry
+├── k3s-roll.sh, tasks-deploy.sh, cookbook-deploy.sh   # 🏗️ Newest image now, deploys with DB backup
+├── kuma-maintenance.py, kuma-push-ark.sh, setup_uptime_kuma.py   # 🚀 Uptime Kuma: silence, ARK heartbeat, monitors
+├── alert-test.sh                     # 🚀 Weekly alert path check (ntfy)
+├── logq.sh, opensearch_diagnostic.py # 📊 OpenSearch queries
+├── renew-letsencrypt-certs.sh        # 🔐 Let's Encrypt renewal + edge Secrets (cron)
+├── sbom-scan.sh, install-syft.sh, deptrack-setup.sh   # 🔐 SBOMs → Dependency-Track
+├── cloudflare_dns_manager.py, cloudflare_cache_purge.py, cloudflare_security_*.sh   # 🌐 Cloudflare
+├── ha-auto-update.py, ha-unifi-bandwidth-guard.py, ha-nws-wind-alert.py (+ test_*.py)   # Home Assistant jobs (cron)
+├── backup-sudoers                    # the narrow sudoers rule backup.sh needs (installed by hand)
+├── ai-context/                       # 🔄 Notes vault: bm.py (basic-memory client) + BM-CLIENT.md, recent-ai-changes.py, git-autocommit.sh, seafile-backup-push.py, seafile-pull.py (retired)
+└── one-time/                         # One-off scripts (root): seafile_conf_migrate.py, webmin-disable.sh
 ```
 
 ---
 
 ## 🔄 Script Workflow
 
-### Standard Deployment Workflow:
+### Change and verify
 ```bash
-# 1. Make infrastructure changes
-vim docker-compose.yml
-
-# 2. Deploy services
-python scripts/infrastructure_manager.py deploy-all
-
-# 3. Run quick validation
-python scripts/quick_service_test.py
-
-# 4. Run comprehensive tests
-python scripts/test_infrastructure.py
-
-# 5. Commit if tests pass
-git add -A && git commit -m "Your changes"
+# Cluster config: PR to MCheli/homelab-k8s, Argo CD syncs main; then on the server:
+make status && make health
+make test                              # scripts/test_infrastructure.py
+# Host scripts in this repo: unit tests first
+venv/bin/python -m pytest scripts/test_ha_*.py scripts/ai-context/test_*.py
 ```
 
-### Troubleshooting Workflow:
+### Troubleshooting
 ```bash
-# 1. Quick service check
-python scripts/quick_service_test.py
-
-# 2. Check container health
-python scripts/infrastructure_manager.py health-check-all
-
-# 3. View recent logs
-python scripts/infrastructure_manager.py logs recent
-
-# 4. Search for errors
-python scripts/infrastructure_manager.py logs errors
-
-# 5. Deep dive with OpenSearch
-python scripts/opensearch_diagnostic_ssh.py errors --hours 24
+make status                            # what isn't Synced/Healthy/Running
+make k8s-logs a=APP                    # one app's logs
+scripts/logq.sh errors 6               # errors across everything, last 6 h (OpenSearch)
+python scripts/opensearch_diagnostic.py errors --hours 24
 ```
 
 ---
 
 ## 📝 Maintenance Instructions
 
-### Adding a New Script
-
-When adding a new script to this directory:
-
-1. **Create the script** with proper shebang and documentation
-2. **Add executable permissions** (if shell script): `chmod +x script_name.sh`
-3. **Update this file** (`README.md`) with:
-   - Script name and purpose
-   - Size and language
-   - Comprehensive description
-   - Usage examples
-   - When to use / when not to use
-4. **Update CLAUDE.md** if script changes standard workflows
-5. **Add to git**: `git add scripts/script_name.{py,sh} scripts/README.md`
-6. **Commit with description**: Explain what the script does and why it's needed
-
-### Modifying an Existing Script
-
-When significantly modifying a script:
-
-1. **Make your changes** to the script
-2. **Update this file** (`README.md`) to reflect:
-   - New features or functionality
-   - Changed usage patterns
-   - Updated examples
-   - New dependencies or requirements
-3. **Test thoroughly**: Run both the script and `test_infrastructure.py`
-4. **Update CLAUDE.md** if workflows change
-5. **Commit with details**: Explain what changed and why
-
-### Archiving a Script
-
-When a script becomes obsolete:
-
-1. **Move to archive**: `mv scripts/script_name.{py,sh} scripts/archive/`
-2. **Update archive/README.md**: Document why it was archived
-3. **Remove from this file** (`README.md`)
-4. **Update CLAUDE.md**: Remove references to archived script
-5. **Commit**: Explain why script is no longer needed
-
----
-
-## 🎯 Quick Reference
-
-**Makefile Commands (Recommended):**
-```bash
-make help              # Show all available commands
-make up                # Start all services
-make status            # Show container status
-make health            # Run health checks
-make logs s=nginx      # View specific service logs
-```
-
-**Before Every Commit:**
-```bash
-make health
-# or: python scripts/test_infrastructure.py
-```
-
-**After Infrastructure Changes:**
-```bash
-make up                # Deploy all services
-make health            # Verify health
-```
-
-**View Logs:**
-```bash
-make logs              # All logs
-make logs s=grafana    # Specific service
-python scripts/opensearch_diagnostic.py recent --hours 24
-```
-
-**DNS Changes:**
-```bash
-python scripts/cloudflare_dns_manager.py list
-python scripts/cloudflare_dns_manager.py add <subdomain> <ip>
-```
-
-**Emergency Troubleshooting:**
-```bash
-make status            # Check containers
-docker ps -a           # All containers including stopped
-python scripts/infrastructure_manager.py health-check-all
-```
+- **Adding a script**: shebang and a header comment saying what it does and how to run it; `chmod +x` for shell scripts; a section here (purpose, language, usage, when to use, what references it); CLAUDE.md if it changes a standard workflow.
+- **Changing a script**: update its section here and its usage examples; run its tests and `make test`.
+- **Retiring a script**: delete it (git history keeps it), remove its section and every reference (`grep -rn <name>`).
 
 ---
 
 ## ⚙️ Environment Setup
 
-All Python scripts require the virtual environment:
-
-```bash
-# Activate virtual environment (always do this first)
-source venv/bin/activate
-
-# Install/update dependencies
-pip install -r requirements.txt
-```
-
-**Required Environment Variables:**
-- `CLOUDFLARE_API_TOKEN` - For DNS management
-- `CLOUDFLARE_ZONE_ID` - For DNS management
-- `SSH_HOST` - Server IP (192.168.1.179)
-- `SSH_USER` - Server username (mcheli)
-
-**Load from .env:**
-```bash
-# .env file in project root is auto-loaded by scripts
-cat .env | grep CLOUDFLARE
-```
+Python scripts use the repo venv: `make venv && make deps` (or `python3 -m venv venv && venv/bin/pip install -r requirements.txt`). Scripts read the root `.env` (Cloudflare token and zone, app secrets, `OPS_BASIC_AUTH_*`, `LOCAL_IP`); never print its values.
 
 ---
 
 ## 📚 Related Documentation
 
-- **CLAUDE.md** - Complete infrastructure management guide with SOPs
-- **README.md** - Project overview and quick start
-- **docs/DEPLOYMENT_STATUS.md** - Current deployment status
-- **scripts/one-time/README.md** - One-time setup scripts documentation
-- **scripts/archive/README.md** - Archived scripts documentation
+- **CLAUDE.md** - how agents operate the server
+- **README.md** - project overview
+- **scripts/one-time/README.md** - one-off scripts
+- **MCheli/homelab-k8s** (private) - manifests and runbook
 
 ---
 
-**🤖 Auto-Update Instruction:**
-
-Claude Code should automatically update this file whenever:
-- A new script is added to the `scripts/` directory
-- An existing script is significantly modified (functionality changes, not just bug fixes)
-- A script is moved to archive
-- Script usage patterns change
-
-Update format: Add/modify the relevant section with current information, update "Last Updated" date, maintain consistent formatting with existing entries.
+**🤖 Auto-Update Instruction:** update this file whenever a script is added, significantly changed, removed or its usage changes; update "Last Updated" and keep the format.

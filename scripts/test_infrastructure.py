@@ -221,25 +221,11 @@ class InfrastructureHealthTest:
             'deptrack.ops.markcheli.com'
         ]
 
-        # Expected containers and their health criteria
-        # (health 'healthy' = compose defines a healthcheck for it)
-        # Since phase 8 (2026-12-07) nothing is expected to run in Docker: the
-        # edge nginx (with its exporter sidecar) and Fluent Bit are in k3s
-        # (expected_k3s), cAdvisor became the kubelet's, Watchtower retired.
-        # Their Compose definitions are rollback copies (profile
-        # legacy-k8s-moved) and must stay stopped.
-        self.expected_containers = {
-            # personal-website, flask-api and the three demos (tasks-demo,
-            # cookbook-demo, tallied-demo, each with its CloudNativePG database)
-            # run in k3s since 2026-12-07 (MCheli/homelab-k8s), as do ntfy,
-            # house-transcriber, Dependency-Track, the AI Context stack
-            # (basic-memory, Obsidian Sync, knowledge, homelab-mcp), the
-            # observability stack (Prometheus, node-exporter, Grafana, OpenSearch
-            # + Dashboards) with daily-report, (phase 7) OpenClaw, Minecraft,
-            # ARK, Plex and Seafile, and (phase 4) tasks, cookbook and
-            # energy-monitor with their databases: see expected_k3s below; their
-            # URLs above still cover them.
-        }
+        # Docker containers expected to run: none. Everything is in k3s
+        # (expected_k3s below); the Compose definitions are rollback copies
+        # (profile legacy-k8s-moved, until Tasks #290) and must stay stopped.
+        # A running container is reported as a rollback in progress.
+        self.expected_containers = {}
 
         # Apps in k3s (MCheli/homelab-k8s): namespace -> Deployment name(s)
         # (the old Compose container_name) and its CloudNativePG cluster, if any.
@@ -281,6 +267,10 @@ class InfrastructureHealthTest:
             # Phase 8 (2026-12-07): the edge nginx (+ exporter sidecar) and Fluent Bit
             'edge': {'deployment': 'nginx', 'cnpg': None},
             'fluent-bit': {'daemonset': 'fluent-bit', 'cnpg': None},
+            # Phase 9 (2026-12-07): the read-only control page and the local
+            # registry for the server-built images (#292).
+            'control-page': {'deployment': 'control-page', 'cnpg': None},
+            'registry': {'deployment': 'registry', 'cnpg': None},
         }
 
         self.results = []

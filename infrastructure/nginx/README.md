@@ -4,13 +4,15 @@ NGINX serves as the main reverse proxy and SSL termination point for all service
 
 > **Since 2026-12-07 nginx runs in k3s** (MCheli/homelab-k8s `apps/edge`, hostPorts
 > 80/443; runbook there: "Edge"). It is the same nginx with the same vhosts:
-> `nginx.conf` and `conf.d/00-tls.conf` are copied as they are, and its
-> `production.conf` is generated from this folder's by `scripts/k8s-edge-conf.py`
-> (in-cluster backends). Its image is `Dockerfile.edge` (nothing baked in);
+> `nginx.conf` and `conf.d/00-tls.conf` were copied as they are, and its
+> `production.conf` (in-cluster backends) lives in homelab-k8s
+> `apps/edge/conf.d/`, where vhosts are edited now. Its image is built from
+> `Dockerfile.edge` here (nothing baked in; `make k8s-image i=nginx-edge`);
 > certificates and htpasswd are Secrets, refreshed by `scripts/renew-letsencrypt-certs.sh`.
 > Everything below describes the Compose container, which is now the stopped
-> rollback (`make k8s-rollback a=edge` = `docker start nginx`). Edit vhosts in
-> homelab-k8s; keep this copy in step if the rollback should stay usable.
+> rollback (`make k8s-rollback a=edge` = `docker start nginx`), and this
+> folder's `conf.d/production.conf` is its copy **as of the edge move
+> (2026-12-07)**, not kept in step. Both go with the Docker volumes (Tasks #290).
 
 ## Overview
 
@@ -47,7 +49,6 @@ nginx/
 │   ├── letsencrypt-ops-markcheli.key  # Private key, not in git
 │   ├── letsencrypt-status.crt         # Let's Encrypt (status.markcheli.com), not in git
 │   └── letsencrypt-status.key         # Private key, not in git
-├── dev-certs/           # Self-signed certificates (development)
 └── logs/                # NGINX logs (legacy, now uses stdout)
 ```
 
@@ -106,19 +107,16 @@ The following upstreams are defined in `conf.d/production.conf`:
 ```bash
 # Test configuration
 make nginx-test
-# or: docker compose exec nginx nginx -t
+# (both run in the k3s edge pod; the Docker rollback container: docker exec nginx nginx -t)
 
 # Reload configuration (no downtime)
 make nginx-reload
-# or: docker compose exec nginx nginx -s reload
 
 # View logs
-make logs s=nginx
-# or: docker compose logs -f nginx
+make k8s-logs a=edge
 
-# Rebuild after Dockerfile changes
-docker compose build nginx
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate nginx
+# New edge image after Dockerfile.edge changes (then bump newTag in homelab-k8s apps/edge)
+make k8s-image i=nginx-edge
 ```
 
 ## Metrics & Monitoring
