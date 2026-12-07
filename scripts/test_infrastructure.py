@@ -204,8 +204,9 @@ class InfrastructureHealthTest:
             'opensearch': {'status': 'running', 'health': 'healthy'},
             'opensearch-dashboards': {'status': 'running', 'health': 'healthy'},
             'fluent-bit': {'status': 'running', 'health': None},
-            # personal-website and flask-api run in k3s since 2026-12-07
-            # (MCheli/homelab-k8s); their public URLs above still cover them.
+            # personal-website, flask-api and tasks-demo (+ its database) run in
+            # k3s since 2026-12-07 (MCheli/homelab-k8s); their public URLs above
+            # still cover them.
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
             'cookbook-demo': {'status': 'running', 'health': 'healthy'},
@@ -226,8 +227,6 @@ class InfrastructureHealthTest:
             'tallied-scheduler': {'status': 'running', 'health': 'healthy'},
             'tasks': {'status': 'running', 'health': 'healthy'},
             'tasks-db': {'status': 'running', 'health': 'healthy'},
-            'tasks-demo': {'status': 'running', 'health': 'healthy'},
-            'tasks-demo-db': {'status': 'running', 'health': 'healthy'},
             'daily-report': {'status': 'running', 'health': 'healthy'},
             'energy-monitor': {'status': 'running', 'health': 'healthy'},
             'energy-monitor-db': {'status': 'running', 'health': 'healthy'},
