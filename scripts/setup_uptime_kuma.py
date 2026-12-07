@@ -76,9 +76,13 @@ LAN_MONITORS = [
     ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
     ("Energy Monitor", "http://energy-monitor:8000/api/health"),
     ("Daily Report", "http://192.168.1.179:30165/health"),
-    # Published on the infrastructure network's gateway for Prometheus in k3s;
-    # reachable from Docker and from pods alike.
-    ("cAdvisor", "http://172.24.0.1:9180/healthz"),
+    # Depends on where Kuma runs (CADVISOR_URL in main()): from the Compose
+    # container by its Docker name; from a pod at 172.24.0.1:9180, the port
+    # Compose publishes on the infrastructure gateway. A container on that
+    # bridge can't use the gateway port: Docker skips its DNAT for traffic from
+    # the bridge itself and ufw drops it on INPUT (cost a false "cAdvisor
+    # Down" on 2026-12-07).
+    ("cAdvisor", "CADVISOR_URL"),
     # Postgres DBs intentionally not directly monitored — if any DB is
     # unhealthy its dependent app monitor will go down anyway, so DB-level
     # monitors would just produce duplicate alerts.
@@ -128,16 +132,24 @@ def main() -> int:
     )
     ntfy_token = env.get("NTFY_PUBLISH_TOKEN") or sys.exit("NTFY_PUBLISH_TOKEN not in .env")
 
-    # Talk to Kuma directly on the docker bridge so we don't depend on
-    # nginx / DNS being healthy (this script is the bootstrap, after all).
-    kuma_url = "http://uptime-kuma:3001"
+    # Talk to Kuma directly (Docker bridge, or its k3s NodePort once it has
+    # moved) so we don't depend on nginx / DNS being healthy (this script is
+    # the bootstrap, after all).
+    kuma_ip = ""
     try:
-        kuma_url = "http://" + os.popen(
+        kuma_ip = os.popen(
             "docker inspect uptime-kuma --format "
-            "'{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'"
-        ).read().strip() + ":3001"
+            "'{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null"
+        ).read().strip()
     except Exception:
         pass
+    if kuma_ip:
+        kuma_url = f"http://{kuma_ip}:3001"
+        cadvisor_url = "http://cadvisor:8080/healthz"
+    else:
+        kuma_url = "http://192.168.1.179:30164"   # k3s (MCheli/homelab-k8s apps/uptime-kuma)
+        cadvisor_url = "http://172.24.0.1:9180/healthz"
+    lan_monitors = [(n, cadvisor_url if u == "CADVISOR_URL" else u) for n, u in LAN_MONITORS]
 
     print(f"connecting to {kuma_url}")
     api = UptimeKumaApi(kuma_url, wait_events=2)
@@ -271,7 +283,7 @@ def main() -> int:
     print("lan monitors:")
     lan_ids = [
         upsert_monitor(n, u, tag_ids["lan"], maxretries=LAN_MAXRETRIES)
-        for n, u in LAN_MONITORS
+        for n, u in lan_monitors
     ]
     print("game servers:")
     game_common = {
