@@ -93,9 +93,18 @@ smoketest)
     # file can be torn), notifications switched off in it.
     snapshot_src
     db_facts "$W/src.db" | tee "$W/smoke-src.txt"
-    # Off in our own copy (the PVC folder is root-only), before it goes in.
-    python3 -c "import sqlite3; c=sqlite3.connect('$W/src.db'); c.execute('UPDATE notification SET active=0'); c.commit(); print('notifications off in the copy:', c.total_changes)" \
-        || { log "could not switch notifications off; not starting the pod"; exit 1; }
+    # Detach every notification from every monitor in our own copy (the PVC
+    # folder is root-only), before it goes in. Setting notification.active=0
+    # is NOT enough: Kuma sends to a monitor's notifications regardless (the
+    # first smoke test on 2026-12-07 pushed a "cAdvisor Up" that way).
+    python3 -c "
+import sqlite3
+c = sqlite3.connect('$W/src.db')
+c.execute('DELETE FROM monitor_notification'); c.execute('UPDATE notification SET active=0, is_default=0'); c.commit()
+left = c.execute('SELECT COUNT(*) FROM monitor_notification').fetchone()[0]
+print('notifications detached in the copy; monitor_notification rows left:', left)
+assert left == 0" \
+        || { log "could not detach notifications; not starting the pod"; exit 1; }
     sudo rm -f "$DST"/kuma.db-wal "$DST"/kuma.db-shm
     sudo install -o 1000 -g 1000 -m 0644 "$W/src.db" "$DST/kuma.db"
     kubectl -n $NS scale deploy/uptime-kuma --replicas=1
