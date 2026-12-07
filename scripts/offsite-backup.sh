@@ -35,10 +35,10 @@
 #
 # What it reads (read-only mounts, see infrastructure/offsite-backup/excludes.txt):
 #   - the consistent copies backup.sh wrote to the NAS: latest/{ai-context,
-#     ai-context-db,config,seafile,docker-volumes}, the k3s PVC mirrors of the
-#     game worlds and Plex's config (latest/k3s-volumes/{asa_asa-data,
-#     minecraft_minecraft-data,plex_plex-config})
-#     and the newest dump of each database in databases/
+#     ai-context-db,config,seafile,docker-volumes}, every k3s PVC mirror
+#     (latest/k3s-volumes), the newest dump of each database in databases/
+#     and the newest CloudNativePG dump of every other namespace
+#     (latest/k3s-pg-dumps: the demos)
 #   - /storage/share, and ~/.secrets, ~/.config/deptrack, ~/.ssh, ~/.kube
 # NOT: Plex media (/storage/media), live database data dirs, the ARK install.
 #
@@ -88,14 +88,19 @@ NAS_TARGETS=(
     latest/config
     latest/seafile
     latest/docker-volumes
-    # k3s PVC mirrors (backup.sh K3S_VOLUMES) of the apps moved off Compose
-    # 2026-12-07 whose Docker volumes were here: ARK keeps only its saves and
-    # server config, Plex its databases and metadata (excludes; the media
-    # library stays out), Minecraft the whole world.
-    latest/k3s-volumes/asa_asa-data
-    latest/k3s-volumes/minecraft_minecraft-data
-    latest/k3s-volumes/plex_plex-config
+    # Every k3s PVC mirror (backup.sh K3S_VOLUMES: ntfy, Dependency-Track's
+    # KEK, knowledge, homelab-mcp, Grafana, Uptime Kuma, the game worlds, Plex's
+    # config), with the per-volume choices the Compose volumes had (excludes:
+    # no Prometheus TSDB, ARK only its saves, Plex no caches; the media
+    # library stays out). Whole folder since 2026-12-08 (task #295).
+    latest/k3s-volumes
 )
+# CloudNativePG nightly dumps (backup.sh mirrors /data/k3s-pg-dumps to
+# latest/k3s-pg-dumps/<namespace>/): the newest dump of each namespace (and
+# Tallied's newest roles dump) is added, except where backup.sh already writes
+# that database into databases/ (DB_SERVICES above), so every database is
+# off-site exactly once: the demos, and anything moved later.
+K3S_DUMPS_COVERED=(tasks cookbook energy-monitor deptrack tallied seafile)
 
 KEEP_DAILY=7
 KEEP_WEEKLY=4
@@ -208,6 +213,19 @@ newest_dumps() {
             log "WARNING: newest ${svc} dump is ${age_h} h old ($(basename "$f"))"
         fi
         echo "/src/nas/databases/$(basename "$f")"
+    done
+    local dir ns
+    for dir in "${NAS_BACKUP}/latest/k3s-pg-dumps"/*/; do
+        [[ -d "$dir" ]] || continue
+        ns=$(basename "$dir")
+        [[ " ${K3S_DUMPS_COVERED[*]} " == *" ${ns} "* ]] && continue
+        f=$(find "$dir" -maxdepth 1 -type f -name '*.sql.gz' ! -name 'roles_*' -printf '%T@ %p\n' \
+                | sort -rn | head -n 1 | cut -d' ' -f2-)
+        if [[ -z "$f" ]]; then
+            log "WARNING: no nightly dump in latest/k3s-pg-dumps/${ns} yet"
+            continue
+        fi
+        echo "/src/nas/latest/k3s-pg-dumps/${ns}/$(basename "$f")"
     done
 }
 

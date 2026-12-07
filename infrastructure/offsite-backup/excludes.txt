@@ -31,6 +31,13 @@
 # TheIsland_WP.ark and TheIsland_WP_AntiCorruptionBackup.bak stay.
 /src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame/Saved/SavedArks/*/*_??.??.????_??.??.??.ark*
 
+# --- k3s PVC mirrors (latest/k3s-volumes/<namespace>_<pvc>, backup.sh K3S_VOLUMES)
+# The same choices as for the Compose volumes these replaced (2026-12-08, task
+# #295): the whole mirror is backed up except
+/src/nas/latest/k3s-volumes/prometheus_prometheus-data
+/src/nas/latest/k3s-volumes/grafana_grafana-data/plugins
+/src/nas/latest/k3s-volumes/knowledge_knowledge-data/index.sqlite*
+
 # ARK in k3s since 2026-12-07: the PVC mirror holds server-files/ (the old
 # asa_server_files) plus steam*/ and cluster-shared/. Same rule: only
 # server-files/ShooterGame/Saved, without its logs and rolling world copies.

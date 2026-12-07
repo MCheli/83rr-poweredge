@@ -17,8 +17,16 @@
 #   - /storage/media (Plex library, ~2.3 TB) — too large for the NAS;
 #     content is re-rippable / re-downloadable. If a media-loss event
 #     would matter to you, set up a separate large-volume backup target.
-#   - OpenSearch / Fluent Bit / Marimo data — logs and ephemeral state.
-#   - Docker images — all reproducible from ghcr.io / dockerhub.
+#   - OpenSearch's data (90 days of logs) and Fluent Bit's tail positions —
+#     logs and ephemeral state.
+#   - Docker and containerd images — reproducible from ghcr.io / dockerhub
+#     (the locally built ones from this repo).
+#
+# What runs where (k3s since the 2026-12 move, MCheli/homelab-k8s): app
+# databases are dumped from their CloudNativePG pods (or the Compose container
+# when a rollback runs it), the CNPG nightly dumps and the k3s PVCs are
+# mirrored, and the Docker volumes still on disk are mirrored as the frozen
+# rollback copies they are (until Mark agrees to delete them, task #290).
 # =============================================================================
 
 set -euo pipefail
@@ -206,48 +214,43 @@ backup_seafile_db() {
     success "Seafile database backed up: ${dump_file}.gz"
 }
 
-# Dump Tallied PostgreSQL database
-backup_tallied_db() {
-    log "Backing up Tallied database..."
-    local dump_file="${BACKUP_ROOT}/databases/tallied_${TIMESTAMP}.sql"
-
-    if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would dump Tallied PostgreSQL to ${dump_file}"
-        return
-    fi
-
-    docker exec tallied-db pg_dump -U tallied tallied \
-        > "${dump_file}" 2>/dev/null || {
-        error "Failed to dump Tallied database"
-        return 1
-    }
-
-    gzip -f "${dump_file}"
-    success "Tallied database backed up: ${dump_file}.gz"
-}
+# Dump Tallied PostgreSQL database: the Compose tallied-db while it runs,
+# the CloudNativePG tallied/tallied-db-1 since phase 8 (backup_app_pg below).
+backup_tallied_db() { backup_app_pg Tallied tallied tallied-db tallied tallied tallied; }
 
 # Dump the tallied-db cluster's roles (pg_dumpall --globals-only): pg_dump
 # leaves them out, and Tallied needs its per-household tld_* roles and the
 # tallied_app / tallied_sql_runner_* logins. Password hashes are included
 # (like the rest of databases/, a secret file). Restore these before the
-# tallied dump. The other Docker Postgres clusters hold only their owner role.
+# tallied dump (in CNPG: skip the postgres and streaming_replica lines, the
+# operator makes those). The other Postgres clusters hold only their owner role.
 backup_tallied_globals() {
     log "Backing up Tallied Postgres roles..."
     local dump_file="${BACKUP_ROOT}/databases/tallied_globals_${TIMESTAMP}.sql"
+    local src cmd
+    if [[ "$(docker inspect -f '{{.State.Running}}' tallied-db 2>/dev/null)" == true ]]; then
+        src="Compose tallied-db"
+        cmd=(docker exec tallied-db pg_dumpall -U tallied --globals-only)
+    elif "${KUBECTL[@]}" -n tallied get pod tallied-db-1 >/dev/null 2>&1; then
+        src="k3s tallied/tallied-db-1"
+        cmd=("${KUBECTL[@]}" -n tallied exec tallied-db-1 -c postgres -- pg_dumpall -U postgres --globals-only)
+    else
+        error "Tallied roles: neither tallied-db (Compose) nor tallied/tallied-db-1 (k3s) is running"
+        return 1
+    fi
 
     if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would dump tallied-db roles (pg_dumpall --globals-only) to ${dump_file}"
+        echo "  Would dump Tallied roles (${src}, pg_dumpall --globals-only) to ${dump_file}"
         return
     fi
 
-    docker exec tallied-db pg_dumpall -U tallied --globals-only \
-        > "${dump_file}" 2>/dev/null || {
-        error "Failed to dump Tallied Postgres roles"
+    "${cmd[@]}" > "${dump_file}" 2>/dev/null || {
+        error "Failed to dump Tallied Postgres roles (${src})"
         return 1
     }
 
     gzip -f "${dump_file}"
-    success "Tallied Postgres roles backed up: ${dump_file}.gz"
+    success "Tallied Postgres roles backed up from ${src}: ${dump_file}.gz"
 }
 
 # Dump an app database that may live in Compose or in k3s (CloudNativePG,
