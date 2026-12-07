@@ -31,6 +31,18 @@
 # TheIsland_WP.ark and TheIsland_WP_AntiCorruptionBackup.bak stay.
 /src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame/Saved/SavedArks/*/*_??.??.????_??.??.??.ark*
 
+# ARK in k3s since 2026-12-07: the PVC mirror holds server-files/ (the old
+# asa_server_files) plus steam*/ and cluster-shared/. Same rule: only
+# server-files/ShooterGame/Saved, without its logs and rolling world copies.
+/src/nas/latest/k3s-volumes/asa_asa-data/*
+!/src/nas/latest/k3s-volumes/asa_asa-data/server-files
+/src/nas/latest/k3s-volumes/asa_asa-data/server-files/*
+!/src/nas/latest/k3s-volumes/asa_asa-data/server-files/ShooterGame
+/src/nas/latest/k3s-volumes/asa_asa-data/server-files/ShooterGame/*
+!/src/nas/latest/k3s-volumes/asa_asa-data/server-files/ShooterGame/Saved
+/src/nas/latest/k3s-volumes/asa_asa-data/server-files/ShooterGame/Saved/Logs
+/src/nas/latest/k3s-volumes/asa_asa-data/server-files/ShooterGame/Saved/SavedArks/*/*_??.??.????_??.??.??.ark*
+
 # Plex: keep the databases (Plug-in Support), Preferences.xml, Metadata and
 # Media; drop caches, codecs, logs and crash dumps.
 /src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Cache
