@@ -18,3 +18,10 @@ scrape_configs:
   - job_name: 'nginx-exporter'
     static_configs:
       - targets: ['nginx-exporter:9113']
+
+  # k3s pod/deployment state (kube-state-metrics, MCheli/homelab-k8s
+  # argocd/applications/kube-state-metrics.yaml): NodePort on the host, LAN only.
+  # Feeds the hl-pod-* alert rules.
+  - job_name: 'kube-state-metrics'
+    static_configs:
+      - targets: ['192.168.1.179:30910']

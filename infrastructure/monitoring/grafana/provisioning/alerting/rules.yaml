@@ -147,6 +147,61 @@ groups:
         annotations:
           summary: '{{ .Labels.name }} restarted {{ with .Values.A }}{{ .Value }}{{ end }} times in 30 minutes.'
 
+      # k3s pods (kube-state-metrics). The container rule above only sees
+      # Docker (cAdvisor names); these cover the apps moved to k3s.
+      - uid: hl-pod-restarting
+        title: k3s pod restarting repeatedly
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 1800, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[15m]))'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{evaluator: {type: gt, params: [1]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: 'k3s pod {{ .Labels.namespace }}/{{ .Labels.pod }} ({{ .Labels.container }}) restarted {{ with .Values.A }}{{ humanize .Value }}{{ end }} times in 15 minutes.'
+
+      - uid: hl-pod-not-ready
+        title: k3s pod not Ready
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # Running/Pending/Unknown pods only: finished Job pods are never Ready.
+              expr: 'max by (namespace, pod) (kube_pod_status_ready{condition="false"}) * on (namespace, pod) max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending|Unknown"})'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{evaluator: {type: gt, params: [0]}}]
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: 'k3s pod {{ .Labels.namespace }}/{{ .Labels.pod }} has not been Ready for 5 minutes.'
+
       - uid: hl-backup-stale
         title: Backup not succeeded in 26 h
         condition: C
