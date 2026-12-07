@@ -81,6 +81,12 @@ is a backup failure.
 | `knowledge/knowledge-data` | Knowledge's `app.sqlite` (users, grants, API keys, saved layouts) and `index.sqlite` (regenerable); copied live |
 | `homelab-mcp/homelab-mcp-data` | homelab-mcp's OAuth proxy store (claude.ai client registrations, refresh tokens); restore owned 10001:999 |
 | `deptrack/deptrack-data` | Dependency-Track's KEK keyset: **restore it together with the `deptrack_*.sql.gz` dump** |
+| `prometheus/prometheus-data` | Prometheus's 30-day TSDB (since phase 6, 2026-12-07; copied live like the Compose volume was); restore owned 65534:65534 |
+| `grafana/grafana-data` | `grafana.db` (users, preferences, alert state, silences, annotations; dashboards and rules come from homelab-k8s provisioning); copied live, WAL files included; restore owned 472:0 |
+
+Not backed up, as before the move: OpenSearch's data (`opensearch/opensearch-data`,
+90 days of logs; its monitors, template, pipeline and ISM policy are in this repo
+under `infrastructure/opensearch/config/`).
 
 Restore one: scale the app to 0 in homelab-k8s, then copy the folder back into
 the PVC's host path (`kubectl get pv $(kubectl -n <ns> get pvc <pvc> -o jsonpath='{.spec.volumeName}') -o jsonpath='{.spec.hostPath.path}{.spec.local.path}'`),
@@ -121,8 +127,8 @@ kept).
 
 | Volume | Approx size | Why |
 |---|---|---|
-| `83rr-poweredge_grafana_data` | 42 M | Dashboards, datasources, users |
-| `83rr-poweredge_prometheus_data` | 3.4 G | Metrics history (~30 days TSDB retention) |
+| `83rr-poweredge_grafana_data` | 42 M | Dashboards, datasources, users. Since 2026-12-07 the rollback copy as of the k3s cutover (live: `k3s-volumes/grafana_grafana-data`) |
+| `83rr-poweredge_prometheus_data` | 3.4 G | Metrics history (~30 days TSDB retention). Since 2026-12-07 the rollback copy as of the k3s cutover (live: `k3s-volumes/prometheus_prometheus-data`) |
 | `83rr-poweredge_minecraft_data_local` | 366 M | World saves (the live volume; every compose invocation mounts `minecraft_data_local` since 2026-11-01, before that only `docker-compose.override.yml` did; until 2026-10-31 backups copied the stale `minecraft_data` from January instead) |
 | `83rr-poweredge_plex_config` | 312 M | Plex's metadata DB only — *not media* |
 | `83rr-poweredge_tallied_db_data` | 81 M | Postgres data dir (use `.sql.gz` for restore) |

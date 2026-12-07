@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (k3s phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -158,7 +158,7 @@ python scripts/cloudflare_dns_manager.py audit
 **Language:** Python 3
 
 **Description:**
-Diagnostic tool for OpenSearch logging infrastructure. Runs locally using direct Docker commands (no SSH required).
+Diagnostic tool for OpenSearch logging infrastructure. Run it on the server: it curls OpenSearch's k3s NodePort (`http://192.168.1.179:30162`, override with `OPENSEARCH_URL`; since 2026-12-07, before that `docker exec opensearch`).
 
 **Features:**
 - Cluster health monitoring
@@ -493,7 +493,7 @@ scripts/deptrack-setup.sh test-alert    # push + digest test, verified in ntfy's
 **Language:** Bash (needs `jq` on the caller)
 
 **Description:**
-Runs one `_search` against `logs-homelab-*` and prints the total hits, the hits per container and the 10 most common messages (digits normalised to `N`). It only reads. OpenSearch runs with the security plugin disabled and doesn't publish 9200 on the host, so the script goes through `docker exec opensearch curl`: directly when it runs on the server, over `ssh 83rr-poweredge` when it runs anywhere else (override the host with `LOGQ_SSH_HOST`).
+Runs one `_search` against `logs-homelab-*` and prints the total hits, the hits per container and the 10 most common messages (digits normalised to `N`). It only reads. OpenSearch runs with the security plugin disabled, in k3s since 2026-12-07; its NodePort (30162) answers the server but not LAN devices, so the script curls it directly when it runs on the server and over `ssh 83rr-poweredge` anywhere else (override the host with `LOGQ_SSH_HOST`).
 
 Arguments are positional: `[query] [hours] [container]`. The query is OpenSearch `query_string` syntax, and the default field is `log`. The special query `errors` (the default) expands to `level:(ERROR OR FATAL OR CRITICAL OR PANIC) OR status:>=500 OR log:(error OR traceback OR exception OR panic)`. That's broad on purpose (it catches the word "error", so seafile-db's "Aborted connection" warnings show up), so scope it to a container or compare against a pre-deploy baseline. `hours` can be fractional (`0.25` = 15 minutes).
 
@@ -822,6 +822,43 @@ make k8s-rollback a=homelab-mcp            # same
 - It was the armed automatic rollback of the 2026-12-07 cutover
 
 **Referenced in:** docker-compose.yml (homelab-mcp), production.conf (mcp vhost), Makefile, infrastructure/homelab-mcp/README.md
+
+---
+
+### 27. `kuma-push-ark.sh` 🚀 ARK HEARTBEAT
+**Purpose:** Feed Uptime Kuma's "ARK Server" push monitor from the host
+**Size:** 2KB
+**Language:** Bash (cron every minute through `cron-notify.sh`)
+
+**Description:**
+Since 2026-12-07 the ARK monitor is a push monitor instead of a Docker-container monitor, so Kuma needs no docker.sock (a precondition for moving it to k3s, task #288; GameDig's ASA query gets 403 from Epic). The script checks that the `asa` container is running and 7777/udp is bound, then pushes `status=up` (or `down` with the reason) to `https://status.markcheli.com/api/push/<token>`, resolved to 127.0.0.1 so it goes straight to nginx and works wherever Kuma runs. The token is `KUMA_ARK_PUSH_TOKEN` in `.env` (fed to curl through a config on stdin, never on the command line); `setup_uptime_kuma.py` gives the monitor the same token. Exits 1 only when Kuma can't be reached (one cron-notify alert).
+
+**Usage:**
+```bash
+scripts/kuma-push-ark.sh          # what cron runs; silent when up
+```
+
+**Referenced in:** infrastructure/cron/crontab, setup_uptime_kuma.py, docs/OBSERVABILITY.md (status page)
+
+---
+
+### 28. `k8s-move-uptime-kuma.sh` 🏗️ DEPLOYMENT (staged)
+**Purpose:** Move Uptime Kuma from Compose to k3s once its last Docker-name monitor (energy-monitor) has a NodePort
+**Size:** 6KB
+**Language:** Bash (on the server as mcheli; kubectl, docker compose, sudo rsync, python3 sqlite3)
+
+**Description:**
+`presync` copies kuma.db into the PVC `uptime-kuma-data` while Kuma runs. `smoketest` is the restore test: a consistent copy (SQLite backup API) gets `integrity_check`, monitor/notification/status-page counts, its notifications switched off, and the k3s pod (MCheli/homelab-k8s `apps/uptime-kuma`, NodePort 30164) runs on it for 90 s, then goes back to 0. `cutover` stops the Compose container, copies the folder, compares integrity and counts source vs copy (rolls back by itself on any difference or if the pod isn't ready) and starts the pod. The header lists the nginx, compose and backup.sh changes that follow. Restore test run 2026-12-07: integrity ok, 18 monitors, pod up with 16 of 18 monitors up (the two Docker names it can't resolve).
+
+**Usage:**
+```bash
+scripts/k8s-move-uptime-kuma.sh presync
+scripts/k8s-move-uptime-kuma.sh smoketest
+scripts/k8s-move-uptime-kuma.sh cutover      # only after energy-monitor's move
+scripts/k8s-move-uptime-kuma.sh rollback
+```
+
+**Referenced in:** CLAUDE.md (Hybrid state), docker-compose.yml (uptime-kuma)
 
 ---
 

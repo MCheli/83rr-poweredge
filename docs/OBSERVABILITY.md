@@ -6,17 +6,25 @@ repo; this page is the map.
 
 | Piece | What it does | Config | UI |
 |---|---|---|---|
-| **Fluent Bit** | ships container logs, Docker events and a few host log files to OpenSearch | `infrastructure/fluent-bit/` | none |
-| **OpenSearch** | log store (daily indices `logs-homelab-YYYY.MM.DD`), log-based alert monitors | `infrastructure/opensearch/config/` | <https://opensearch.ops.markcheli.com> (API) |
-| **OpenSearch Dashboards** | Discover, saved searches, 4 log dashboards | `infrastructure/opensearch/config/saved_objects/` | <https://logs.ops.markcheli.com> |
-| **Prometheus** | metrics, 15 s scrapes, 30-day retention | `infrastructure/monitoring/prometheus.yml` | <https://prometheus.ops.markcheli.com> |
-| **node-exporter / cAdvisor / nginx-exporter** | host, container and nginx metrics; node-exporter also reads textfile metrics written by cron scripts | `docker-compose.yml` | <https://cadvisor.ops.markcheli.com> |
-| **Grafana** | 7 provisioned dashboards, Prometheus alert rules | `infrastructure/monitoring/grafana/provisioning/` | <https://dashboard.ops.markcheli.com> |
-| **Uptime Kuma** | external up/down probes and the public status page | `scripts/setup_uptime_kuma.py` | <https://status.markcheli.com> |
-| **Dependency-Track** | CVEs in every running container's SBOM | `docs/dependency-track.md` | <https://deptrack.ops.markcheli.com> |
-| **ntfy** | where every alert ends up (topic `homelab`); in k3s since 2026-12-07 | MCheli/homelab-k8s `apps/ntfy/server.yml` | <https://ntfy.markcheli.com> |
+| Piece | Runs in | What it does | Config | UI |
+|---|---|---|---|---|
+| **Fluent Bit** | Docker | ships container logs, Docker events, k3s pod logs and a few host log files to OpenSearch | `infrastructure/fluent-bit/` | none |
+| **OpenSearch** | k3s, NodePort 30162 | log store (daily indices `logs-homelab-YYYY.MM.DD`), log-based alert monitors | `infrastructure/opensearch/config/` (applied through the API); manifests homelab-k8s `apps/opensearch` | <https://opensearch.ops.markcheli.com> (API) |
+| **OpenSearch Dashboards** | k3s, NodePort 30163 | Discover, saved searches, 4 log dashboards | `infrastructure/opensearch/config/saved_objects/` | <https://logs.ops.markcheli.com> |
+| **Prometheus** | k3s, NodePort 30160 | metrics, 15 s scrapes, 30-day retention | homelab-k8s `apps/prometheus/prometheus.yml` | <https://prometheus.ops.markcheli.com> |
+| **node-exporter** | k3s DaemonSet | host metrics, plus textfile metrics written by cron scripts | homelab-k8s `apps/node-exporter` | none |
+| **cAdvisor / nginx-exporter** | Docker, published on `172.24.0.1:9180` / `:9113` | container and nginx metrics | `docker-compose.yml` | <https://cadvisor.ops.markcheli.com> |
+| **Grafana** | k3s, NodePort 30161 | 7 provisioned dashboards, 12 Prometheus alert rules | homelab-k8s `apps/grafana/` | <https://dashboard.ops.markcheli.com> |
+| **Uptime Kuma** | Docker (staged in k3s, moves after energy-monitor) | external up/down probes and the public status page | `scripts/setup_uptime_kuma.py` | <https://status.markcheli.com> |
+| **Dependency-Track** | k3s | CVEs in every running container's SBOM | `docs/dependency-track.md` | <https://deptrack.ops.markcheli.com> |
+| **ntfy** | k3s, NodePort 30105 | where every alert ends up (topic `homelab`) | homelab-k8s `apps/ntfy/server.yml` | <https://ntfy.markcheli.com> |
 
-The `*.ops` hostnames are LAN-only (nginx allowlist, see `CLAUDE.md`).
+The `*.ops` hostnames are LAN-only (nginx allowlist, see `CLAUDE.md`). The
+observability NodePorts answer the host, Docker containers and pods, never a LAN
+device directly (their `*.ops` vhosts add basic auth). Scripts on the server use
+them: `curl http://192.168.1.179:30162/...` for OpenSearch, `:30160` for
+Prometheus. Moved to k3s on 2026-12-07 (phase 6; evidence in homelab-k8s
+`docs/runbook.md` "Observability stack").
 
 ---
 
@@ -154,21 +162,27 @@ Discover queries (Lucene):
 
 ## Metrics
 
-**Prometheus** (`infrastructure/monitoring/prometheus.yml`) scrapes five jobs every
-15 s: `prometheus`, `cadvisor`, `node-exporter`, `nginx-exporter` and, since
-2026-12-07, `kube-state-metrics` (k3s object state: pods, Deployments, restarts,
-readiness; kube-state-metrics runs in the cluster, managed by Argo CD from
-MCheli/homelab-k8s, and is scraped at its NodePort `192.168.1.179:30910`); retention is 30
-days. cAdvisor sees only Docker containers, so k3s pods appear through
-kube-state-metrics (state) and not cAdvisor (resource usage). Its port isn't published: from the host use `docker exec prometheus wget -qO-
-http://localhost:9090/...`, or the LAN UI.
+**Prometheus** runs in k3s since 2026-12-07 (MCheli/homelab-k8s `apps/prometheus`,
+NodePort 30160; its 30-day TSDB was copied over, so history is continuous). Its
+scrape config (`apps/prometheus/prometheus.yml` there) has five jobs every 15 s:
+`prometheus`, `cadvisor` and `nginx-exporter` (both still Docker, reached at
+`172.24.0.1:9180` / `:9113`, ports Compose publishes on the infrastructure
+network's gateway only), `node-exporter` (a k3s DaemonSet) and
+`kube-state-metrics` (k3s object state: pods, Deployments, restarts, readiness),
+both in-cluster. Every job keeps the `instance` label it had under Compose
+(`cadvisor:8080`, `node-exporter:9100`, ...), so series continue across the move.
+cAdvisor sees Docker containers by name; k3s pods appear through
+kube-state-metrics (state), not cAdvisor (resource usage). From the host:
+`curl http://192.168.1.179:30160/api/v1/query?query=up`; from the LAN, the UI.
+`infrastructure/monitoring/prometheus.yml` here is only the Compose rollback's copy.
 
-**Textfile metrics**: node-exporter reads `logs/textfile/*.prom`, written by cron
-scripts (alert metrics, cron job results, Dependency-Track gauges). The list of
-files and metrics is under "Alerting" below.
+**Textfile metrics**: node-exporter reads `logs/textfile/*.prom` (hostPath into
+the DaemonSet), written by cron scripts (alert metrics, cron job results,
+Dependency-Track gauges). The list of files and metrics is under "Alerting" below.
 
-**Grafana dashboards** (provisioned from
-`infrastructure/monitoring/grafana/provisioning/dashboards/`, picked up within 30 s):
+**Grafana dashboards** (Grafana in k3s since 2026-12-07, NodePort 30161;
+provisioned from homelab-k8s `apps/grafana/dashboards/`, a ConfigMap, so a merged
+change rolls the pod):
 
 | Dashboard | File |
 |---|---|
@@ -195,11 +209,12 @@ users and token rotation: `infrastructure/opensearch/config/alerting/README.md`.
 
 **Where ntfy runs** (since 2026-12-07): in k3s (MCheli/homelab-k8s `apps/ntfy`,
 NodePort 30105; its `server.yml` is a ConfigMap there, `user.db`/`cache.db` on the
-`ntfy-data` PVC). Every publisher on the Docker side posts to
-`http://192.168.1.179:30105` (no internet hop): the Grafana contact points, the
-OpenSearch channel `ntfy-homelab`, Uptime Kuma's notification, Watchtower, homelab-mcp,
-and the host scripts (`cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, with
-`https://ntfy.markcheli.com` as their fallback). Dependency-Track (in k3s too) uses
+`ntfy-data` PVC). Publishers post to its NodePort `http://192.168.1.179:30105`
+(no internet hop): the OpenSearch channel `ntfy-homelab` (OpenSearch is a pod
+too, the NodePort works from there), Uptime Kuma's notification, Watchtower,
+homelab-mcp, and the host scripts (`cron-notify.sh`, `sbom-scan.sh`,
+`ha-auto-update.py`, with `https://ntfy.markcheli.com` as their fallback). The
+Grafana contact points and Dependency-Track use
 `http://ntfy.ntfy.svc.cluster.local/`; NUT and flask-api use the public URL. The old
 Docker name `http://ntfy` no longer resolves. User and ACL admin:
 `kubectl -n ntfy exec deploy/ntfy -- ntfy user|access|token ...`.
@@ -219,8 +234,8 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 | Route | Source of truth | What it sends | Priority |
 |---|---|---|---|
 | OpenSearch alerting | `infrastructure/opensearch/config/alerting/monitors/*.json` (`apply-monitors.py`) | log-based monitors: error rate, nginx 5xx, auth brute force, healthcheck failures, container died, **backup heartbeat absent 26 h** (`backup-no-heartbeat`), **LE renewal failed**, **watchtower update failed**, security telemetry, fail2ban, Postgres | per monitor (see that README, "Phone alerts: what each one means") |
-| Uptime Kuma | `scripts/setup_uptime_kuma.py` | public endpoint up/down | 4 |
-| Grafana unified alerting | `infrastructure/monitoring/grafana/provisioning/alerting/` (`rules.yaml`, `contact-points.yaml`, `policies.yaml`) | Prometheus rules below | 4 for `severity=critical`, 2 for `warning` |
+| Uptime Kuma | `scripts/setup_uptime_kuma.py` (ARK: push monitor fed by `scripts/kuma-push-ark.sh`, cron every minute) | public endpoint up/down | 4 |
+| Grafana unified alerting | MCheli/homelab-k8s `apps/grafana/alerting/` (`rules.yaml`, `contact-points.yaml`, `policies.yaml`; the copy under `infrastructure/monitoring/grafana/provisioning/` is the Compose rollback's) | Prometheus rules below | 4 for `severity=critical`, 2 for `warning` |
 | Watchtower | `WATCHTOWER_NOTIFICATION_URL` in `docker-compose.yml` (`logger://` + `ntfy://`) | each update session's report (what was updated, what failed) and its startup message | 2 (the loud failure alert is the OpenSearch `watchtower-update-failure` monitor on the `logger://` output) |
 | Cron jobs | `scripts/cron-notify.sh` wrapping every crontab line | "cron job failed: NAME" once per failure streak; "recovered" on the next success | 4 failed, 2 recovered |
 | NUT (UPS) | `infrastructure/nut/upssched-cmd` | on battery, low battery, shutdown, back on mains | 2–5 (`infrastructure/nut/README.md`) |
@@ -229,8 +244,8 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 ### Grafana rules (Prometheus)
 
 Grafana-managed rules, evaluated every minute against the `prometheus` datasource and
-provisioned read-only from the repo (edit the YAML, then recreate grafana; UI edits are
-refused). Group key `alertname`, so one push per rule even when several series fire.
+provisioned read-only from homelab-k8s `apps/grafana/alerting/rules.yaml` (a merged
+change rolls the Grafana pod; UI edits are refused). Group key `alertname`, so one push per rule even when several series fire.
 Critical alerts repeat every 4 h while firing, warnings once a day; resolved notices go
 to the same contact point.
 
@@ -289,6 +304,19 @@ sends "recovered". New cron jobs must be added the same way:
   sends one "cron job failed: TEST-cron-route" and leaves no state.
 - Read what arrived: `GET https://ntfy.markcheli.com/homelab/json?poll=1&since=15m`
   as the `mark` user (or the cache.db query in `scripts/alert-test.sh`).
+- **End to end without touching `homelab`** (how the k3s move proved each path on
+  2026-12-07): give the `alerts` user write access and `everyone` read access to a
+  random scratch topic (`kubectl -n ntfy exec deploy/ntfy -- ntfy access alerts
+  p6-scratch-<hex> write-only`, same for `everyone ... read-only`), then
+  (1) Grafana: a temporary folder, contact point (same webhook, scratch topic) and an
+  always-firing rule (`vector(1) > 0`, `notification_settings.receiver` = that
+  contact point) through the provisioning API with `X-Disable-Provenance: true`;
+  (2) OpenSearch: a temporary scheduled monitor whose action uses the real
+  `ntfy-homelab` channel with the scratch topic in the message body; (3) Kuma: a
+  temporary ntfy notification on the scratch topic and an HTTP monitor that can't
+  succeed. Poll `http://192.168.1.179:30105/<topic>/json?poll=1`, then delete the
+  temporary objects and `ntfy access --reset` both ACLs. All three arrived within a
+  minute.
 
 ---
 
@@ -298,7 +326,10 @@ sends "recovered". New cron jobs must be added the same way:
 `homelab`), built by `scripts/setup_uptime_kuma.py` (re-runnable: it upserts the
 monitors, tags, the ntfy notification and the page). Groups: **Public services**
 (the `*.markcheli.com` sites), **LAN-only services** (the `*.ops` tools), and
-**External SaaS dependencies**; it also checks the ARK and Minecraft game servers.
+**External SaaS dependencies**; it also checks the ARK and Minecraft game servers
+(Minecraft with GameDig; ARK through a push monitor that `scripts/kuma-push-ark.sh`
+feeds every minute from host cron, because GameDig's ARK: Survival Ascended query
+gets 403 from Epic and a Docker-container monitor would need docker.sock in Kuma).
 Kuma probes from the server itself, which is honest about reachability but not an
 outside view: an outage of the whole host or its internet link takes the page down
 with it. It has its own Let's Encrypt certificate (`letsencrypt-status.crt`) so LAN
@@ -326,5 +357,9 @@ clients get a trusted certificate too.
 - 2026-11: Docker events, nginx host/upstream fields, Postgres and fail2ban parsing,
   log-noise cleanup; Grafana alert rules, Watchtower reports and the cron wrapper
   joined ntfy (PRs #88, #89).
+- 2026-12-07: ntfy, then Prometheus (with its TSDB), node-exporter, Grafana (with
+  grafana.db; provisioning moved to MCheli/homelab-k8s), OpenSearch (with its data
+  directory) and Dashboards moved to k3s; Fluent Bit, cAdvisor and the NGINX exporter
+  stay in Docker; Kuma's ARK check became a push monitor (PRs #131-#138).
 
 **Last updated**: 2026-11-25

@@ -16,6 +16,13 @@ OpenSearch ───query───▶ Monitor ──fires─▶ Trigger ──se
   (`wire-ntfy.py`), not stored in this repo.
 - **Channel notes** below cover ntfy (current) and the Uptime Kuma
   push-webhook idea.
+- **Where OpenSearch runs**: k3s since 2026-12-07 (MCheli/homelab-k8s
+  `apps/opensearch`), moved with its data directory, so every monitor, the
+  `ntfy-homelab` channel, the index template, ingest pipeline and ISM policy came
+  along unchanged (checked: 16 monitors, all enabled). The scripts here talk to its
+  NodePort `http://192.168.1.179:30162` (`OPENSEARCH_URL` overrides), which answers
+  the server but not LAN devices, so run them on the server or with `--ssh
+  83rr-poweredge`.
 
 ## Apply monitors
 
@@ -50,10 +57,9 @@ so apply in this order:
    stricter `healthcheck` tag). The template only affects indices created after
    it (tomorrow's daily index); the pipeline applies to new documents at once.
    ```bash
-   docker cp infrastructure/opensearch/config/index_template_logs_homelab.json opensearch:/tmp/t.json
-   docker exec opensearch curl -s -X PUT localhost:9200/_index_template/logs-homelab -H 'Content-Type: application/json' -d @/tmp/t.json
-   docker cp infrastructure/opensearch/config/ingest_pipeline_homelab_logs.json opensearch:/tmp/p.json
-   docker exec opensearch curl -s -X PUT localhost:9200/_ingest/pipeline/homelab-logs -H 'Content-Type: application/json' -d @/tmp/p.json
+   # OpenSearch runs in k3s since 2026-12-07: its NodePort answers the server
+   curl -s -X PUT http://192.168.1.179:30162/_index_template/logs-homelab -H 'Content-Type: application/json' -d @infrastructure/opensearch/config/index_template_logs_homelab.json
+   curl -s -X PUT http://192.168.1.179:30162/_ingest/pipeline/homelab-logs -H 'Content-Type: application/json' -d @infrastructure/opensearch/config/ingest_pipeline_homelab_logs.json
    ```
 2. **nginx log format**: `nginx.conf` (where `log_format` lives) is baked into the image, so a reload doesn't pick it up; rebuild and recreate (a few-second blip on every vhost).
    `docker compose -f docker-compose.yml -f docker-compose.prod.yml build nginx && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps nginx && docker compose exec nginx nginx -t`
@@ -164,7 +170,7 @@ This lets the status page reflect "OpenSearch says X is broken" even
 though Kuma isn't probing X itself.
 
 ```bash
-docker exec opensearch curl -s -X POST "http://localhost:9200/_plugins/_alerting/destinations" \
+curl -s -X POST "http://192.168.1.179:30162/_plugins/_alerting/destinations" \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "kuma-error-rate-push",
@@ -298,7 +304,9 @@ the bucket key, not the per-bucket numbers.) Exit codes: 137 = SIGKILL
 
 Containers excluded by name: the demos' nightly reseed restarts, watchtower,
 uptime-kuma, and the Compose services of apps that moved to k3s (ntfy,
-house-transcriber, deptrack-*, since 2026-12-07): stopping them at the cutover
+house-transcriber, deptrack-*, the AI Context stack, and the observability stack:
+prometheus, node-exporter, grafana, opensearch, opensearch-dashboards,
+daily-report; since 2026-12-07): stopping them at the cutover
 is intended, and stopping them did page twice (ntfy, house-transcriber) before
 this list existed. In k3s, pod crashes and restarts alert through the Grafana
 rules `hl-pod-restarting` / `hl-pod-not-ready`. Add each app's containers here
@@ -321,3 +329,4 @@ produces dozens of 502s that say nothing Kuma doesn't already know.
 ## History
 
 - 2026-10-31: ntfy replaced email alerting (SendGrid, whose free plan had silently stopped sending on 2026-09-04); the old channel, Kuma notification and API key were removed.
+- 2026-12-07: OpenSearch moved to k3s (data directory copied with it stopped: 90 log indices / 17.1 M documents, cluster UUID, monitors, channel, template, pipeline and ISM identical). A temporary scheduled monitor through `ntfy-homelab` (scratch topic) proved the path end to end; the scripts here now use the NodePort instead of `docker exec opensearch`.

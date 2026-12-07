@@ -6,7 +6,7 @@ Homelab infrastructure on a Dell PowerEdge R630 (Ubuntu Server 24.04): NGINX rev
 
 The server runs two stacks side by side:
 
-- **Docker Compose** (this repo): the edge (NGINX on 80/443), monitoring and logging, the production apps and their databases, Plex, Seafile, the game servers and the rest. Watchtower updates the `ghcr.io/mcheli/*` images here.
+- **Docker Compose** (this repo): the edge (NGINX on 80/443), the Docker-side collectors (cAdvisor, NGINX exporter, Fluent Bit), Uptime Kuma, the production apps and their databases, Plex, Seafile, the game servers and the rest. Watchtower updates the `ghcr.io/mcheli/*` images here.
 - **k3s** (single node, data in `/data/k3s`, Traefik and ServiceLB off) with **Argo CD** syncing the private GitOps repo `MCheli/homelab-k8s`. Apps moved so far:
 
 | App | Public URL | NodePort | Since |
@@ -23,10 +23,14 @@ The server runs two stacks side by side:
 | Obsidian Sync clients (notes and RAW vaults) | - | - | 2026-12-07 |
 | Knowledge (notes reader/editor) | https://knowledge.markcheli.com | 30141 | 2026-12-07 |
 | homelab-mcp (the claude.ai connector) | https://mcp.markcheli.com/mcp | 30142 | 2026-12-07 |
+| Prometheus (30-day TSDB moved with it) + node-exporter (DaemonSet) | https://prometheus.ops.markcheli.com (LAN) | 30160 | 2026-12-07 |
+| Grafana (dashboards + alert rules → ntfy) | https://dashboard.ops.markcheli.com (LAN) | 30161 | 2026-12-07 |
+| OpenSearch (90 days of logs, alert monitors) + OpenSearch Dashboards | https://opensearch.ops / https://logs.ops.markcheli.com (LAN) | 30162, 30163 | 2026-12-07 |
+| daily-report (thermal-printer report; printing paused) | https://report.ops.markcheli.com (LAN) | 30165 | 2026-12-07 |
 
-Uptime Kuma stays in Compose for now: most of its internal monitors probe Docker service names, which a pod can't reach.
+Still in Docker on purpose: cAdvisor, the NGINX exporter and Fluent Bit read the Docker daemon, the nginx container and host log files (cAdvisor and the exporter publish on the Docker gateway `172.24.0.1` for Prometheus). Uptime Kuma follows once energy-monitor has moved (its last Docker-name monitor); it is staged in k3s at 0 replicas, and its ARK check is already a push monitor.
 
-NGINX (still Docker) proxies each moved app to `http://192.168.1.179:<NodePort>`; Docker containers and host scripts reach ntfy the same way (`http://192.168.1.179:30105`). Argo CD Image Updater replaces Watchtower for the `ghcr.io/mcheli/*` images (ntfy and Dependency-Track stay digest-pinned and are bumped by hand, as before). App files on k3s volumes (ntfy's user database, Dependency-Track's key set, Knowledge's app database, homelab-mcp's OAuth store) are mirrored to the NAS by `scripts/backup.sh` too. Their databases run on the CloudNativePG operator, dumped nightly to `/data/k3s-pg-dumps` and copied to the NAS by `scripts/backup.sh`. kube-state-metrics (NodePort 30910) feeds Prometheus, so pod restarts and pods that aren't Ready alert through Grafana to ntfy. Every moved app's Compose service is kept, stopped, under the profile `legacy-k8s-moved` for rollback. The AI Context stack (basic-memory, Obsidian Sync, Knowledge, homelab-mcp) mounts the notes folders on the host directly; homelab-mcp and the Obsidian client are built here and imported into k3s, and homelab-mcp rolls back with `scripts/k8s-rollback-homelab-mcp.sh`. How to run kubectl, deploy and roll back: [Kubernetes (k3s)](#kubernetes-k3s) below; manifests, app pattern and the database move procedure live in MCheli/homelab-k8s.
+NGINX (still Docker) proxies each moved app to `http://192.168.1.179:<NodePort>`; Docker containers and host scripts reach ntfy the same way (`http://192.168.1.179:30105`). Argo CD Image Updater replaces Watchtower for the `ghcr.io/mcheli/*` images (ntfy and Dependency-Track stay digest-pinned and are bumped by hand, as before). Host scripts, Fluent Bit and the Docker containers reach Prometheus, Grafana and OpenSearch at their NodePorts too; those answer the host, Docker and pods but never a LAN device directly (people use the `*.ops` vhosts, which add basic auth), and a host firewall guard keeps every Docker container except nginx away from basic-memory and from pod addresses (`infrastructure/nodeport-guard/`). App files on k3s volumes (ntfy's user database, Dependency-Track's key set, Knowledge's app database, homelab-mcp's OAuth store, Prometheus's TSDB, grafana.db) are mirrored to the NAS by `scripts/backup.sh` too. Their databases run on the CloudNativePG operator, dumped nightly to `/data/k3s-pg-dumps` and copied to the NAS by `scripts/backup.sh`. kube-state-metrics (NodePort 30910) feeds Prometheus, so pod restarts and pods that aren't Ready alert through Grafana to ntfy. Every moved app's Compose service is kept, stopped, under the profile `legacy-k8s-moved` for rollback. The AI Context stack (basic-memory, Obsidian Sync, Knowledge, homelab-mcp) mounts the notes folders on the host directly; homelab-mcp and the Obsidian client are built here and imported into k3s, and homelab-mcp rolls back with `scripts/k8s-rollback-homelab-mcp.sh`. How to run kubectl, deploy and roll back: [Kubernetes (k3s)](#kubernetes-k3s) below; manifests, app pattern and the database move procedure live in MCheli/homelab-k8s.
 
 ## Project Structure
 
@@ -321,23 +325,23 @@ OPENWEATHER_API_KEY=your_openweather_key
 ## Monitoring & Health Checks
 
 ### Metrics Stack
-- **Grafana Dashboard**: https://dashboard.ops.markcheli.com
+- **Grafana Dashboard** (k3s): https://dashboard.ops.markcheli.com
   - Pre-configured Prometheus datasource
-  - 5 provisioned dashboards: Infrastructure Overview, System, Docker Services, Containers, NGINX
+  - 7 provisioned dashboards and 12 alert rules, defined in MCheli/homelab-k8s `apps/grafana/`
   - Login: admin / `GRAFANA_ADMIN_PASSWORD` in `.env`
-- **Prometheus**: https://prometheus.ops.markcheli.com
+- **Prometheus** (k3s): https://prometheus.ops.markcheli.com
   - 30-day metric retention
-  - Scrapes: cAdvisor, Node Exporter, NGINX Exporter, kube-state-metrics (k3s, `192.168.1.179:30910`)
-- **cAdvisor**: https://cadvisor.ops.markcheli.com
+  - Scrapes: cAdvisor and NGINX Exporter (Docker, at `172.24.0.1`), Node Exporter and kube-state-metrics (in-cluster)
+- **cAdvisor** (Docker): https://cadvisor.ops.markcheli.com
   - Real-time container resource metrics
-- **Node Exporter**: Host system metrics (CPU, memory, disk, network)
-- **NGINX Exporter**: NGINX connections and request metrics
+- **Node Exporter** (k3s DaemonSet): Host system metrics (CPU, memory, disk, network) and the cron jobs' textfile metrics
+- **NGINX Exporter** (Docker): NGINX connections and request metrics
 
 ### Logging Stack
-- **Fluent Bit**: Log shipper collecting from all Docker containers and k3s pods (`/var/log/containers`; a moved app keeps its Compose `container_name`)
-  - Ships to OpenSearch with daily index rotation
-- **OpenSearch**: Centralized log storage and search
-- **OpenSearch Dashboards**: https://logs.ops.markcheli.com
+- **Fluent Bit** (Docker): Log shipper collecting from all Docker containers, Docker events and k3s pods (`/var/log/containers`; a moved app keeps its Compose `container_name`)
+  - Ships to OpenSearch (NodePort 30162) with daily index rotation
+- **OpenSearch** (k3s): Centralized log storage and search, plus the log-based alert monitors
+- **OpenSearch Dashboards** (k3s): https://logs.ops.markcheli.com
   - Log visualization and search
   - Daily indices: `logs-homelab-YYYY.MM.DD`
 

@@ -1,303 +1,130 @@
-# Monitoring Stack
+# Monitoring stack (metrics)
 
-Comprehensive monitoring solution using Prometheus, Grafana, and various exporters for the 83RR PowerEdge infrastructure.
+Prometheus, Grafana and the exporters for the 83RR PowerEdge. Logs, alert routes
+and the status page: [docs/OBSERVABILITY.md](../../docs/OBSERVABILITY.md).
 
-## Overview
-
-The monitoring stack provides metrics collection, visualization, and alerting for all infrastructure components.
+Since 2026-12-07 (k3s move, phase 6) Prometheus, Grafana and node-exporter run in
+k3s and are defined in the private GitOps repo **MCheli/homelab-k8s**; cAdvisor and
+the NGINX exporter stay in Docker because they read the Docker daemon and the
+nginx container. What is left in this folder is the copy the Compose rollback
+would load.
 
 ## Components
 
-| Component | Role | Port | URL |
-|-----------|------|------|-----|
-| Prometheus | Metrics database | 9090 | https://prometheus-local.ops.markcheli.com |
-| Grafana | Visualization | 3000 | https://grafana-local.ops.markcheli.com |
-| cAdvisor | Container metrics | 8080 | https://cadvisor-local.ops.markcheli.com |
-| Node Exporter | Host metrics | 9100 | Internal only |
-| NGINX Exporter | NGINX metrics | 9113 | Internal only |
+| Component | Runs in | Reached at | People use |
+|-----------|---------|------------|------------|
+| Prometheus | k3s `prometheus` (PVC `prometheus-data`, 30-day TSDB) | NodePort `192.168.1.179:30160`; in-cluster `prometheus.prometheus.svc.cluster.local:9090` | https://prometheus.ops.markcheli.com (LAN + basic auth) |
+| Grafana | k3s `grafana` (PVC `grafana-data`, grafana.db) | NodePort 30161; in-cluster `grafana.grafana.svc.cluster.local:3000` | https://dashboard.ops.markcheli.com (LAN) |
+| node-exporter | k3s `node-exporter` (DaemonSet: hostPID, `/` read-only, `logs/textfile`) | in-cluster only, `node-exporter.node-exporter.svc.cluster.local:9100` | - |
+| kube-state-metrics | k3s (Argo CD Helm app) | in-cluster `kube-state-metrics.kube-state-metrics.svc.cluster.local:8080` (NodePort 30910 too) | - |
+| cAdvisor | Docker | `172.24.0.1:9180` (published on the infrastructure network's gateway only) | https://cadvisor.ops.markcheli.com (LAN + basic auth) |
+| NGINX exporter | Docker | `172.24.0.1:9113` | - |
 
-## Architecture
+The NodePorts answer the host, Docker containers and pods, never a LAN device
+directly (NetworkPolicies in homelab-k8s): the `*.ops` vhosts add basic auth on top
+of the LAN allowlist, and the NodePorts must not bypass it.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           Monitoring Stack                                   │
-│                                                                              │
-│  ┌────────────────┐    ┌────────────────┐    ┌────────────────┐            │
-│  │  Node Exporter │    │    cAdvisor    │    │ NGINX Exporter │            │
-│  │   (Host CPU,   │    │  (Container    │    │  (Connections, │            │
-│  │   Memory, Disk)│    │   Metrics)     │    │   Requests)    │            │
-│  └───────┬────────┘    └───────┬────────┘    └───────┬────────┘            │
-│          │                     │                     │                      │
-│          └─────────────────────┼─────────────────────┘                      │
-│                                ▼                                            │
-│                    ┌─────────────────────┐                                  │
-│                    │     Prometheus      │                                  │
-│                    │  (Metrics Storage)  │                                  │
-│                    │   30-day retention  │                                  │
-│                    └──────────┬──────────┘                                  │
-│                               │                                             │
-│                               ▼                                             │
-│                    ┌─────────────────────┐                                  │
-│                    │      Grafana        │                                  │
-│                    │  (Visualization)    │                                  │
-│                    │    Dashboards       │                                  │
-│                    └─────────────────────┘                                  │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+## Where the config lives
 
-## Directory Structure
+| What | File |
+|---|---|
+| Scrape config | homelab-k8s `apps/prometheus/prometheus.yml` (a ConfigMap; a merged change rolls the pod) |
+| Grafana datasource | homelab-k8s `apps/grafana/datasources/datasources.yaml` (Prometheus in-cluster, uid `prometheus`) |
+| Dashboards (7) | homelab-k8s `apps/grafana/dashboards/*.json` + `dashboards.yaml` |
+| Alert rules (12), contact points (ntfy-high/low), policy | homelab-k8s `apps/grafana/alerting/` |
+| cAdvisor, NGINX exporter | `docker-compose.yml` here |
+| Rollback copies | `prometheus.yml` and `grafana/provisioning/` here (NodePort addresses instead of in-cluster names) |
 
-```
-monitoring/
-├── prometheus.yml                 # Prometheus configuration
-├── grafana/
-│   └── provisioning/
-│       ├── datasources/
-│       │   └── datasources.yaml   # Prometheus datasource
-│       └── dashboards/
-│           ├── dashboards.yaml    # Dashboard provider config
-│           ├── system.json        # System metrics dashboard
-│           ├── containers.json    # Container metrics dashboard
-│           ├── docker-services.json # Per-service dashboard
-│           ├── infrastructure-overview.json # Overview dashboard
-│           └── nginx.json         # NGINX dashboard
-├── grafana-dashboard.json         # Legacy dashboard (symlink)
-└── grafana-dashboard-*.json       # Legacy dashboard files
-```
+The JSON files directly in this folder (`grafana-dashboard*.json`) are old exports
+and are not provisioned anywhere.
 
-## Prometheus Configuration
+## Scrape targets
 
-### Scrape Targets
+Five jobs every 15 s; each keeps the `instance` label it had under Compose, so the
+history copied with the TSDB continues as the same series:
 
-```yaml
-scrape_configs:
-  - job_name: 'prometheus'
-    targets: ['localhost:9090']
+| Job | Target | `instance` label |
+|---|---|---|
+| prometheus | `localhost:9090` | `localhost:9090` |
+| cadvisor | `172.24.0.1:9180` | `cadvisor:8080` |
+| nginx-exporter | `172.24.0.1:9113` | `nginx-exporter:9113` |
+| node-exporter | in-cluster `:9100` | `node-exporter:9100` |
+| kube-state-metrics | in-cluster `:8080` | `192.168.1.179:30910` |
 
-  - job_name: 'cadvisor'
-    targets: ['cadvisor:8080']
+cAdvisor sees Docker containers by name (and pod cgroups without names); k3s pods
+show up through kube-state-metrics (state, restarts, readiness).
 
-  - job_name: 'node-exporter'
-    targets: ['node-exporter:9100']
-
-  - job_name: 'nginx-exporter'
-    targets: ['nginx-exporter:9113']
-
-  # k3s object state (kube-state-metrics in the cluster, NodePort; since 2026-12-07)
-  - job_name: 'kube-state-metrics'
-    targets: ['192.168.1.179:30910']
-```
-
-`prometheus.yml` is a single-file bind mount: after `git pull` replaces it,
-restart Prometheus (`make prometheus-reload`) or it keeps reading the old file.
-
-### Checking Target Health
+## Common commands (on the server)
 
 ```bash
-# Via Prometheus API
-docker exec prometheus wget -qO- http://localhost:9090/api/v1/targets | \
-  python3 -c "import sys,json; [print(f\"{t['labels']['job']}: {t['health']}\") for t in json.load(sys.stdin)['data']['activeTargets']]"
+# Target health
+curl -s http://192.168.1.179:30160/api/v1/targets | \
+  python3 -c "import sys,json; [print(t['labels']['job'], t['health']) for t in json.load(sys.stdin)['data']['activeTargets']]"
+make health                       # includes the targets
 
-# Via make command
-make health
+# A query
+curl -s http://192.168.1.179:30160/api/v1/query --data-urlencode 'query=up'
+
+# Reload / restart
+make prometheus-reload            # lifecycle API (a merged ConfigMap change rolls the pod anyway)
+make grafana-reload               # rollout restart of the Grafana pod
+
+# Logs
+kubectl -n prometheus logs deploy/prometheus --tail=50
+kubectl -n grafana logs deploy/grafana --tail=50
+make logs s=cadvisor              # Docker side
+
+# An exporter's raw metrics
+curl -s http://172.24.0.1:9180/metrics | head       # cAdvisor
+kubectl -n node-exporter exec ds/node-exporter -- wget -qO- localhost:9100/metrics | head
 ```
 
-## Grafana Dashboards
-
-### Available Dashboards
-
-| Dashboard | Description |
-|-----------|-------------|
-| **Infrastructure Overview** | Single pane of glass - CPU, memory, disk, network, container status |
-| **System Metrics** | Detailed host metrics - CPU modes, memory breakdown, disk I/O, network |
-| **Docker Containers** | Container CPU/memory usage, network traffic |
-| **Docker Services** | Per-service metrics for each container |
-| **NGINX** | Connections, requests, upstream health |
-
-### Access Grafana
-
-- **URL**: https://grafana-local.ops.markcheli.com
-- **Username**: admin
-- **Password**: `$GRAFANA_ADMIN_PASSWORD` from `.env` (no default)
-
-### Dashboard Provisioning
-
-Dashboards are automatically provisioned from JSON files in `grafana/provisioning/dashboards/`.
-
-To add a new dashboard:
-1. Create JSON file in `grafana/provisioning/dashboards/`
-2. Ensure proper permissions: `chmod 644 <file>.json`
-3. Restart Grafana: `make grafana-reload`
-
-## Exporters
-
-### Node Exporter (Host Metrics)
-
-Collects system-level metrics from the Docker host:
-- CPU usage (per-core, per-mode)
-- Memory (total, available, cached, buffers)
-- Disk (usage, I/O, filesystem)
-- Network (interface traffic, errors)
-- System load averages
-- Uptime
-
-### cAdvisor (Container Metrics)
-
-Collects per-container metrics:
-- CPU usage
-- Memory usage and limits
-- Network I/O
-- Filesystem I/O
-- Container restart counts
-
-### NGINX Exporter
-
-Collects NGINX stub_status metrics:
-- Active connections
-- Reading/Writing/Waiting connections
-- Total requests
-- Accepted/Handled connections
-
-## Management Commands
-
-```bash
-# Reload Prometheus configuration
-make prometheus-reload
-
-# Reload Grafana (restart to pick up new dashboards)
-make grafana-reload
-
-# View Prometheus targets
-make health
-
-# Check specific exporter
-docker exec prometheus wget -qO- http://node-exporter:9100/metrics | head -20
-
-# Access Prometheus web UI
-open https://prometheus-local.ops.markcheli.com
-```
-
-## Useful Prometheus Queries
-
-### System Metrics
+## Useful queries
 
 ```promql
-# CPU usage percentage
+# Host CPU %
 100 - (avg(irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
-
-# Memory usage percentage
+# Host memory %
 (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100
-
-# Disk usage percentage
+# Root disk %
 (1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100
-
-# System load (1m average)
-node_load1
-```
-
-### Container Metrics
-
-```promql
-# Container CPU usage (cores)
+# Docker container CPU (cores) and memory
 rate(container_cpu_usage_seconds_total{name!=""}[1m])
-
-# Container memory usage
 container_memory_usage_bytes{name!=""}
-
-# Container network received (bytes/sec)
-rate(container_network_receive_bytes_total{name!=""}[1m])
-```
-
-### NGINX Metrics
-
-```promql
-# Active connections
+# k3s pods not Ready / restarts
+kube_pod_status_ready{condition="false"} == 1
+increase(kube_pod_container_status_restarts_total[15m])
+# NGINX
 nginx_connections_active
-
-# Requests per second
 rate(nginx_http_requests_total[1m])
-
-# Dropped connections
-nginx_connections_accepted - nginx_connections_handled
 ```
 
-## Data Retention
+## Data retention
 
-- **Prometheus**: 30-day retention (configured in the root `docker-compose.yml`)
-- **Storage**: Data stored in `prometheus_data` Docker volume
+Prometheus keeps 30 days (`--storage.tsdb.retention.time=30d` in homelab-k8s
+`apps/prometheus/deployment.yaml`) on the `prometheus-data` PVC
+(`/data/k3s/storage/pvc-*_prometheus_prometheus-data`), mirrored nightly to the NAS by
+`scripts/backup.sh` (`K3S_VOLUMES`). XOR2 chunks stay off, so an older Prometheus
+can still read the TSDB after a rollback.
 
-To change retention:
-```yaml
-# In the root docker-compose.yml (prometheus service)
-command:
-  - '--storage.tsdb.retention.time=30d'  # Adjust as needed
-```
+## Alerting
 
-## Alerting (Future)
-
-Prometheus Alertmanager can be added for alerting:
-1. Add alertmanager service to docker-compose.yml
-2. Configure alert rules in prometheus.yml
-3. Set up notification channels (email, Slack, etc.)
+Grafana's unified alerting evaluates the 12 rules every minute and pushes to ntfy
+(`ntfy-high` for `severity=critical`, `ntfy-low` otherwise). Rule list, priorities
+and how to test the route: [docs/OBSERVABILITY.md#alerting](../../docs/OBSERVABILITY.md#alerting).
 
 ## Troubleshooting
 
-### Grafana Dashboard Shows "No Data"
-
-```bash
-# Check Prometheus is scraping targets
-docker exec prometheus wget -qO- http://localhost:9090/api/v1/targets
-
-# Verify datasource UID matches dashboard
-cat infrastructure/monitoring/grafana/provisioning/datasources/datasources.yaml
-# uid should be "prometheus"
-
-# Test query in Prometheus
-docker exec prometheus wget -qO- "http://localhost:9090/api/v1/query?query=up"
-```
-
-### Exporter Not Responding
-
-```bash
-# Check exporter container
-docker ps | grep exporter
-
-# View exporter logs
-docker compose logs node-exporter
-docker compose logs nginx-exporter
-
-# Test exporter metrics endpoint
-docker exec prometheus wget -qO- http://node-exporter:9100/metrics | head
-```
-
-### Prometheus High Memory Usage
-
-```bash
-# Check current memory
-docker stats prometheus --no-stream
-
-# Reduce retention period
-# Edit docker-compose.yml: --storage.tsdb.retention.time=15d
-
-# Compact TSDB
-docker exec prometheus promtool tsdb compact /prometheus
-```
-
-### Dashboard Provisioning Fails
-
-```bash
-# Check Grafana logs
-docker compose logs grafana | grep -i "provision\|error"
-
-# Verify file permissions
-ls -la infrastructure/monitoring/grafana/provisioning/dashboards/
-
-# Fix permissions if needed
-chmod 644 infrastructure/monitoring/grafana/provisioning/dashboards/*.json
-chmod 644 infrastructure/monitoring/grafana/provisioning/dashboards/*.yaml
-```
-
----
-
-Part of the 83RR PowerEdge homelab infrastructure.
+- **A dashboard shows "No data"**: check the targets (above), then the datasource
+  health in Grafana (Connections → Data sources → Prometheus → Test). The datasource
+  uid must stay `prometheus`; dashboards and rules refer to it.
+- **cAdvisor or NGINX exporter target down**: `docker ps | grep -E 'cadvisor|exporter'`,
+  `ss -tln | grep 172.24.0.1`. If the infrastructure network were recreated with a
+  different subnet, the `172.24.0.1:` port bindings in `docker-compose.yml` fail at
+  `up`: change them and the targets in homelab-k8s together.
+- **node-exporter target down**: `kubectl -n node-exporter get pods`; the textfile
+  directory `~/83rr-poweredge/logs/textfile` must exist (the DaemonSet mounts it with
+  `type: Directory`).
+- **Rollback to Compose**: `make k8s-rollback a=prometheus` (and `a=grafana`,
+  `a=node-exporter`), then point nginx, the Grafana datasource and daily-report back
+  at the Docker names (CLAUDE.md "Hybrid state" table).
