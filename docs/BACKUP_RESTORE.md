@@ -30,6 +30,7 @@ below are a hot copy of the data dirs and may not be crash-consistent.
 |---|---|---|---|
 | Seafile (MariaDB) | `seafile_<ts>.sql.gz` | `seafile-db` | `mysqldump --all-databases` |
 | Tallied (PostgreSQL) | `tallied_<ts>.sql.gz` | `tallied-db` | `pg_dump tallied` |
+| Tallied roles (PostgreSQL) | `tallied_globals_<ts>.sql.gz` | `tallied-db` | `pg_dumpall --globals-only`: the `tld_*`, `tallied_app` and `tallied_sql_runner_*` roles with their password hashes, which `pg_dump` leaves out. Restore before the Tallied dump. The other Postgres containers hold only their owner role |
 | Tasks (PostgreSQL) | `tasks_<ts>.sql.gz` | `tasks-db` | `pg_dump tasks` |
 | Energy Monitor (PostgreSQL) | `energy_monitor_<ts>.sql.gz` | `energy-monitor-db` | `pg_dump panel_tool` |
 | Dependency-Track (PostgreSQL) | `deptrack_<ts>.sql.gz` | `deptrack-db` | `pg_dump dtrack` (its data dir is not rsynced: the dump is authoritative and the mirrored NVD/OSV data makes the dir large). Skipped, not failed, while the `deptrack-db` container doesn't exist |
@@ -309,7 +310,11 @@ Replay the dumps over what came up:
 gunzip -c /mnt/nas/83rr-backup/databases/seafile_<ts>.sql.gz | \
   docker exec -i seafile-db mysql -u root -p"$SEAFILE_DB_ROOT_PASSWORD"
 
-# Tallied
+# Tallied: roles first (the dump's GRANTs and ownership need them). The
+# "role tallied already exists" error is expected (the container made it);
+# into a fresh container the role statements otherwise all apply.
+gunzip -c /mnt/nas/83rr-backup/databases/tallied_globals_<ts>.sql.gz | \
+  docker exec -i tallied-db psql -U tallied -d postgres
 gunzip -c /mnt/nas/83rr-backup/databases/tallied_<ts>.sql.gz | \
   docker exec -i tallied-db psql -U tallied tallied
 
