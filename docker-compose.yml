@@ -1486,10 +1486,15 @@ services:
   # block `up` for every other service; the app itself exits naming what's unset. Edge nginx: mcp.markcheli.com. Docs:
   # infrastructure/homelab-mcp/README.md
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/homelab-mcp, NodePort 30142,
+  # OAuth store on PVC homelab-mcp-data, this image imported into containerd).
+  # Kept for rollback only: scripts/k8s-rollback-homelab-mcp.sh (pod to 0,
+  # OAuth store copied back, this container, nginx back), or
+  # `make k8s-rollback a=homelab-mcp`. Rebuilds still start here:
+  # `docker compose ... build homelab-mcp`, then import (homelab-k8s
+  # docs/runbook.md "Locally built images").
   homelab-mcp:
-    # Only started once COMPOSE_PROFILES=mcp is in .env (or when named explicitly),
-    # so a plain `up -d` on a server that hasn't configured it doesn't crash-loop it.
-    profiles: ["mcp"]
+    profiles: ["legacy-k8s-moved"]
     build:
       context: ./infrastructure/homelab-mcp
     image: homelab-mcp:local
