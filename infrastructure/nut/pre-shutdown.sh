@@ -15,15 +15,17 @@
 #              lazy umount as the fallback; never blocks. Unmounted first, while
 #              the NAS is still up. Mount state is read from /proc/mounts, which
 #              never touches the (maybe dead) share.
-#   asa        ARK ignores SIGTERM under Proton, so the shutdown's docker stop
-#              ends in SIGKILL (docker.service gives up after 90 s, asa's grace
-#              is 120 s). RCON Broadcast + SaveWorld first, then wait until
-#              the .ark file is rewritten (about 4 s on 2026-11-25).
-#   minecraft  RCON say + `save-all flush` (synchronous). Docker's SIGTERM at
-#              shutdown then stops it the normal way.
-# The containers are NOT stopped here: a manual `docker stop` marks an
-# unless-stopped container as stopped by hand, so Docker would not start it
-# again when the R630 boots after the outage.
+#   asa        ARK ignores SIGTERM under Proton, so the shutdown's stop ends in
+#              SIGKILL. RCON Broadcast + SaveWorld first, then wait until the
+#              .ark file is rewritten (about 4 s on 2026-11-25).
+#   minecraft  RCON say + `save-all flush` (synchronous). SIGTERM at shutdown
+#              then stops it the normal way.
+# Both game servers run in k3s since 2026-12-07 (namespaces asa, minecraft):
+# the RCON commands go through `k3s kubectl exec`, or `docker exec` when the
+# Compose container runs instead (after a rollback).
+# Nothing is stopped here: a manual `docker stop` would mark an unless-stopped
+# container as stopped by hand, and scaling a Deployment to 0 would keep it
+# off when the R630 boots after the outage.
 #
 # Hard cap: DEADLINE seconds for the whole script (both callers also wrap it
 # in `timeout 120`). Every step is best effort: a missing container, docker,
@@ -57,8 +59,27 @@ left() {
     echo "$rest"
 }
 
-running() {
-    [[ "$(timeout "$(left 10)" docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == true ]]
+K3S_KUBECTL=(/usr/local/bin/k3s kubectl)
+# Where game server NAME runs: "docker" (the Compose container, after a
+# rollback), "k3s" (the Deployment NAME in namespace NAME has a Ready pod;
+# both servers moved to k3s on 2026-12-07) or nothing.
+where() {
+    if [[ "$(timeout "$(left 10)" docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == true ]]; then
+        echo docker
+    elif [[ "$(timeout "$(left 10)" "${K3S_KUBECTL[@]}" -n "$1" get deploy "$1" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" == 1 ]]; then
+        echo k3s
+    fi
+}
+running() { [[ -n "$(where "$1")" ]]; }
+# gexec SECONDS NAME CMD...: run CMD in the game server, wherever it runs,
+# killed after SECONDS.
+gexec() {
+    local t=$1 name=$2; shift 2
+    case "$(where "$name")" in
+        docker) timeout "$t" docker exec "$name" "$@" ;;
+        k3s)    timeout "$t" "${K3S_KUBECTL[@]}" -n "$name" exec "deploy/$name" -- "$@" ;;
+        *)      return 1 ;;
+    esac
 }
 
 nas_mounted() {
@@ -83,15 +104,15 @@ unmount_nas() {
 save_ark() {
     local before after t
     if ! running asa; then log "asa: not running, skipped"; return; fi
-    before=$(timeout "$(left 10)" docker exec asa stat -c %Y "$ARK_SAVE" 2>/dev/null || echo 0)
-    timeout "$(left 10)" docker exec asa asa-ctrl rcon --exec "Broadcast $MSG" >/dev/null 2>&1 || true
-    if ! timeout "$(left 30)" docker exec asa asa-ctrl rcon --exec SaveWorld >/dev/null 2>&1; then
+    before=$(gexec "$(left 10)" asa stat -c %Y "$ARK_SAVE" 2>/dev/null || echo 0)
+    gexec "$(left 10)" asa asa-ctrl rcon --exec "Broadcast $MSG" >/dev/null 2>&1 || true
+    if ! gexec "$(left 30)" asa asa-ctrl rcon --exec SaveWorld >/dev/null 2>&1; then
         log "asa: SaveWorld failed or timed out"
         return
     fi
     t=$SECONDS
     while (( SECONDS - t < ARK_SAVE_WAIT )) && (( SECONDS - START < DEADLINE )); do
-        after=$(timeout "$(left 5)" docker exec asa stat -c %Y "$ARK_SAVE" 2>/dev/null || echo 0)
+        after=$(gexec "$(left 5)" asa stat -c %Y "$ARK_SAVE" 2>/dev/null || echo 0)
         if [[ "$after" != 0 && "$after" != "$before" ]]; then
             log "asa: world saved ($(( SECONDS - t )) s after SaveWorld)"
             return
@@ -103,8 +124,8 @@ save_ark() {
 
 save_minecraft() {
     if ! running minecraft; then log "minecraft: not running, skipped"; return; fi
-    timeout "$(left 10)" docker exec minecraft rcon-cli say "$MSG" >/dev/null 2>&1 || true
-    if timeout "$(left 45)" docker exec minecraft rcon-cli save-all flush >/dev/null 2>&1; then
+    gexec "$(left 10)" minecraft rcon-cli say "$MSG" >/dev/null 2>&1 || true
+    if gexec "$(left 45)" minecraft rcon-cli save-all flush >/dev/null 2>&1; then
         log "minecraft: world saved (save-all flush)"
     else
         log "minecraft: save-all flush failed or timed out"
@@ -121,12 +142,12 @@ unmount_nas
 if [[ -e "$STAMP" ]] &&
    (( $(date +%s) - $(stat -c %Y "$STAMP" 2>/dev/null || echo 0) < STAMP_FRESH )); then
     log "worlds already saved by an earlier run, skipped"
-elif command -v docker >/dev/null 2>&1; then
+elif command -v docker >/dev/null 2>&1 || [[ -x "${K3S_KUBECTL[0]}" ]]; then
     save_ark
     save_minecraft
     touch "$STAMP" 2>/dev/null || true
 else
-    log "docker not found, nothing to save"
+    log "neither docker nor k3s found, nothing to save"
 fi
 log "done in $(( SECONDS - START )) s, handing over to shutdown"
 exit 0

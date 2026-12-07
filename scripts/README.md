@@ -856,7 +856,7 @@ make k8s-rollback a=homelab-mcp            # same
 **Language:** Bash (cron every minute through `cron-notify.sh`)
 
 **Description:**
-Since 2026-12-07 the ARK monitor is a push monitor instead of a Docker-container monitor, so Kuma needs no docker.sock (a precondition for moving it to k3s, task #288; GameDig's ASA query gets 403 from Epic). The script checks that the `asa` container is running and 7777/udp is bound, then pushes `status=up` (or `down` with the reason) to `https://status.markcheli.com/api/push/<token>`, resolved to 127.0.0.1 so it goes straight to nginx and works wherever Kuma runs. The token is `KUMA_ARK_PUSH_TOKEN` in `.env` (fed to curl through a config on stdin, never on the command line); `setup_uptime_kuma.py` gives the monitor the same token. Exits 1 only when Kuma can't be reached (one cron-notify alert).
+Since 2026-12-07 the ARK monitor is a push monitor instead of a Docker-container monitor, so Kuma needs no docker.sock (a precondition for moving it to k3s, task #288; GameDig's ASA query gets 403 from Epic). ARK itself runs in k3s since the same day (phase 7): the script checks that the `asa` Deployment's pod is Ready (its readiness probe = 7777/udp bound); while the Deployment is at 0 (a rollback) it checks the Compose `asa` container and 7777/udp on the host as before. It then pushes `status=up` (or `down` with the reason) to `https://status.markcheli.com/api/push/<token>`, resolved to 127.0.0.1 so it goes straight to nginx and works wherever Kuma runs. The token is `KUMA_ARK_PUSH_TOKEN` in `.env` (fed to curl through a config on stdin, never on the command line); `setup_uptime_kuma.py` gives the monitor the same token. Exits 1 only when Kuma can't be reached (one cron-notify alert).
 
 **Usage:**
 ```bash
@@ -884,6 +884,46 @@ scripts/k8s-move-uptime-kuma.sh rollback
 ```
 
 **Referenced in:** CLAUDE.md (Hybrid state), docker-compose.yml (uptime-kuma)
+
+---
+
+### 29. `k8s-move-p7.sh` 🏗️ DEPLOYMENT
+**Purpose:** Move OpenClaw, Minecraft, ARK, Plex and Seafile from Compose to k3s (phase 7), and roll them back
+**Size:** 22KB
+**Language:** Bash (on the server as mcheli; kubectl, docker compose, sudo rsync, mariadb in the pods)
+
+**Description:**
+Per app: `secrets` builds the k8s Secret(s) from `.env` (or `infrastructure/openclaw/.env`) and compares the sha256 of each value with the running container's env (values never printed). `presync` binds the PVC and rsyncs the Compose volume into it while Compose runs. `cutover` refuses while anyone is on a game server or watching Plex (`WAIT=1` waits up to 2 h), saves game worlds over RCON, stops the Compose service, syncs again, compares the sha256 of every file (Seafile: MariaDB dump with Seafile stopped, restore, exact per-table row counts), starts the pod, runs the function checks (Minecraft seed + protocol ping; ARK RCON, startup log, hostPort DNAT; Plex library counts, a stream start, 401 for unauthenticated public requests; OpenClaw `/healthz`), points the nginx upstream at the new port (`nginx -t` + reload), and rolls itself back on any failure. `rollback` scales the pod to 0, starts the Compose service (profile `legacy-k8s-moved`) and points nginx back; `make k8s-rollback a=<app>` calls it. Open a Kuma maintenance window first (`kuma-maintenance.py`) for any app with a Kuma monitor. Runbook and evidence: MCheli/homelab-k8s docs/runbook.md "Media, games and Seafile".
+
+**Usage:**
+```bash
+scripts/k8s-move-p7.sh secrets  asa
+scripts/k8s-move-p7.sh presync  asa
+scripts/k8s-move-p7.sh cutover  asa      # WAIT=1 to wait for players to leave
+scripts/k8s-move-p7.sh rollback asa
+scripts/k8s-move-p7.sh check    plex
+```
+
+**Referenced in:** Makefile (k8s-rollback), CLAUDE.md (Hybrid state), docker-compose.yml
+
+---
+
+### 30. `kuma-maintenance.py` 🚀 PLANNED-STOP SILENCE
+**Purpose:** Open or end an Uptime Kuma maintenance window for named monitors
+**Size:** 3KB
+**Language:** Python 3 (repo venv: uptime-kuma-api), on the server
+
+**Description:**
+A monitor in maintenance records MAINTENANCE beats and pushes nothing; ending the window pushes no "Up" either (pausing and resuming a monitor would). Use it before any planned stop of something Kuma watches. Finds Kuma at its Docker address or the k3s NodePort 30164, like `setup_uptime_kuma.py`; credentials from `.env`, never printed.
+
+**Usage:**
+```bash
+venv/bin/python scripts/kuma-maintenance.py start "k3s move: Plex" "Plex"   # prints the id
+venv/bin/python scripts/kuma-maintenance.py end 2
+venv/bin/python scripts/kuma-maintenance.py list
+```
+
+**Referenced in:** k8s-move-p7.sh, MCheli/homelab-k8s docs/runbook.md
 
 ---
 

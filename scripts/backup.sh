@@ -353,6 +353,10 @@ K3S_VOLUMES=(
     # Observability (phase 6, 2026-12-07), mirrored live as the Compose volumes were:
     "prometheus/prometheus-data"     # 30-day TSDB
     "grafana/grafana-data"           # grafana.db (users, alert state, silences, annotations)
+    # Media and games (phase 7, 2026-12-07), mirrored live as the Compose volumes were:
+    "minecraft/minecraft-data"       # the Minecraft world, server config, plugins
+    "asa/asa-data"                   # ARK: server-files (install + ShooterGame/Saved) and steam*; Proton prefix excluded
+    "plex/plex-config"               # Plex database, preferences, metadata
     # Not here, as before the move: opensearch/opensearch-data (90 days of logs;
     # monitors, template, pipeline and ISM policy are in the repo). Uptime Kuma's
     # PVC joins when Kuma moves (scripts/k8s-move-uptime-kuma.sh).
@@ -376,8 +380,12 @@ backup_k3s_volumes() {
         mkdir -p "${dest_root}/${ns}_${pvc}"
         # Same leading args as backup_docker_volumes: the NOPASSWD rule in
         # /etc/sudoers.d/backup matches `/usr/bin/rsync -aL --delete *`.
+        # steamapps/compatdata: ARK's Proton prefix (asa-data), never with -L
+        # (its dosdevices/z: -> / recursed the whole host, incident 2026-05-17;
+        # see backup_docker_volumes).
         rc=0
-        safe_rsync sudo rsync -aL --delete --safe-links "${path}/" "${dest_root}/${ns}_${pvc}/" 2>&1 || rc=$?
+        safe_rsync sudo rsync -aL --delete --safe-links --exclude 'steamapps/compatdata' \
+            "${path}/" "${dest_root}/${ns}_${pvc}/" 2>&1 || rc=$?
         if [[ $rc -ne 0 && $rc -ne 24 ]]; then
             record_failure "k3s volume ${ns}/${pvc} (rsync exit ${rc})"
         else
@@ -399,7 +407,9 @@ backup_docker_volumes() {
         # backup_k3s_volumes); these are the rollback copies as of the cutover.
         "83rr-poweredge_grafana_data"
         "83rr-poweredge_prometheus_data"
-        "83rr-poweredge_minecraft_data_local"   # the live world: docker-compose.override.yml mounts minecraft_data_local
+        # Minecraft, Plex and ARK run in k3s since 2026-12-07 (live data:
+        # backup_k3s_volumes); these three are the rollback copies as of the cutover.
+        "83rr-poweredge_minecraft_data_local"
         "83rr-poweredge_plex_config"
         "83rr-poweredge_tallied_db_data"
         "83rr-poweredge_tasks_db_data"

@@ -373,7 +373,10 @@ services:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - fluent_bit_data:/var/log
-      - plex_config:/plex-logs:ro
+      # Plex's config (and log file) is the k3s PVC plex-config since
+      # 2026-12-07; this is its local-path folder (fixed while the PVC exists;
+      # `kubectl get pv` shows it). The Compose volume plex_config is frozen.
+      - /data/k3s/storage/pvc-9d422d47-0fd6-4ede-989b-6464d7553d4f_plex_plex-config:/plex-logs:ro
       - /storage/seafile/seafile/logs:/seafile-logs:ro
       # fail2ban: Fluent Bit writes the tallied-db auth lines to
       # /var/log/pg-auth/tallied-db.log (a stable path for the jail) and reads
@@ -434,7 +437,12 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # ARK: Survival Ascended dedicated server (Wine/Proton via mschnitzer image)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/asa: hostPort 7777/udp,
+  # PVC asa-data holding these four volumes as sub-folders; RCON through
+  # kubectl exec). Kept for rollback only (the asa_* volumes are as of the
+  # cutover): make k8s-rollback a=asa.
   asa:
+    profiles: ["legacy-k8s-moved"]
     image: mschnitzer/asa-linux-server:1.5.1@sha256:6a62f7c6eb77ba4b4b79ef6c2981a0bd9fab287e744d9797e66efc762ebb811e
     container_name: asa
     # On boot: render GameUserSettings.ini from template (substituting password env vars),
@@ -672,7 +680,13 @@ services:
 # ═════════════════════════════════════════════════════════════════════════════
   # Plex Media Server
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/plex: hostNetwork, so
+  # 32400/32469/1900 stay on the host; config on PVC plex-config; nginx
+  # proxies to 192.168.1.179:32400; ufw admits 172.16.0.0/12 to 32400 for
+  # nginx). Kept for rollback only (plex_config is as of the cutover):
+  # make k8s-rollback a=plex.
   plex:
+    profiles: ["legacy-k8s-moved"]
     # Pinned by digest 2026-05-17 (was :latest). Bump deliberately every few
     # months — Plex refuses very old servers. To update: pull a new
     # plexinc/pms-docker tag, test, then replace this digest.

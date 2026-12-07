@@ -53,9 +53,28 @@ emit() {
     -H 'Content-Type: application/json' -d "$1" >/dev/null 2>&1 || true
 }
 
+# Plex runs in k3s with hostNetwork since 2026-12-07, so its helper sockets
+# (Media Server 32401, Tuner Service 32600, Script Host on a random port; all
+# loopback) show up on the host. They are known good when the socket is bound
+# to loopback, its process is named Plex* and that process lives in a k3s pod
+# (kubepods cgroup). Plex runs as uid 1000 (mcheli), so `ss -p` sees it
+# without sudo.
+plex_helper() {  # port
+  local line pid
+  line=$(ss -tlnpH "( sport = :$1 )" 2>/dev/null | head -1)
+  case "$line" in
+    *" 127.0.0.1:$1 "*|*" [::1]:$1 "*) ;;
+    *) return 1 ;;
+  esac
+  [[ "$line" =~ users:\(\(\"Plex[^\"]*\",pid=([0-9]+), ]] || return 1
+  pid=${BASH_REMATCH[1]}
+  grep -q kubepods "/proc/${pid}/cgroup" 2>/dev/null
+}
+
 # ---- 1. Unexpected listening TCP ports --------------------------------------
 ss -tlnH 2>/dev/null | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | while read -r port; do
   [ -z "$port" ] && continue
+  plex_helper "$port" && continue
   case "$ALLOWED_PORTS" in
     *" $port "*) : ;;  # known good
     *)
