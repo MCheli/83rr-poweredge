@@ -1029,13 +1029,13 @@ services:
       - KNOWLEDGE_API_KEY_PEPPER=${KNOWLEDGE_API_KEY_PEPPER}
       - KNOWLEDGE_OWNER_EMAIL=${KNOWLEDGE_OWNER_EMAIL}
       - KNOWLEDGE_ALLOWED_EMAILS=${KNOWLEDGE_ALLOWED_EMAILS}
-      # The editor saves notes only through basic-memory's MCP tools (bm_write/bm_edit) over
-      # the Docker network (infrastructure/ai-context; no host port, no nginx route from here).
+      # The editor saves notes only through basic-memory's MCP tools (bm_write/bm_edit),
+      # in k3s since 2026-12-07 (NodePort 30140; rollback: http://basic-memory:8000/mcp).
       # An empty URL turns the editor off. The project must be the one whose root is the
       # folder mounted at /vault (basic-memory's `main` -> /notes = /data/ai-context/notes),
       # so note paths mean the same thing on both sides. Timeout and settle seconds keep the
       # app defaults (30 s, 5 s).
-      - KNOWLEDGE_BASIC_MEMORY_URL=http://basic-memory:8000/mcp
+      - KNOWLEDGE_BASIC_MEMORY_URL=http://192.168.1.179:30140/mcp
       - KNOWLEDGE_BASIC_MEMORY_PROJECT=main
       # The RAW vault (owner-only "Raw" area), read-only. The app refuses any work-laptop
       # folder by name under /raw; the work-laptop files come only from /raw-work below.
@@ -1509,10 +1509,10 @@ services:
       - BUS_SSH_TARGET=${HOMELAB_MCP_BUS_SSH_TARGET:-}
       - BUS_SSH_KEY_B64=${HOMELAB_MCP_BUS_SSH_KEY_B64:-}
       - BUS_SSH_HOST_KEY=${HOMELAB_MCP_BUS_SSH_HOST_KEY:-}
-      # Read-only notes_* tools forwarded to basic-memory (infrastructure/ai-context,
-      # same Docker network, no public URL of its own). Set HOMELAB_MCP_NOTES_MCP_URL=
+      # notes_* tools forwarded to basic-memory (in k3s since 2026-12-07, NodePort
+      # 30140; rollback: http://basic-memory:8000/mcp). Set HOMELAB_MCP_NOTES_MCP_URL=
       # (empty) in .env to turn them off; basic-memory being down only disables them.
-      - NOTES_MCP_URL=${HOMELAB_MCP_NOTES_MCP_URL-http://basic-memory:8000/mcp}
+      - NOTES_MCP_URL=${HOMELAB_MCP_NOTES_MCP_URL-http://192.168.1.179:30140/mcp}
       # Read-only alerts_recent tool: polls ntfy topic homelab (k3s NodePort on the
       # host since 2026-12-07) as ntfy user claude-reader (read-only on homelab only).
       # Empty = tool not offered.

@@ -5,10 +5,20 @@
 # notes vault, and Obsidian Sync's official headless client keeping both
 # folders in sync with Obsidian on Mark's devices.
 #
+# MOVED TO K3S 2026-12-07: basic-memory and both Obsidian Sync clients run in
+# the cluster (MCheli/homelab-k8s apps/basic-memory, apps/obsidian-sync) over
+# the same host folders. Every service here is under profile
+# "legacy-k8s-moved" and kept for rollback only, never alongside its pod (two
+# writers over the vault/index). Rollback, from the repo root:
+#   ssh: kubectl -n basic-memory scale deploy/basic-memory --replicas=0   (first!)
+#   docker compose -f infrastructure/ai-context/docker-compose.yml --profile legacy-k8s-moved up -d basic-memory
+#   (the Obsidian clients the same way, namespaces obsidian-sync-notes/-raw)
+# then point nginx (memory.ops) and the clients back at http://basic-memory:8000
+# (README.md "Roll-back to Compose").
+#
 # Standalone compose file. Paths and ids come from ./.env (gitignored, copy
-# .env.example). Typical commands, from the repo root:
-#   docker compose -f infrastructure/ai-context/docker-compose.yml up -d basic-memory
-#   docker compose -f infrastructure/ai-context/docker-compose.yml --profile obsidian up -d
+# .env.example). One-off Obsidian login (state lands in the host folder the
+# pods mount):
 #   docker compose -f infrastructure/ai-context/docker-compose.yml run --rm obsidian-sync-notes login
 #
 # The notes folders live OUTSIDE the repo checkout (AI_CONTEXT_*_DIR).
@@ -28,6 +38,7 @@ services:
   # through nginx at memory.ops.markcheli.com (allow 192.168.1.161 only).
   # ───────────────────────────────────────────────────────────────────────────
   basic-memory:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/basicmachines-co/basic-memory:1.0.0@sha256:cad49f5433bcd8592fea547907a2b967435b3fa60d0f81ebc4d558e2b5cb55a8
     container_name: basic-memory
     restart: unless-stopped
@@ -84,7 +95,9 @@ services:
 
   # ───────────────────────────────────────────────────────────────────────────
   # Obsidian Sync headless clients (official, open beta), one per vault.
-  # Profile "obsidian": they only start when asked, after the one-off
+  # In k3s since 2026-12-07 (image built here, imported into containerd:
+  # homelab-k8s docs/runbook.md "Locally built images"). One-off setup still
+  # runs from here:
   #   run --rm obsidian-sync-notes login   /   sync-setup ...   (README.md)
   # Login/session state lives under AI_CONTEXT_STATE_DIR/obsidian-*, the
   # vault's own sync settings under <vault>/.obsidian (git-ignored there).
@@ -96,7 +109,7 @@ services:
     image: obsidian-headless:local
     container_name: obsidian-sync-notes
     restart: unless-stopped
-    profiles: ["obsidian"]
+    profiles: ["legacy-k8s-moved"]
     environment:
       - TZ=${TZ:-America/New_York}
     volumes:
@@ -119,7 +132,7 @@ services:
     image: obsidian-headless:local
     container_name: obsidian-sync-raw
     restart: unless-stopped
-    profiles: ["obsidian"]
+    profiles: ["legacy-k8s-moved"]
     environment:
       - TZ=${TZ:-America/New_York}
     volumes:
