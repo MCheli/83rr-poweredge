@@ -67,7 +67,13 @@
                       "obsidian-sync-notes",
                       "obsidian-sync-raw",
                       "knowledge",
-                      "homelab-mcp"
+                      "homelab-mcp",
+                      "prometheus",
+                      "node-exporter",
+                      "grafana",
+                      "opensearch",
+                      "opensearch-dashboards",
+                      "daily-report"
                     ]
                   }
                 },

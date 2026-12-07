@@ -1,0 +1,9 @@
+# Installed by infrastructure/nodeport-guard/install.sh (83rr-poweredge).
+[Unit]
+Description=Keep Docker containers off k3s NodePorts without auth (mangle K8S-NODEPORT-GUARD)
+After=docker.service k3s.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/k8s-nodeport-guard
