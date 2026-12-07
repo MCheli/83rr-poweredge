@@ -3,8 +3,16 @@
 # No Docker socket access, no access to other containers
 # NGINX reaches OpenClaw via a dedicated proxy-only network (no other containers)
 
+#
+# Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/openclaw, NodePort 30200).
+# The pod mounts ./openclaw-home and ./gogcli in place (hostPath), so the
+# state never moved. This service is kept for rollback only:
+# make k8s-rollback a=openclaw. Leave the nginx-openclaw network in place
+# (nginx still joins it; `docker compose down` would remove it).
+
 services:
   openclaw:
+    profiles: ["legacy-k8s-moved"]
     # Pinned by digest 2026-05-17 (was :latest) — 3rd-party agent runtime
     # with access to credentials/agent state; do not auto-update. Bump
     # deliberately after reviewing upstream release notes.

@@ -18,7 +18,7 @@ chain. `k8s-nodeport-guard` keeps one chain there, `K8S-NODEPORT-GUARD`, which
 drops NEW connections from the Docker networks (172.16.0.0/12), except from
 nginx's addresses, to:
 
-- the guarded NodePorts (`GUARDED_PORTS`, now `30140`) on any host address
+- the guarded NodePorts (`GUARDED_PORTS`, now `30140` basic-memory and `30200` OpenClaw) on any host address
   (192.168.1.179, the Docker gateways, 10.42.0.1), and
 - pod and service addresses directly (10.42.0.0/16, 10.43.0.0/16): Docker
   containers reach k3s only through NodePorts.
