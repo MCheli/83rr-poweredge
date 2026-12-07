@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (new `ha-nws-wind-alert.py`: active NWS wind alerts for home → HA helpers for the inflatables wind hold, cron */5. k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -774,6 +774,31 @@ python3 -m unittest scripts/test_ha_unifi_bandwidth_guard.py
 
 ---
 
+### 24a. `ha-nws-wind-alert.py` 🚀 NWS WIND ALERT → HOME ASSISTANT
+**Purpose:** Mirror an active NWS wind alert for home into HA helpers, so the front-yard inflatables' wind hold trips on it and can't clear until it ends
+**Size:** 9KB (+ `test_ha_nws_wind_alert.py`, unit tests for the alert filter and the HA write plan)
+**Language:** Python 3 (standard library only; runs on the server from cron)
+
+**Description:**
+Every 5 minutes it reads zone.home's latitude/longitude from HA (`/api/config`, so no location is stored in the repo), asks `https://api.weather.gov/alerts/active?point=<lat>,<lon>` (generic User-Agent `home-assistant-inflatables (contact: none)`) and keeps three UI helpers up to date: `input_boolean.nws_wind_alert_active`, `input_datetime.nws_wind_alert_ends` and `input_text.nws_wind_alert_event`. Matching events: Wind Advisory, High Wind Warning, Extreme Wind Warning, Tropical Storm Warning, Hurricane Warning (status Actual, not Cancel), in effect from `onset` (else `effective`) until `ends` (else `expires`). Only differences are written. HA's automation "Inflatables High Wind Shutoff" trips on the boolean and treats the alert as over once the end time has passed, so a dead poller can't hold the inflatables off for good. Fail-safe: any error changes nothing and is logged to `logs/ha-nws-wind-alert.log`; the job exits non-zero (one ntfy push through `cron-notify.sh`) only after 3 failed runs in a row (count in `logs/ha-nws-wind-alert.failures`). Uses `HA_AUTO_UPDATE_TOKEN` from `.env`; `HA_URL` overrides the default `http://192.168.1.121:8123`.
+
+**Usage:**
+```bash
+scripts/ha-nws-wind-alert.py --dry-run            # what it would set, changes nothing
+scripts/ha-nws-wind-alert.py                      # a real run (what cron runs)
+python3 -m unittest scripts/test_ha_nws_wind_alert.py
+# cron (mcheli, every 5 minutes):
+#   */5 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-nws-wind-alert /home/mcheli/83rr-poweredge/scripts/ha-nws-wind-alert.py >/dev/null 2>&1
+```
+
+**When to Use:**
+- Runs itself; run `--dry-run` to see what NWS has in effect for home right now
+- Not needed once the inflatables are packed away (comment out the cron line; the helpers then stay off)
+
+**Referenced in:** this file, `infrastructure/cron/crontab` (set up 2026-12-07 after the hold cleared three times during that day's Wind Advisory)
+
+---
+
 ### 25. `offsite-backup.sh` ⭐ OFF-SITE BACKUP
 **Purpose:** Encrypted off-site copy of the NAS backup (plus `/storage/share` and a few home-dir credential files) to a Cloudflare R2 bucket with restic
 **Size:** 15KB (+ `infrastructure/offsite-backup/excludes.txt`)
@@ -883,6 +908,8 @@ scripts/
 ├── test_ha_auto_update.py           # Unit tests for ha-auto-update.py
 ├── ha-unifi-bandwidth-guard.py      # 🚀 HA UniFi RX/TX sensors: keep only the allowlist (cron */10)
 ├── test_ha_unifi_bandwidth_guard.py # Unit tests for ha-unifi-bandwidth-guard.py
+├── ha-nws-wind-alert.py             # 🚀 NWS wind alert → HA helpers for the inflatables wind hold (cron */5)
+├── test_ha_nws_wind_alert.py        # Unit tests for ha-nws-wind-alert.py
 ├── ssh_manager.py                   # ⚠️ Emergency SSH
 ├── ai-context/                      # 🔄 Notes vault: bm.py (basic-memory client) + BM-CLIENT.md, recent-ai-changes.py, git-autocommit.sh, seafile-backup-push.py, seafile-pull.py (retired)
 ├── one-time/                        # One-time setup scripts

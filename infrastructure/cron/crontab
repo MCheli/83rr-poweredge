@@ -27,3 +27,4 @@
 # Uptime Kuma "ARK Server" push monitor (replaces its docker.sock monitor, 2026-12-07)
 * * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh kuma-push-ark /home/mcheli/83rr-poweredge/scripts/kuma-push-ark.sh >> /home/mcheli/83rr-poweredge/logs/kuma-push-ark.log 2>&1
 */10 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-unifi-bandwidth-guard /home/mcheli/83rr-poweredge/scripts/ha-unifi-bandwidth-guard.py >/dev/null 2>&1  # HA UniFi RX/TX sensors: keep only the allowlist
+*/5 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-nws-wind-alert /home/mcheli/83rr-poweredge/scripts/ha-nws-wind-alert.py >/dev/null 2>&1  # NWS wind alert for home -> HA helpers (inflatables wind hold)
