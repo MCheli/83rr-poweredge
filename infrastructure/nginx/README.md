@@ -2,6 +2,16 @@
 
 NGINX serves as the main reverse proxy and SSL termination point for all services in the 83RR PowerEdge infrastructure.
 
+> **Since 2026-12-07 nginx runs in k3s** (MCheli/homelab-k8s `apps/edge`, hostPorts
+> 80/443; runbook there: "Edge"). It is the same nginx with the same vhosts:
+> `nginx.conf` and `conf.d/00-tls.conf` are copied as they are, and its
+> `production.conf` is generated from this folder's by `scripts/k8s-edge-conf.py`
+> (in-cluster backends). Its image is `Dockerfile.edge` (nothing baked in);
+> certificates and htpasswd are Secrets, refreshed by `scripts/renew-letsencrypt-certs.sh`.
+> Everything below describes the Compose container, which is now the stopped
+> rollback (`make k8s-rollback a=edge` = `docker start nginx`). Edit vhosts in
+> homelab-k8s; keep this copy in step if the rollback should stay usable.
+
 ## Overview
 
 - **Role**: Reverse proxy, SSL termination, load balancing

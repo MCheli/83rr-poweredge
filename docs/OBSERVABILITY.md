@@ -8,12 +8,12 @@ repo; this page is the map.
 |---|---|---|---|
 | Piece | Runs in | What it does | Config | UI |
 |---|---|---|---|---|
-| **Fluent Bit** | Docker | ships container logs, Docker events, k3s pod logs and a few host log files to OpenSearch | `infrastructure/fluent-bit/` | none |
+| **Fluent Bit** | k3s DaemonSet since 2026-12-07 (`fluent-bit`) | ships k3s pod logs, any Docker container's logs and a few host log files to OpenSearch | homelab-k8s `apps/fluent-bit/` (this repo's `infrastructure/fluent-bit/` is the rollback's copy) | none |
 | **OpenSearch** | k3s, NodePort 30162 | log store (daily indices `logs-homelab-YYYY.MM.DD`), log-based alert monitors | `infrastructure/opensearch/config/` (applied through the API); manifests homelab-k8s `apps/opensearch` | <https://opensearch.ops.markcheli.com> (API) |
 | **OpenSearch Dashboards** | k3s, NodePort 30163 | Discover, saved searches, 4 log dashboards | `infrastructure/opensearch/config/saved_objects/` | <https://logs.ops.markcheli.com> |
 | **Prometheus** | k3s, NodePort 30160 | metrics, 15 s scrapes, 30-day retention | homelab-k8s `apps/prometheus/prometheus.yml` | <https://prometheus.ops.markcheli.com> |
 | **node-exporter** | k3s DaemonSet | host metrics, plus textfile metrics written by cron scripts | homelab-k8s `apps/node-exporter` | none |
-| **cAdvisor / nginx-exporter** | Docker, published on `172.24.0.1:9180` / `:9113` | container and nginx metrics | `docker-compose.yml` | <https://cadvisor.ops.markcheli.com> |
+| **container metrics / NGINX exporter** | k3s since 2026-12-07: the kubelet's built-in cAdvisor (job `cadvisor`) and a sidecar of the edge nginx (job `nginx-exporter`) | container and nginx metrics, same job/instance/`name` labels as the Compose containers had | homelab-k8s `apps/prometheus/prometheus.yml`, `apps/edge` | none (the cadvisor.ops UI retired) |
 | **Grafana** | k3s, NodePort 30161 | 7 provisioned dashboards, 12 Prometheus alert rules | homelab-k8s `apps/grafana/` | <https://dashboard.ops.markcheli.com> |
 | **Uptime Kuma** | k3s since 2026-12-07 (`uptime-kuma`, NodePort 30164) | external up/down probes and the public status page | `scripts/setup_uptime_kuma.py` | <https://status.markcheli.com> |
 | **Dependency-Track** | k3s | CVEs in every running container's SBOM | `docs/dependency-track.md` | <https://deptrack.ops.markcheli.com> |
@@ -56,6 +56,13 @@ fail2ban.log ─┘        │                                                  
   their parsing), otherwise `<namespace>-<container>`: CloudNativePG instances are
   `<app>-postgres` (e.g. `tasks-demo-postgres`; CNPG logs JSON), dump jobs
   `<app>-pg-dump`, Argo CD `argocd-server`. Details: `infrastructure/fluent-bit/README.md`.
+
+**Since phase 8 (2026-12-07)** Fluent Bit is a k3s DaemonSet without the
+Docker event stream (no docker.sock in pods) and nothing runs in Docker, so
+`container-died` and the Docker-restart gate of the noisy monitors (the
+"deploy noise" classification) see no events any more. A tallied-db record
+from CloudNativePG is rebuilt into the Compose log line (`container_name
+tallied-db`) for fail2ban and the pg-* monitors.
 
 **k3s gaps**: the Docker-event inputs (`container-died` monitor, the restart gate
 of the noisy monitors) don't see pods. Pod restarts and pods that aren't Ready
@@ -165,14 +172,17 @@ Discover queries (Lucene):
 **Prometheus** runs in k3s since 2026-12-07 (MCheli/homelab-k8s `apps/prometheus`,
 NodePort 30160; its 30-day TSDB was copied over, so history is continuous). Its
 scrape config (`apps/prometheus/prometheus.yml` there) has five jobs every 15 s:
-`prometheus`, `cadvisor` and `nginx-exporter` (both still Docker, reached at
-`172.24.0.1:9180` / `:9113`, ports Compose publishes on the infrastructure
-network's gateway only), `node-exporter` (a k3s DaemonSet) and
-`kube-state-metrics` (k3s object state: pods, Deployments, restarts, readiness),
-both in-cluster. Every job keeps the `instance` label it had under Compose
-(`cadvisor:8080`, `node-exporter:9100`, ...), so series continue across the move.
-cAdvisor sees Docker containers by name; k3s pods appear through
-kube-state-metrics (state), not cAdvisor (resource usage). From the host:
+`prometheus`, `cadvisor` (since 2026-12-07 the kubelet's built-in cAdvisor at
+`https://192.168.1.179:10250/metrics/cadvisor`, authenticated with Prometheus's
+ServiceAccount token, `nodes/metrics` only), `nginx-exporter` (since 2026-12-07
+the edge nginx's sidecar, `nginx-metrics.edge:9113`), `node-exporter` (a k3s
+DaemonSet) and `kube-state-metrics` (k3s object state: pods, Deployments,
+restarts, readiness). Every job keeps the `instance` label it had under Compose
+(`cadvisor:8080`, `node-exporter:9100`, ...), so series continue across the move,
+and the `cadvisor` job relabels `name` the way the dashboards and
+`hl-restart-loop` expect: the k8s container name (= the old Compose name for
+moved apps), `<namespace>-postgres` / `edge-reloader` for generic names, and the
+namespace for the pod's network counters. From the host:
 `curl http://192.168.1.179:30160/api/v1/query?query=up`; from the LAN, the UI.
 `infrastructure/monitoring/prometheus.yml` here is only the Compose rollback's copy.
 
@@ -233,10 +243,9 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 
 | Route | Source of truth | What it sends | Priority |
 |---|---|---|---|
-| OpenSearch alerting | `infrastructure/opensearch/config/alerting/monitors/*.json` (`apply-monitors.py`) | log-based monitors: error rate, nginx 5xx, auth brute force, healthcheck failures, container died, **backup heartbeat absent 26 h** (`backup-no-heartbeat`), **LE renewal failed**, **watchtower update failed**, security telemetry, fail2ban, Postgres | per monitor (see that README, "Phone alerts: what each one means") |
+| OpenSearch alerting | `infrastructure/opensearch/config/alerting/monitors/*.json` (`apply-monitors.py`) | log-based monitors: error rate, nginx 5xx, auth brute force, healthcheck failures, container died, **backup heartbeat absent 26 h** (`backup-no-heartbeat`), **LE renewal failed**, security telemetry, fail2ban, Postgres | per monitor (see that README, "Phone alerts: what each one means") |
 | Uptime Kuma | `scripts/setup_uptime_kuma.py` (ARK: push monitor fed by `scripts/kuma-push-ark.sh`, cron every minute) | public endpoint up/down | 4 |
 | Grafana unified alerting | MCheli/homelab-k8s `apps/grafana/alerting/` (`rules.yaml`, `contact-points.yaml`, `policies.yaml`; the copy under `infrastructure/monitoring/grafana/provisioning/` is the Compose rollback's) | Prometheus rules below | 4 for `severity=critical`, 2 for `warning` |
-| Watchtower | `WATCHTOWER_NOTIFICATION_URL` in `docker-compose.yml` (`logger://` + `ntfy://`) | each update session's report (what was updated, what failed) and its startup message | 2 (the loud failure alert is the OpenSearch `watchtower-update-failure` monitor on the `logger://` output) |
 | Cron jobs | `scripts/cron-notify.sh` wrapping every crontab line | "cron job failed: NAME" once per failure streak; "recovered" on the next success | 4 failed, 2 recovered |
 | NUT (UPS) | `infrastructure/nut/upssched-cmd` | on battery, low battery, shutdown, back on mains | 2–5 (`infrastructure/nut/README.md`) |
 | Dependency-Track | `scripts/sbom-scan.sh`, `scripts/deptrack-setup.sh` | new HIGH/CRITICAL CVEs | 3 |
@@ -361,5 +370,12 @@ clients get a trusted certificate too.
   grafana.db; provisioning moved to MCheli/homelab-k8s), OpenSearch (with its data
   directory) and Dashboards moved to k3s; Fluent Bit, cAdvisor and the NGINX exporter
   stay in Docker; Kuma's ARK check became a push monitor (PRs #131-#138).
+- 2026-12-07 (phase 8): Fluent Bit became a k3s DaemonSet (no Docker event
+  stream), container metrics come from the kubelet's cAdvisor and NGINX metrics
+  from the edge's sidecar (cAdvisor, the exporter and the cadvisor.ops UI and
+  Kuma monitor retired), Watchtower retired with its `watchtower-update-failure`
+  monitor (Argo CD Image Updater; its own errors are in
+  `argocd-image-updater-controller`'s log, failed pods alert through the
+  Grafana pod rules).
 
 **Last updated**: 2026-11-25
