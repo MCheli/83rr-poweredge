@@ -70,8 +70,8 @@ help:
 	@echo "  make nginx-reload    - Reload NGINX configuration"
 	@echo ""
 	@echo "Monitoring Stack:"
-	@echo "  make prometheus-reload  - Reload Prometheus configuration"
-	@echo "  make grafana-reload     - Restart Grafana to reload dashboards"
+	@echo "  make prometheus-reload  - Reload Prometheus configuration (k3s, lifecycle API)"
+	@echo "  make grafana-reload     - Restart the Grafana pod (k3s) to reload provisioning"
 	@echo ""
 	@echo "Python:"
 	@echo "  make venv            - Create Python virtual environment"
@@ -93,7 +93,7 @@ help:
 	@echo ""
 	@echo "Examples:"
 	@echo "  make restart s=nginx"
-	@echo "  make logs s=grafana"
+	@echo "  make logs s=seafile"
 	@echo "  make build s=personal-website"
 
 # =============================================================================
@@ -248,17 +248,15 @@ nginx-reload:
 # Monitoring Stack Commands
 # =============================================================================
 
+# Prometheus and Grafana run in k3s since 2026-12-07: their config is a
+# ConfigMap in MCheli/homelab-k8s (apps/prometheus, apps/grafana), and a merged
+# change rolls the pod by itself. These targets only force a reload.
 prometheus-reload:
-	$(DC) restart prometheus
-	@echo "Waiting for Prometheus to start..."
-	@sleep 5
-	$(DC) exec nginx nginx -s reload
+	curl -sf -X POST http://192.168.1.179:30160/-/reload && echo "Prometheus config reloaded"
 
 grafana-reload:
-	$(DC) restart grafana
-	@echo "Waiting for Grafana to start..."
-	@sleep 5
-	$(DC) exec nginx nginx -s reload
+	$(KUBECTL) -n grafana rollout restart deploy/grafana
+	$(KUBECTL) -n grafana rollout status deploy/grafana --timeout=180s
 
 # =============================================================================
 # Kubernetes (k3s) Commands

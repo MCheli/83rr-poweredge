@@ -16,7 +16,8 @@
 # phase 4). After `cutover`: merge the PR that points nginx's
 # $kuma_backend at http://192.168.1.179:30164 and puts uptime-kuma under the
 # legacy-k8s-moved profile, `git pull`, `docker exec nginx nginx -s reload`,
-# then `docker compose ... rm -sf uptime-kuma`. Rollback: this script's
+# then `docker compose ... rm -sf uptime-kuma`; add "uptime-kuma/uptime-kuma-data"
+# to K3S_VOLUMES in scripts/backup.sh. Rollback: this script's
 # `rollback`, and $kuma_backend back to http://uptime-kuma:3001.
 #
 # MCheli/homelab-k8s apps/uptime-kuma (NodePort 30164, replicas 0 until here).

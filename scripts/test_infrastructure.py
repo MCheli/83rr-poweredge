@@ -233,15 +233,16 @@ class InfrastructureHealthTest:
         self.expected_containers = {
             'nginx': {'status': 'running', 'health': 'healthy'},
             'nginx-exporter': {'status': 'running', 'health': None},
-            'opensearch': {'status': 'running', 'health': 'healthy'},
-            'opensearch-dashboards': {'status': 'running', 'health': 'healthy'},
             'fluent-bit': {'status': 'running', 'health': None},
             # personal-website, flask-api and the three demos (tasks-demo,
             # cookbook-demo, tallied-demo, each with its CloudNativePG database)
             # run in k3s since 2026-12-07 (MCheli/homelab-k8s), as do ntfy,
-            # house-transcriber, Dependency-Track and the AI Context stack
-            # (basic-memory, Obsidian Sync, knowledge, homelab-mcp): see expected_k3s below;
-            # their URLs above still cover them.
+            # house-transcriber, Dependency-Track, the AI Context stack
+            # (basic-memory, Obsidian Sync, knowledge, homelab-mcp) and the
+            # observability stack (Prometheus, node-exporter, Grafana, OpenSearch
+            # + Dashboards) with daily-report: see expected_k3s below; their URLs
+            # above still cover them. cAdvisor, the NGINX exporter and Fluent Bit
+            # stay in Docker (they read Docker itself).
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
             'minecraft': {'status': 'running', 'health': 'healthy'},
@@ -251,16 +252,12 @@ class InfrastructureHealthTest:
             'seafile-db': {'status': 'running', 'health': None},
             'seafile-redis': {'status': 'running', 'health': None},
             'seafile-notification': {'status': 'running', 'health': None},
-            'grafana': {'status': 'running', 'health': 'healthy'},
-            'prometheus': {'status': 'running', 'health': 'healthy'},
             'cadvisor': {'status': 'running', 'health': 'healthy'},
-            'node-exporter': {'status': 'running', 'health': 'healthy'},
             'tallied': {'status': 'running', 'health': 'healthy'},
             'tallied-db': {'status': 'running', 'health': 'healthy'},
             'tallied-scheduler': {'status': 'running', 'health': 'healthy'},
             'tasks': {'status': 'running', 'health': 'healthy'},
             'tasks-db': {'status': 'running', 'health': 'healthy'},
-            'daily-report': {'status': 'running', 'health': 'healthy'},
             'energy-monitor': {'status': 'running', 'health': 'healthy'},
             'energy-monitor-db': {'status': 'running', 'health': 'healthy'},
             'uptime-kuma': {'status': 'running', 'health': 'healthy'},
@@ -285,6 +282,14 @@ class InfrastructureHealthTest:
             'obsidian-sync-raw': {'deployment': 'obsidian-sync-raw', 'cnpg': None},
             'knowledge': {'deployment': 'knowledge', 'cnpg': None},
             'homelab-mcp': {'deployment': 'homelab-mcp', 'cnpg': None},
+            # Observability (phase 6, 2026-12-07). Uptime Kuma is staged at 0
+            # replicas until it moves (task #288), so it's still a container above.
+            'prometheus': {'deployment': 'prometheus', 'cnpg': None},
+            'node-exporter': {'daemonset': 'node-exporter', 'cnpg': None},
+            'grafana': {'deployment': 'grafana', 'cnpg': None},
+            'opensearch': {'deployment': 'opensearch', 'cnpg': None},
+            'opensearch-dashboards': {'deployment': 'opensearch-dashboards', 'cnpg': None},
+            'daily-report': {'deployment': 'daily-report', 'cnpg': None},
         }
 
         self.results = []
@@ -390,15 +395,26 @@ class InfrastructureHealthTest:
         print("\n☸️  Testing k3s Workloads")
         print("=" * 50)
 
-        ok, out, err = self.run_command("kubectl get deployments,clusters.postgresql.cnpg.io -A -o json")
+        ok, out, err = self.run_command("kubectl get deployments,daemonsets,clusters.postgresql.cnpg.io -A -o json")
         if not ok:
             self.log_test("k3s", "FAIL", "kubectl failed (run on the server; KUBECONFIG=~/.kube/config)", err.strip()[:200])
             return
         items = json.loads(out).get('items', [])
         deployments = {(i['metadata']['namespace'], i['metadata']['name']): i for i in items if i['kind'] == 'Deployment'}
+        daemonsets = {(i['metadata']['namespace'], i['metadata']['name']): i for i in items if i['kind'] == 'DaemonSet'}
         clusters = {(i['metadata']['namespace'], i['metadata']['name']): i for i in items if i['kind'] == 'Cluster'}
 
         for ns, want in self.expected_k3s.items():
+            if want.get('daemonset'):
+                ds = daemonsets.get((ns, want['daemonset']))
+                if ds is None:
+                    self.log_test(f"k3s: {ns}", "FAIL", "DaemonSet not found")
+                    continue
+                st = ds.get('status', {})
+                ready, desired = st.get('numberReady', 0), st.get('desiredNumberScheduled', 0)
+                self.log_test(f"k3s: {ns}", "PASS" if desired > 0 and ready >= desired else "FAIL",
+                              f"{ready}/{desired} ready (DaemonSet)")
+                continue
             names = want['deployment'] if isinstance(want['deployment'], list) else [want['deployment']]
             for name in names:
                 label = f"k3s: {ns}" if name == ns else f"k3s: {ns}/{name}"

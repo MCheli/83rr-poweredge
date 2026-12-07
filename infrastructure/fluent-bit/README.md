@@ -77,9 +77,9 @@ fluent-bit/
 ```ini
 [OUTPUT]
     Name            opensearch
-    Match           *
-    Host            opensearch
-    Port            9200
+    Match_Regex     ^(docker|k8s|plex|seafile|f2b)\..*
+    Host            192.168.1.179   # OpenSearch in k3s, NodePort (since 2026-12-07)
+    Port            30162
     Logstash_Format On
     Logstash_Prefix logs-homelab
     Suppress_Type_Name On
@@ -201,11 +201,12 @@ Logs are stored in daily indices:
 ### Check Index Status
 
 ```bash
+# OpenSearch runs in k3s since 2026-12-07; its NodePort answers the server.
 # List all log indices
-docker exec opensearch curl -s "http://localhost:9200/_cat/indices/logs-homelab-*?v&s=index"
+curl -s "http://192.168.1.179:30162/_cat/indices/logs-homelab-*?v&s=index"
 
 # Count documents
-docker exec opensearch curl -s "http://localhost:9200/logs-homelab-*/_count"
+curl -s "http://192.168.1.179:30162/logs-homelab-*/_count"
 ```
 
 ## Troubleshooting
@@ -220,10 +221,14 @@ docker ps | grep fluent-bit
 docker compose logs fluent-bit | grep -i error
 
 # Verify OpenSearch is healthy
-docker exec opensearch curl -s http://localhost:9200/_cluster/health
+curl -s http://192.168.1.179:30162/_cluster/health
 
-# Check Fluent Bit can reach OpenSearch
-docker exec fluent-bit wget -qO- http://opensearch:9200/
+# Fluent Bit ships to the NodePort (fluent-bit.conf: Host 192.168.1.179, Port 30162);
+# the image is distroless, so test the path from another container instead:
+docker exec nginx curl -s -o /dev/null -w "%{http_code}\n" http://192.168.1.179:30162/
+
+# "Too many open files" (tail_fs_inotify.c errno=24) at start means the host ran
+# out of inotify instances: see infrastructure/sysctl/README.md.
 ```
 
 ### Missing Container Names

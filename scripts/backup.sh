@@ -350,6 +350,12 @@ K3S_VOLUMES=(
     "deptrack/deptrack-data"         # Dependency-Track KEK keyset (decrypts the secrets in its DB)
     "knowledge/knowledge-data"       # Knowledge app.sqlite (users, grants, API keys, layouts); index.sqlite regenerable
     "homelab-mcp/homelab-mcp-data"   # homelab-mcp OAuth proxy store (clients, refresh tokens; JSON files)
+    # Observability (phase 6, 2026-12-07), mirrored live as the Compose volumes were:
+    "prometheus/prometheus-data"     # 30-day TSDB
+    "grafana/grafana-data"           # grafana.db (users, alert state, silences, annotations)
+    # Not here, as before the move: opensearch/opensearch-data (90 days of logs;
+    # monitors, template, pipeline and ISM policy are in the repo). Uptime Kuma's
+    # PVC joins when Kuma moves (scripts/k8s-move-uptime-kuma.sh).
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."
@@ -389,6 +395,8 @@ backup_docker_volumes() {
     # List of important volumes to backup (arguments, if given, replace it:
     # used by --only ai-context for the homelab-mcp volume)
     local volumes=(
+        # Grafana and Prometheus run in k3s since 2026-12-07 (live data:
+        # backup_k3s_volumes); these are the rollback copies as of the cutover.
         "83rr-poweredge_grafana_data"
         "83rr-poweredge_prometheus_data"
         "83rr-poweredge_minecraft_data_local"   # the live world: docker-compose.override.yml mounts minecraft_data_local
