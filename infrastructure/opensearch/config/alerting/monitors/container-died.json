@@ -62,7 +62,12 @@
                       "house-transcriber",
                       "deptrack-apiserver",
                       "deptrack-frontend",
-                      "deptrack-db"
+                      "deptrack-db",
+                      "basic-memory",
+                      "obsidian-sync-notes",
+                      "obsidian-sync-raw",
+                      "knowledge",
+                      "homelab-mcp"
                     ]
                   }
                 },
