@@ -1669,50 +1669,10 @@ services:
     networks:
       - infrastructure
 
-  # ═════════════════════════════════════════════════════════════════════════════
-  # Watchtower (Automatic Container Updates)
-  # Monitors ghcr.io images and auto-deploys when new versions are pushed
-  # ═════════════════════════════════════════════════════════════════════════════
-  watchtower:
-    # containrrr/watchtower is abandoned and too old for the Docker 29 API
-    # (min API 1.40); migrated to the maintained nicholas-fedor fork 2026-08-05.
-    # Pinned 2026-11-01 (was :latest = 1.20.3). The fork tags images without
-    # the "v" its GitHub releases use. 1.23.2 checks notification URLs at
-    # startup; logger:// below is valid.
-    # 1.24.3 (2026-12-05, was 1.23.2): 1.24.0 sends the registry token only to
-    # same-origin manifest redirects and rejects bearer challenges redirected
-    # from https to http (the ghcr.io pulls below); it also validates
-    # notification URLs more strictly (shoutrrr 0.23), so check the first
-    # startup log for a rejected URL. 1.24.3 fixes Compose-recreated container
-    # rebinding and rolling-restart ordering.
-    image: ghcr.io/nicholas-fedor/watchtower:1.24.3@sha256:849df619799241d19611336404e47d6a1c38373b1da5210aaaa1c3abd70d4187
-    container_name: watchtower
-    restart: unless-stopped
-    logging: *default-logging
-    security_opt: *no-new-privs
-    environment:
-      - WATCHTOWER_CLEANUP=true
-      - WATCHTOWER_POLL_INTERVAL=300
-      - WATCHTOWER_LABEL_ENABLE=true
-      # Rolling restart disabled: the nicholas-fedor fork rejects it when a
-      # dependency chain exists (tallied-scheduler -> tallied-db). Without it,
-      # watchtower honors depends_on ordering when recreating containers.
-      - WATCHTOWER_ROLLING_RESTART=false
-      - WATCHTOWER_INCLUDE_RESTARTING=true
-      - WATCHTOWER_NOTIFICATIONS=shoutrrr
-      # Space-separated: logger:// feeds the OpenSearch monitor
-      # watchtower-update-failure (the loud one); ntfy:// sends each update
-      # session's report (updates and failures) to topic homelab at priority
-      # low (silent), to ntfy's k3s NodePort on the host with the write-only
-      # token (empty user + token as password, which ntfy accepts).
-      - WATCHTOWER_NOTIFICATION_URL=logger:// ntfy://:${NTFY_PUBLISH_TOKEN:?set NTFY_PUBLISH_TOKEN in .env}@192.168.1.179:30105/homelab?scheme=http&priority=low&tags=whale
-      - WATCHTOWER_NOTIFICATIONS_HOSTNAME=83rr-poweredge
-      - WATCHTOWER_LIFECYCLE_HOOKS=false
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /home/mcheli/.docker/config.json:/config.json:ro
-    networks:
-      - infrastructure
+  # Watchtower retired 2026-12-07 (k3s move phase 8): every ghcr.io/mcheli/* app
+  # runs in k3s, where Argo CD Image Updater deploys new images (MCheli/homelab-k8s
+  # argocd/applications/*.yaml). Its alert monitor is in
+  # infrastructure/opensearch/config/alerting/retired/.
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Networks
