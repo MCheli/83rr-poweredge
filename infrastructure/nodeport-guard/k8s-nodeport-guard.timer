@@ -1,0 +1,12 @@
+# Installed by infrastructure/nodeport-guard/install.sh (83rr-poweredge).
+# At boot, then every minute: picks up nginx's new addresses after a recreate.
+[Unit]
+Description=Refresh the k8s NodePort guard (nginx addresses)
+
+[Timer]
+OnBootSec=30s
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
