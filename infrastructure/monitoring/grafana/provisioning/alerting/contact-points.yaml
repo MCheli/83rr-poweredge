@@ -1,6 +1,6 @@
 # Grafana unified alerting -> ntfy (topic homelab), docs/OBSERVABILITY.md#alerting.
-# Posted over the compose "infrastructure" network to the ntfy container with
-# the write-only "alerts" user's token (NTFY_PUBLISH_TOKEN in .env, passed to
+# Posted to ntfy in k3s through its NodePort on the host (192.168.1.179:30105,
+# since 2026-12-07; no internet hop) with the write-only "alerts" user's token (NTFY_PUBLISH_TOKEN in .env, passed to
 # the grafana container by docker-compose.yml; Grafana expands $VARS here).
 # template=grafana is ntfy's built-in template for Grafana's webhook JSON
 # (title + message). The priority is fixed per contact point:
@@ -16,7 +16,7 @@ contactPoints:
         type: webhook
         disableResolveMessage: false
         settings:
-          url: http://ntfy/homelab?template=grafana&priority=4&tags=rotating_light,grafana
+          url: http://192.168.1.179:30105/homelab?template=grafana&priority=4&tags=rotating_light,grafana
           httpMethod: POST
           authorization_scheme: Bearer
           authorization_credentials: $NTFY_PUBLISH_TOKEN
@@ -28,7 +28,7 @@ contactPoints:
         type: webhook
         disableResolveMessage: false
         settings:
-          url: http://ntfy/homelab?template=grafana&priority=2&tags=grafana
+          url: http://192.168.1.179:30105/homelab?template=grafana&priority=2&tags=grafana
           httpMethod: POST
           authorization_scheme: Bearer
           authorization_credentials: $NTFY_PUBLISH_TOKEN

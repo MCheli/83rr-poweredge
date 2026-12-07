@@ -2,7 +2,8 @@
 """Point OpenSearch alerting at the self-hosted ntfy (replaced SendGrid on 2026-10-31).
 
 - Creates or updates the notification channel `ntfy-homelab`: a webhook to
-  http://ntfy/ on the infrastructure network, authorised with the write-only
+  ntfy's k3s NodePort on the host (http://192.168.1.179:30105/ since
+  2026-12-07; was http://ntfy/ on the infrastructure network), authorised with the write-only
   token in .env (NTFY_PUBLISH_TOKEN).
 - Rewrites every monitor action that still sends SendGrid mail JSON into an
   ntfy JSON publish (topic "homelab"), in the live monitors and in
@@ -24,6 +25,7 @@ import sys
 
 CHANNEL_ID = "ntfy-homelab"
 TOPIC = "homelab"
+NTFY_URL = "http://192.168.1.179:30105/"  # ntfy in k3s (MCheli/homelab-k8s apps/ntfy)
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIORITY = {"1": 5, "2": 4, "3": 3, "4": 2, "5": 1}
 
@@ -49,7 +51,7 @@ def ensure_channel(dry_run):
     config = {"name": "ntfy-homelab",
               "description": "Homelab alerts -> self-hosted ntfy, topic homelab (write-only token)",
               "config_type": "webhook", "is_enabled": True,
-              "webhook": {"url": "http://ntfy/", "method": "POST",
+              "webhook": {"url": NTFY_URL, "method": "POST",
                           "header_params": {"Authorization": f"Bearer {publish_token()}",
                                             "Content-Type": "application/json"}}}
     exists = os_api("GET", f"/_plugins/_notifications/configs/{CHANNEL_ID}").get("config_list")

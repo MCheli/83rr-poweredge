@@ -157,7 +157,7 @@ def main() -> int:
     print("login: ok")
 
     # Alerts go to the self-hosted ntfy (replaced SendGrid on 2026-10-31, which
-    # had run out of credits). Kuma reaches it over the docker network and
+    # had run out of credits). Kuma reaches it through its k3s NodePort and
     # authenticates with the write-only "alerts" user's token.
     existing = {n["name"]: n for n in api.get_notifications()}
     sg_name = "ntfy → homelab"
@@ -166,7 +166,7 @@ def main() -> int:
         "name": sg_name,
         "isDefault": True,
         "applyExisting": True,
-        "ntfyserverurl": "http://ntfy",
+        "ntfyserverurl": "http://192.168.1.179:30105",  # ntfy in k3s (NodePort) since 2026-12-07
         "ntfytopic": "homelab",
         "ntfyPriority": 4,
         "ntfyAuthenticationMethod": "accessToken",

@@ -11,7 +11,8 @@ const run = (sql, p = []) => new Promise((ok, no) => db.run(sql, p, function (e)
 async function wire(token) {
     const config = {
         name: NAME, type: "ntfy", isDefault: true, applyExisting: false,
-        ntfyserverurl: "http://ntfy", ntfytopic: "homelab", ntfyPriority: 4,
+        // ntfy in k3s since 2026-12-07: its NodePort on the host.
+        ntfyserverurl: "http://192.168.1.179:30105", ntfytopic: "homelab", ntfyPriority: 4,
         ntfyAuthenticationMethod: "accessToken", ntfyaccesstoken: token,
     };
     let [row] = await q("SELECT id FROM notification WHERE name = ?", [NAME]);
