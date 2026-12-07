@@ -230,8 +230,10 @@ tallied_rehearse() {
 }
 
 # ------------------------------------------------------------ lockout proof
-# A Docker network on TEST-NET-1 (RFC 5737) without masquerading: its
-# container reaches the host's NodePort 30243 like an outside client would
+# A Docker network on TEST-NET-1 (RFC 5737) in routed gateway mode (no
+# masquerading; Docker 28+'s default nat mode also drops, in the raw table,
+# replies that reach a container address from another interface such as
+# cni0): its container reaches the host's NodePort 30243 like an outside client would
 # (PREROUTING, mangle then kube-proxy's DNAT, externalTrafficPolicy Local), so
 # Postgres sees 192.0.2.10. The pg/fail2ban monitors ignore 192.0.2.0/24, so
 # the proof pages nobody; the alert path is shown by running fail2ban-bans
@@ -243,7 +245,7 @@ f2b_proof() {
     sudo iptables -w -t mangle -C PREROUTING -p tcp -m multiport --dports 5432,30243 -j "f2b-$jail" 2>/dev/null \
         || die "the ban is not in mangle PREROUTING yet (sudo infrastructure/fail2ban/install.sh)"
     docker network inspect f2b-scratch >/dev/null 2>&1 || docker network create --subnet 192.0.2.0/24 \
-        -o com.docker.network.bridge.enable_ip_masquerade=false f2b-scratch >/dev/null
+        -o com.docker.network.bridge.gateway_mode_ipv4=routed f2b-scratch >/dev/null
     log "  attempts from $F2B_IP to $NODE:30243 (k3s tallied-db), one per second:"
     out=$(docker run --rm --name zz-scratch-f2b --network f2b-scratch --ip "$F2B_IP" \
         --entrypoint sh postgres:16.16-alpine -c '
@@ -251,17 +253,21 @@ f2b_proof() {
         for i in $(seq 1 40); do
             r=$(PGPASSWORD=wrong-$i psql "host='"$NODE"' port=30243 user=f2bscratch dbname=tallied sslmode=require connect_timeout=4" -c "select 1" 2>&1 | head -1)
             echo "$i $r"
-            case "$r" in *timeout*) t=$((${t:-0}+1)); [ $t -ge 3 ] && break;; esac
+            case "$r" in
+                *"authentication failed"*) f=$((${f:-0}+1));;
+                *timeout*) [ "${f:-0}" -ge 1 ] && t=$((${t:-0}+1)); [ "${t:-0}" -ge 3 ] && break;;
+            esac
             sleep 1
         done')
     echo "$out" | sed 's/^/    /'
+    echo "$out" | grep -q "authentication failed" || { f2b_cleanup; die "Postgres never answered from $F2B_IP (path problem, not a ban)"; }
     sleep 2
     sudo fail2ban-client status "$jail" | sed 's/^/    /'
     sudo iptables -w -t mangle -S "f2b-$jail" | sed 's/^/    /'
     n=$(sudo grep -c "host=$F2B_IP " /var/log/pg-auth/tallied-db.log)
     log "  /var/log/pg-auth/tallied-db.log: $n lines for $F2B_IP, e.g.:"
     sudo grep "host=$F2B_IP " /var/log/pg-auth/tallied-db.log | head -2 | sed 's/^/    /'
-    echo "$out" | grep -q timeout || { f2b_cleanup; die "never locked out"; }
+    echo "$out" | sed -n '/authentication failed/,$p' | grep -q timeout || { f2b_cleanup; die "never locked out"; }
     sudo fail2ban-client status "$jail" | grep -q "$F2B_IP" || { f2b_cleanup; die "not in the jail's ban list"; }
     log "  locked out: the k3s Postgres stopped answering $F2B_IP after the ban"
     sleep 20   # Fluent Bit flush + ingest
