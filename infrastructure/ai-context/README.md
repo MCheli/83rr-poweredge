@@ -45,14 +45,44 @@ the repo checkout. This directory only holds the generic service definitions;
 | `/data/ai-context/bin/` | copies of the scripts that cron runs |
 | `/data/ai-context/logs/` | cron logs |
 
-## Services (`docker-compose.yml` here, standalone)
+## Services (k3s since 2026-12-07; `docker-compose.yml` here is the rollback)
+
+basic-memory and both Obsidian Sync clients run in k3s (MCheli/homelab-k8s
+`apps/basic-memory`, NodePort 30140, and `apps/obsidian-sync`, namespaces
+`obsidian-sync-notes` / `obsidian-sync-raw`), mounting the same host folders
+with `hostPath`; nothing was copied. Each is a single writer (`Recreate`; the
+Argo CD Applications ignore `replicas`, so a `kubectl scale` sticks). Details,
+NetworkPolicy and the cutover log: homelab-k8s `docs/runbook.md` "AI Context
+notes stack".
+
+```bash
+make k8s-status                                   # Deployments incl. basic-memory, obsidian-sync-*
+make k8s-logs a=basic-memory                      # or a=obsidian-sync-notes / obsidian-sync-raw
+make k8s-restart a=basic-memory
+ssh 83rr-poweredge 'kubectl -n basic-memory exec deploy/basic-memory -- basic-memory status'
+```
+
+The compose file keeps all three services under profile `legacy-k8s-moved`
+(never alongside their pods). It is still where the one-off Obsidian setup
+commands run (below; they write the login into the host folder the pods
+mount) and where the obsidian-headless image is built (then imported into
+k3s: homelab-k8s `docs/runbook.md` "Locally built images").
+
+### Roll-back to Compose
 
 ```bash
 cd ~/83rr-poweredge
-cp infrastructure/ai-context/.env.example infrastructure/ai-context/.env   # once, adjust paths
-docker compose -f infrastructure/ai-context/docker-compose.yml up -d basic-memory
-docker compose -f infrastructure/ai-context/docker-compose.yml logs --tail 50 basic-memory
+make k8s-rollback a=basic-memory           # pod to 0, then the Compose container
+make k8s-rollback a=obsidian-sync-notes    # and obsidian-sync-raw
+# then point the clients back at http://basic-memory:8000:
+#   production.conf memory.ops backend, docker-compose.yml KNOWLEDGE_BASIC_MEMORY_URL /
+#   homelab-mcp NOTES_MCP_URL (only if those are back in Compose too; pods can't use the
+#   Docker name), and drop BM_URL from the recent-ai-changes cron line.
 ```
+
+The index as of the cutover is kept in
+`/data/ai-context/state/basic-memory.pre-k3s-2026-12-07/` (666 MB, taken with
+the container stopped); the live index is the same host folder either way.
 
 ### basic-memory (MCP, read-write on the real vault)
 
@@ -65,14 +95,17 @@ docker compose -f infrastructure/ai-context/docker-compose.yml logs --tail 50 ba
   For scripted calls without an MCP host there is `scripts/ai-context/bm.py`
   (standard-library MCP client; usage and the `bm_write`/`bm_edit` parameters
   in `scripts/ai-context/BM-CLIENT.md`).
-- Transport: streamable HTTP, path `/mcp`, no published port, **no auth of its
-  own**. Two ways in:
-  - homelab-mcp (`infrastructure/homelab-mcp`) over the Docker network
-    (`http://basic-memory:8000/mcp`): Google OAuth, email allowlist, a fixed
-    allow-list of 8 tools (6 read, write, edit), project pinned, no delete/move.
+- Transport: streamable HTTP, path `/mcp`, **no auth of its own**. NodePort
+  30140, but its NetworkPolicy refuses LAN devices that go straight to it
+  (only Docker, the node, and the knowledge/homelab-mcp namespaces). Ways in:
+  - homelab-mcp (`infrastructure/homelab-mcp`) in-cluster
+    (`http://basic-memory.basic-memory.svc.cluster.local:8000/mcp`): Google
+    OAuth, email allowlist, a fixed allow-list of 8 tools (6 read, write,
+    edit), project pinned, no delete/move. knowledge uses the same URL.
   - nginx vhost **https://memory.ops.markcheli.com/mcp**, `allow 192.168.1.161;
     deny all;` (the Mac mini only; it was the whole LAN while basic-memory was
     read-only).
+  - host cron (`recent-ai-changes.py`): `http://192.168.1.179:30140/mcp`.
 - `templates/` is in `.bmignore` (`state/basic-memory/config/.bmignore`, lines
   added 2026-11-23): never indexed, never rewritten, so the templates keep their
   placeholder front matter. homelab-mcp also refuses writes under it.
@@ -93,14 +126,15 @@ Quick checks (from the Mac mini):
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://memory.ops.markcheli.com/mcp   # 406/400 without MCP headers = alive; 403 from any other LAN host
-docker compose -f infrastructure/ai-context/docker-compose.yml exec basic-memory basic-memory status
+ssh 83rr-poweredge 'kubectl -n basic-memory exec deploy/basic-memory -- basic-memory status'
 ```
 
-### Obsidian Sync headless (one container per vault)
+### Obsidian Sync headless (one pod per vault)
 
 Built locally from `Dockerfile.obsidian-headless` (`obsidian-headless` npm
-package, open beta, Node 22). Compose profile `obsidian`, so a plain `up -d`
-never starts them before they are configured. State: login under
+package, open beta, Node 22) and imported into k3s; the pods run
+`ob sync --continuous`. The Compose services (profile `legacy-k8s-moved`) stay
+for the one-off setup below and for rollback. State: login under
 `state/obsidian-<vault>/`, sync settings in `<vault>/.obsidian/` (git-ignored).
 Bidirectional: what basic-memory or the transcriber writes goes to Mark's
 devices, and his edits come back into the vault (then git, basic-memory's
@@ -125,8 +159,8 @@ $C run --rm obsidian-sync-notes sync-setup  --vault "AI Context"     --path /vau
 $C run --rm obsidian-sync-notes sync-config --path /vault --mode bidirectional --conflict-strategy conflict --file-types image,audio,video,pdf,unsupported
 $C run --rm obsidian-sync-raw   sync-setup  --vault "AI Context Raw" --path /vault --device-name 83rr-poweredge
 $C run --rm obsidian-sync-raw   sync-config --path /vault --mode bidirectional --conflict-strategy conflict --file-types image,audio,video,pdf,unsupported
-# 4. long-running sync (restart: unless-stopped)
-$C --profile obsidian up -d
+# 4. long-running sync: the k3s pods (scale them to 0 while running setup commands here)
+ssh 83rr-poweredge 'kubectl -n obsidian-sync-notes logs deploy/obsidian-sync-notes --tail 5'
 $C run --rm obsidian-sync-notes sync-status --path /vault
 ```
 
@@ -289,7 +323,9 @@ Everything needed is still in place; nothing was deleted in Seafile.
    `AI_CONTEXT_NOTES_DIR`; point a copy dir at it or restore the old
    `AI_CONTEXT_INDEX_COPY_DIR` compose line from git), restore the `*/15 rsync
    -a --update --delete ... notes/ state/basic-memory-copy/` cron line,
-   `rm` the index (`state/basic-memory/config/memory.db*`), `up -d basic-memory`.
+   `rm` the index (`state/basic-memory/config/memory.db*`), `up -d basic-memory`
+   (since 2026-12-07 basic-memory runs in k3s: do this after "Roll-back to
+   Compose" above, or change the pod's notes hostPath in homelab-k8s instead).
 3. Cron: comment out the `seafile-backup-push.py` line, uncomment the
    `seafile-pull.py` line (its state and read-only token are still there).
 4. house-transcriber back to the Seafile API: `docs/house-transcriber.md`

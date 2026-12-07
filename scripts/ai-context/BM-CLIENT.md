@@ -32,7 +32,7 @@ message is printed first).
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `BM_URL` / `--url` | `https://memory.ops.markcheli.com/mcp` | LAN vhost, admits the Mac mini only. On the server itself use the container directly: `BM_URL=http://<basic-memory container ip>:8000/mcp` (`docker inspect basic-memory`), or `http://basic-memory:8000/mcp` from a container on the `83rr-poweredge_infrastructure` network. |
+| `BM_URL` / `--url` | `https://memory.ops.markcheli.com/mcp` | LAN vhost, admits the Mac mini only. On the server itself use the k3s NodePort, `BM_URL=http://192.168.1.179:30140/mcp` (basic-memory runs in k3s since 2026-12-07; from a pod: `http://basic-memory.basic-memory.svc.cluster.local:8000/mcp`). |
 | `BM_PROJECT` / `--project` | `main` | Added to every call whose tool takes a `project` argument (all note tools do). `--project ''` omits it. |
 | `BM_TRANSPORT` / `--transport` | `auto` | `urllib`, or `curl` (the request is made by the `curl` binary). `auto` tries urllib and falls back to curl when Python cannot open a socket, which is the case inside a Claude Code sandbox on the Mac mini: there `curl` reaches the LAN and Python does not. |
 | `BM_TIMEOUT` / `--timeout` | `120` | seconds per HTTP request |
