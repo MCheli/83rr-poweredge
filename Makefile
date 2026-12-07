@@ -18,7 +18,7 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 # (Deployments deptrack-apiserver and deptrack-frontend; Compose services
 # listed in K8S_COMPOSE_deptrack).
 K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack \
-            basic-memory obsidian-sync-notes obsidian-sync-raw knowledge
+            basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 # AI Context stack (phase 5b): single writers over the vaults, SQLite files or
 # the OAuth store, so their Argo CD Applications ignore replicas and a rollback
@@ -307,6 +307,7 @@ k8s-dump:
 # infrastructure/nginx/conf.d/production.conf names the old upstream.
 k8s-rollback:
 	$(need_app)
+	@if [ "$(a)" = homelab-mcp ]; then scripts/k8s-rollback-homelab-mcp.sh; exit $$?; fi
 	@if [ "$(a)" = house-transcriber ] && [ "$$($(KUBECTL) -n $(a) get deploy $(a) -o jsonpath='{.spec.replicas}')" != 0 ]; then \
 		echo "Scale house-transcriber to 0 in MCheli/homelab-k8s first: two instances would append every line twice."; exit 1; fi
 	$(if $(filter $(a),$(K8S_HAND_SCALED)),$(KUBECTL) -n $(a) scale deploy/$(a) --replicas=0 && $(KUBECTL) -n $(a) wait --for=delete pod -l app.kubernetes.io/name=$(a) --timeout=120s)

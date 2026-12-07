@@ -636,7 +636,7 @@ python3 scripts/ai-context/bm.py call bm_man '{"page": "bm_edit"}' --raw
 **Language:** Python 3 (standard library only; runs on the server from cron, imports `bm.py` from the same directory)
 
 **Description:**
-Opens basic-memory's SQLite index **read-only** (`file:…memory.db?mode=ro`), reads `accepted_project_note_change` (the table where basic-memory logs each write made through its tools: `accepted_at` in UTC, `operation`, `file_path`, `title`), keeps the last `--days` (7), joins the `entity` table for the current title, and groups by day in America/New_York, newest first. Repeated writes of one note on one day collapse into one line with a count (`- 21:49 · [[2021-01-12]] (updated, 5×)`; the ` ·` keeps basic-memory from minting a relation type "21:49" out of the line, it becomes a plain `links_to` edge); when a note's title is not its file name the link is `[[path|Title]]` so Obsidian resolves it; a `bm_move` (operation `moved`, `previous_file_path` set) reads `(moved from <old file name>)` and links the note's current title, so a renamed note is one line. At most `--max-lines` (300) entry lines; the note's own writes are skipped. The note is then written **through basic-memory** (`bm_write` with `overwrite`, using `bm.py`'s client), like every other AI write. `BM_URL` unset means the script asks `docker inspect basic-memory` for the container IP (how cron reaches it on the server); `--dry-run` prints the note instead.
+Opens basic-memory's SQLite index **read-only** (`file:…memory.db?mode=ro`), reads `accepted_project_note_change` (the table where basic-memory logs each write made through its tools: `accepted_at` in UTC, `operation`, `file_path`, `title`), keeps the last `--days` (7), joins the `entity` table for the current title, and groups by day in America/New_York, newest first. Repeated writes of one note on one day collapse into one line with a count (`- 21:49 · [[2021-01-12]] (updated, 5×)`; the ` ·` keeps basic-memory from minting a relation type "21:49" out of the line, it becomes a plain `links_to` edge); when a note's title is not its file name the link is `[[path|Title]]` so Obsidian resolves it; a `bm_move` (operation `moved`, `previous_file_path` set) reads `(moved from <old file name>)` and links the note's current title, so a renamed note is one line. At most `--max-lines` (300) entry lines; the note's own writes are skipped, and so are notes no longer in the vault (`--vault`, default `/data/ai-context/notes`; a removed note would be a dead link). The note is then written **through basic-memory** (`bm_write` with `overwrite`, using `bm.py`'s client), like every other AI write. The cron line sets `BM_URL=http://192.168.1.179:30140/mcp` (basic-memory's k3s NodePort since 2026-12-07); unset, the script asks `docker inspect basic-memory` for the Compose container's IP (the rollback); `--dry-run` prints the note instead.
 
 **Usage:**
 ```bash
@@ -800,6 +800,28 @@ scripts/offsite-backup.sh nightly        # what cron runs (log: logs/offsite-bac
 - Runs itself nightly once enabled; run `measure` after changing the selection, `restore-test` whenever you want proof the copy is readable
 
 **Referenced in:** docs/offsite-backup.md, docs/BACKUP_RESTORE.md, infrastructure/cron/
+
+---
+
+### 26. `k8s-rollback-homelab-mcp.sh` ⚠️ EMERGENCY
+**Purpose:** Move homelab-mcp (mcp.markcheli.com, the claude.ai connector) back from k3s to its Compose container in one command
+**Size:** 3KB
+**Language:** Bash (runs on the server as mcheli; uses kubectl, docker compose and sudo rsync)
+
+**Description:**
+homelab-mcp runs in k3s since 2026-12-07 (MCheli/homelab-k8s `apps/homelab-mcp`, NodePort 30142). The script scales the k3s Deployment to 0 and waits for the pod to go, copies the pod's OAuth store (PVC `homelab-mcp-data`) back into the Compose volume `83rr-poweredge_homelab_mcp_data` after saving the volume's own copy under `/data/k8s-move/` (refresh tokens rotate, so the cutover-time store would sign claude.ai out), starts the Compose service (profile `legacy-k8s-moved`) and waits for its healthcheck, points nginx back at `http://homelab-mcp:8000` (`nginx -t`, reload) and checks the public OAuth metadata. It leaves `production.conf` changed: commit the revert as a PR.
+
+**Usage:**
+```bash
+scripts/k8s-rollback-homelab-mcp.sh        # on the server
+make k8s-rollback a=homelab-mcp            # same
+```
+
+**When to Use:**
+- The connector fails in k3s and a fix isn't quick (claude.ai's bus_*, notes_*, imessage_*, alerts_recent all go through it)
+- It was the armed automatic rollback of the 2026-12-07 cutover
+
+**Referenced in:** docker-compose.yml (homelab-mcp), production.conf (mcp vhost), Makefile, infrastructure/homelab-mcp/README.md
 
 ---
 
