@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (new `ha-nws-wind-alert.py`: active NWS wind alerts for home → HA helpers for the inflatables wind hold, cron */5. k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
+**Last Updated:** December 7, 2026 (k3s phase 8: new `k8s-move-p8.sh`, `k8s-edge-conf.py`, `k8s-edge-parity.sh` for the edge nginx and Tallied moves. Earlier: new `ha-nws-wind-alert.py`: active NWS wind alerts for home → HA helpers for the inflatables wind hold, cron */5. k3s phase 6: Prometheus, Grafana, OpenSearch, Dashboards, node-exporter and daily-report in k3s, so every script that used `docker exec opensearch curl` (`backup.sh`, `offsite-backup.sh`, `renew-letsencrypt-certs.sh` heartbeats, `emit_security_telemetry.sh`, `logq.sh`, `opensearch_diagnostic.py`, `test_infrastructure.py`, `apply-monitors.py`, `wire-ntfy.py`) now curls OpenSearch's NodePort 30162 (`OPENSEARCH_URL` overrides); `emit_security_telemetry.sh` allowlists k3s's ports; `backup.sh` mirrors the Prometheus and Grafana PVCs; `setup_uptime_kuma.py` probes moved services at their NodePorts and makes ARK a push monitor fed by the new `kuma-push-ark.sh`; new `k8s-move-uptime-kuma.sh` (staged). Phase 5b: basic-memory, Obsidian Sync, knowledge and homelab-mcp in k3s; `backup.sh` copies basic-memory's index through kubectl exec and mirrors the knowledge/homelab-mcp PVCs; new `k8s-rollback-homelab-mcp.sh`; `recent-ai-changes.py` uses basic-memory's NodePort and skips removed notes; `test_infrastructure.py` checks the new apps. Earlier, phase 5a: ntfy and Dependency-Track in k3s, so `cron-notify.sh`, `sbom-scan.sh`, `ha-auto-update.py`, `alert-test.sh`, `deptrack-setup.sh` use their NodePorts; `backup.sh` mirrors k3s PVCs; `test_infrastructure.py` checks the new apps; `sbom-scan.sh` also scans k3s pods; `offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -924,6 +924,62 @@ venv/bin/python scripts/kuma-maintenance.py list
 ```
 
 **Referenced in:** k8s-move-p7.sh, MCheli/homelab-k8s docs/runbook.md
+
+---
+
+### 31. `k8s-move-p8.sh` 🏗️ DEPLOYMENT
+**Purpose:** Phase 8 of the k3s move: the edge nginx and Tallied (with its public Postgres) leave Compose, and their rollbacks
+**Size:** 18KB
+**Language:** Bash (on the server as mcheli; kubectl, docker, sudo for iptables/fail2ban/containerd)
+
+**Description:**
+Edge: `edge-image` builds `infrastructure/nginx/Dockerfile.edge` (no config or secret baked in) and imports it into k3s's containerd; `edge-secrets` makes the three TLS Secrets and the htpasswd Secret in namespace `edge` from the files the Docker nginx serves (sha256 compared); `edge-switch` checks the edge pod is Ready and its hostPort DNAT rules for 80/443 exist, runs the host checks through the staging NodePort, then `docker stop nginx` (Docker's DNAT runs before the hostPort chain, so the edge takes 80/443 in about a second), re-runs the checks on 443 and runs `docker start nginx` by itself on a failure; `edge-rollback` is that `docker start`. Tallied: `tallied-secrets` (namespace, `tallied-env` with the database host moved to `tallied-db-rw`, `tallied-db-owner`, `ghcr-pull`, the dump folder; every value compared with both containers), `tallied-rehearse` (a live dump plus roles restored inside `BEGIN … ROLLBACK` in the CNPG pod, exact row counts), `f2b-proof` (wrong passwords from a scratch Docker network on TEST-NET-1 without masquerading to the k3s Postgres's NodePort 30243: shows the log line, the ban in mangle PREROUTING, the lockout, the OpenSearch documents, and fail2ban-bans firing in a dry run without its TEST-NET exclusion; unbans and cleans up), `tallied-cutover` (scheduler stopped, `pg-cutover-restore.sh` from homelab-k8s, pods up, nginx, the host's 5432 to the k3s Service by externalIPs; rolls back by itself) and `tallied-rollback`. Copy homelab-k8s `scripts/pg-cutover-restore.sh` and `pg-rowcounts.sql` to `~/k8s-move-p8/homelab-k8s/scripts/` first (the server has no checkout of that private repo). Secret values are never printed. Runbook: MCheli/homelab-k8s docs/runbook.md "Edge" and docs/postgres.md "Tallied: public 5432".
+
+**Usage:**
+```bash
+scripts/k8s-move-p8.sh edge-secrets
+scripts/k8s-move-p8.sh edge-switch       # edge-rollback to undo
+scripts/k8s-move-p8.sh tallied-rehearse
+scripts/k8s-move-p8.sh f2b-proof
+scripts/k8s-move-p8.sh tallied-cutover   # tallied-rollback to undo
+```
+
+**Referenced in:** CLAUDE.md (Hybrid state), infrastructure/fail2ban/README.md
+
+---
+
+### 32. `k8s-edge-conf.py` 🏗️ DEPLOYMENT
+**Purpose:** Generate the k3s edge nginx's vhosts from `infrastructure/nginx/conf.d/production.conf`
+**Size:** 5KB
+**Language:** Python 3 (on the server: reads the k3s Services with kubectl)
+
+**Description:**
+Copies production.conf byte for byte except the backends: `192.168.1.179:<NodePort>` becomes the Service's in-cluster name (looked up by NodePort), the remaining Docker names become their k3s Services (Plex's hostNetwork 32400 stays), the resolver becomes kube-dns and the htpasswd path the Secret's. Fails if any backend is left that a pod can't reach. The output goes to MCheli/homelab-k8s `apps/edge/conf.d/production.conf` (PR there; the edge's reloader applies it without a restart). Once the Docker nginx is retired, that file is edited directly.
+
+**Usage:**
+```bash
+python3 scripts/k8s-edge-conf.py > /tmp/production.conf   # then copy into homelab-k8s apps/edge/conf.d/
+```
+
+**Referenced in:** k8s-move-p8.sh, MCheli/homelab-k8s apps/edge
+
+---
+
+### 33. `k8s-edge-parity.sh` 🚀 QUICK
+**Purpose:** Prove the edge nginx answers like the Docker nginx, request by request
+**Size:** 6KB
+**Language:** Bash + curl (run from a LAN machine, or on the server for the public hosts)
+
+**Description:**
+Sends the same requests (every `server_name` over https and http, `/health`, plus special paths: the Brotli-body 415, Plex's `/player` 403, the OAuth metadata, `/ambient`, `/notification/ping`, the catch-all 404, ...) to two doors of 192.168.1.179 (default 443/80 vs the edge's staging NodePorts 30241/30240) and compares status, the security and routing headers, and the body's sha256. Bodies of pages that render per request are listed separately. From the server the *.ops vhosts differ by construction (the NodePort sees the host as 10.42.0.1), so check those from the LAN.
+
+**Usage:**
+```bash
+scripts/k8s-edge-parity.sh                         # 443/80 vs 30241/30240
+scripts/k8s-edge-parity.sh 192.168.1.179 443 80 30241 30240
+```
+
+**Referenced in:** k8s-move-p8.sh, MCheli/homelab-k8s docs/runbook.md "Edge"
 
 ---
 

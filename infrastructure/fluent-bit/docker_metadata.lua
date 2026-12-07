@@ -141,6 +141,42 @@ function add_k8s_fields(tag, timestamp, record)
     return 1, timestamp, record
 end
 
+-- The Tallied production database in k3s (CloudNativePG tallied-db, phase 8).
+-- CNPG logs Postgres as JSON (csvlog fields under "record"), so this rebuilds
+-- the exact line the Compose tallied-db wrote with its log_line_prefix
+-- '%m [%p] host=%h user=%u db=%d ':
+--   2026-12-08 05:00:00.123 UTC [123] host=203.0.113.7 user=tld_x db=tallied FATAL:  password authentication failed for user "tld_x"
+-- and names it container_name "tallied-db", so the fail2ban jail
+-- (postgresql-tallied, via the pgauth rewrite below), the ingest pipeline
+-- (pg_auth_failure, pg_connection_authorized) and the pg-* monitors work
+-- unchanged. User and database names are the client's choice: JSON escapes
+-- their quotes, so a name can't fake a `"connection_from":"` field, and the
+-- host comes from that field only. Lines that aren't Postgres records (the
+-- instance manager's own) keep their text.
+local function json_field(s, key)
+    local v = string.match(s, '"' .. key .. '":"(.-[^\\])"') or string.match(s, '"' .. key .. '":""') and ""
+    return v
+end
+
+function cnpg_tallied_db(tag, timestamp, record)
+    record["container_name"] = "tallied-db"
+    local line = record["log"]
+    if type(line) ~= "string" or not string.find(line, '"logger":"postgres"', 1, true) then
+        return 1, timestamp, record
+    end
+    local rec = string.match(line, '"record":({.*})')
+    if not rec then return 1, timestamp, record end
+    local host = json_field(rec, "connection_from") or ""
+    host = string.gsub(host, ":%d+$", "")
+    if host == "" then host = "[local]" end
+    local msg = string.gsub(json_field(rec, "message") or "", '\\"', '"')
+    record["log"] = string.format("%s [%s] host=%s user=%s db=%s %s:  %s",
+        json_field(rec, "log_time") or "", json_field(rec, "process_id") or "",
+        host, json_field(rec, "user_name") or "", json_field(rec, "database_name") or "",
+        json_field(rec, "error_severity") or "LOG", msg)
+    return 1, timestamp, record
+end
+
 function add_container_name(tag, timestamp, record)
     -- Extract container ID from tag (docker.<container_id>)
     -- Only docker.<64-hex id> tags from the tail input; docker.events also

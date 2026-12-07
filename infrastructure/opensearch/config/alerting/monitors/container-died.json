@@ -81,7 +81,14 @@
                       "seafile",
                       "seafile-db",
                       "seafile-redis",
-                      "seafile-notification"
+                      "seafile-notification",
+                      "nginx",
+                      "nginx-exporter",
+                      "cadvisor",
+                      "fluent-bit",
+                      "tallied",
+                      "tallied-scheduler",
+                      "tallied-db"
                     ]
                   }
                 },

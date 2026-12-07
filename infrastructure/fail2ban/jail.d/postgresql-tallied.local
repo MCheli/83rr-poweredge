@@ -2,10 +2,12 @@
 # Installed as /etc/fail2ban/jail.d/postgresql-tallied.local by install.sh.
 # See infrastructure/fail2ban/README.md (thresholds and why).
 #
-# 5432 is a Docker-published port, so it never passes ufw's INPUT chain:
-# the ban goes into DOCKER-USER (Docker 29 on this host uses iptables-nft;
-# DOCKER-USER sits in front of Docker's own FORWARD rules). After DNAT the
-# destination port is the container port, also 5432.
+# The ban drops the address in mangle PREROUTING, before any DNAT
+# (action.d/iptables-mangle-prerouting.conf): it holds for the Compose
+# container (Docker's DNAT) and for the k3s tallied-db (kube-proxy's DNAT;
+# phase 8), whose forwarded packets never pass DOCKER-USER, where the ban sat
+# until 2026-12-08. 30243 is the k3s Service's LAN NodePort (the staging door
+# for the lockout proof, still reachable from the LAN after the cutover).
 
 [postgresql-tallied]
 enabled   = true
@@ -22,4 +24,4 @@ bantime.factor    = 1
 bantime.maxtime   = 1w
 # Loopback, every Docker network, Mark's LAN.
 ignoreip  = 127.0.0.0/8 ::1 192.168.1.0/24 172.16.0.0/12 10.0.0.0/8
-action    = iptables-multiport[name=postgresql-tallied, port="5432", protocol=tcp, chain=DOCKER-USER, blocktype=DROP]
+action    = iptables-mangle-prerouting[name=postgresql-tallied, port="5432,30243", protocol=tcp]

@@ -62,7 +62,14 @@
                   }
                 }
               ],
-              "minimum_should_match": 1
+              "minimum_should_match": 1,
+              "must_not": [
+                {
+                  "term": {
+                    "client_ip": "192.0.2.0/24"
+                  }
+                }
+              ]
             }
           },
           "aggs": {
