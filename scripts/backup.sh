@@ -233,65 +233,49 @@ backup_tallied_globals() {
     success "Tallied Postgres roles backed up: ${dump_file}.gz"
 }
 
-# Dump Tasks PostgreSQL database
-backup_tasks_db() {
-    log "Backing up Tasks database..."
-    local dump_file="${BACKUP_ROOT}/databases/tasks_${TIMESTAMP}.sql"
+# Dump an app database that may live in Compose or in k3s (CloudNativePG,
+# phase 4 of the k3s move: tasks, cookbook, energy-monitor since 2026-12-08).
+# Whichever copy is live is dumped: the Compose DB container when it is
+# running (also after a rollback), otherwise the CNPG instance pod
+# <app>-db-1 in namespace <app>, as its postgres superuser. Either way the
+# file is databases/<series>_<timestamp>.sql.gz, the series that
+# offsite-backup.sh and the restore drill read.
+#   backup_app_pg <label> <series> <compose db container> <namespace> <db> <owner>
+KUBECTL=(/usr/local/bin/kubectl --kubeconfig "${HOME}/.kube/config")
+backup_app_pg() {
+    local label="$1" series="$2" container="$3" ns="$4" db="$5" owner="$6"
+    log "Backing up ${label} database..."
+    local dump_file="${BACKUP_ROOT}/databases/${series}_${TIMESTAMP}.sql"
+    local src cmd
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]]; then
+        src="Compose ${container}"
+        cmd=(docker exec "$container" pg_dump -U "$owner" "$db")
+    elif "${KUBECTL[@]}" -n "$ns" get pod "${ns}-db-1" >/dev/null 2>&1; then
+        src="k3s ${ns}/${ns}-db-1"
+        cmd=("${KUBECTL[@]}" -n "$ns" exec "${ns}-db-1" -c postgres -- pg_dump -U postgres "$db")
+    else
+        error "${label} database: neither ${container} (Compose) nor ${ns}/${ns}-db-1 (k3s) is running"
+        return 1
+    fi
 
     if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would dump Tasks PostgreSQL to ${dump_file}"
+        echo "  Would dump ${label} PostgreSQL (${src}) to ${dump_file}"
         return
     fi
 
-    docker exec tasks-db pg_dump -U tasks tasks \
-        > "${dump_file}" 2>/dev/null || {
-        error "Failed to dump Tasks database"
+    "${cmd[@]}" > "${dump_file}" 2>/dev/null || {
+        error "Failed to dump ${label} database (${src})"
         return 1
     }
 
     gzip -f "${dump_file}"
-    success "Tasks database backed up: ${dump_file}.gz"
+    success "${label} database backed up from ${src}: ${dump_file}.gz"
 }
 
-# Dump Cookbook PostgreSQL database (recipes, lists, products; users' Anthropic keys are encrypted)
-backup_cookbook_db() {
-    log "Backing up Cookbook database..."
-    local dump_file="${BACKUP_ROOT}/databases/cookbook_${TIMESTAMP}.sql"
-
-    if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would dump Cookbook PostgreSQL to ${dump_file}"
-        return
-    fi
-
-    docker exec cookbook-db pg_dump -U cookbook cookbook \
-        > "${dump_file}" 2>/dev/null || {
-        error "Failed to dump Cookbook database"
-        return 1
-    }
-
-    gzip -f "${dump_file}"
-    success "Cookbook database backed up: ${dump_file}.gz"
-}
-
-# Dump Energy Monitor PostgreSQL database
-backup_energy_monitor_db() {
-    log "Backing up Energy Monitor database..."
-    local dump_file="${BACKUP_ROOT}/databases/energy_monitor_${TIMESTAMP}.sql"
-
-    if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would dump Energy Monitor PostgreSQL to ${dump_file}"
-        return
-    fi
-
-    docker exec energy-monitor-db pg_dump -U panel_tool panel_tool \
-        > "${dump_file}" 2>/dev/null || {
-        error "Failed to dump Energy Monitor database"
-        return 1
-    }
-
-    gzip -f "${dump_file}"
-    success "Energy Monitor database backed up: ${dump_file}.gz"
-}
+backup_tasks_db()          { backup_app_pg Tasks tasks tasks-db tasks tasks tasks; }
+# Recipes, lists, products; users' Anthropic keys are encrypted
+backup_cookbook_db()       { backup_app_pg Cookbook cookbook cookbook-db cookbook cookbook cookbook; }
+backup_energy_monitor_db() { backup_app_pg "Energy Monitor" energy_monitor energy-monitor-db energy-monitor panel_tool panel_tool; }
 
 # Dump Dependency-Track PostgreSQL database (all DT state: projects,
 # findings, audit decisions, alert rules, encrypted secrets). The KEK that
