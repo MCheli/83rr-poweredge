@@ -251,15 +251,12 @@ class InfrastructureHealthTest:
             'seafile-redis': {'status': 'running', 'health': None},
             'seafile-notification': {'status': 'running', 'health': None},
             'cadvisor': {'status': 'running', 'health': 'healthy'},
-            'tallied': {'status': 'running', 'health': 'healthy'},
-            'tallied-db': {'status': 'running', 'health': 'healthy'},
-            'tallied-scheduler': {'status': 'running', 'health': 'healthy'},
             'tasks': {'status': 'running', 'health': 'healthy'},
             'tasks-db': {'status': 'running', 'health': 'healthy'},
             'energy-monitor': {'status': 'running', 'health': 'healthy'},
             'energy-monitor-db': {'status': 'running', 'health': 'healthy'},
             'uptime-kuma': {'status': 'running', 'health': 'healthy'},
-            'watchtower': {'status': 'running', 'health': 'healthy'}
+            # Watchtower retired 2026-12-07 (Argo CD Image Updater in k3s).
         }
 
         # Apps in k3s (MCheli/homelab-k8s): namespace -> Deployment name(s)
@@ -292,6 +289,8 @@ class InfrastructureHealthTest:
             'minecraft': {'deployment': 'minecraft', 'cnpg': None},
             'asa': {'deployment': 'asa', 'cnpg': None},
             'plex': {'deployment': 'plex', 'cnpg': None},
+            # Phase 8 (2026-12-07): Tallied with its public Postgres.
+            'tallied': {'deployment': ['tallied', 'tallied-scheduler'], 'cnpg': 'tallied-db'},
         }
 
         self.results = []
