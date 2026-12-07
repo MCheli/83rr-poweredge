@@ -15,7 +15,7 @@ repo; this page is the map.
 | **node-exporter** | k3s DaemonSet | host metrics, plus textfile metrics written by cron scripts | homelab-k8s `apps/node-exporter` | none |
 | **cAdvisor / nginx-exporter** | Docker, published on `172.24.0.1:9180` / `:9113` | container and nginx metrics | `docker-compose.yml` | <https://cadvisor.ops.markcheli.com> |
 | **Grafana** | k3s, NodePort 30161 | 7 provisioned dashboards, 12 Prometheus alert rules | homelab-k8s `apps/grafana/` | <https://dashboard.ops.markcheli.com> |
-| **Uptime Kuma** | Docker (staged in k3s, moves after energy-monitor) | external up/down probes and the public status page | `scripts/setup_uptime_kuma.py` | <https://status.markcheli.com> |
+| **Uptime Kuma** | k3s since 2026-12-07 (`uptime-kuma`, NodePort 30164) | external up/down probes and the public status page | `scripts/setup_uptime_kuma.py` | <https://status.markcheli.com> |
 | **Dependency-Track** | k3s | CVEs in every running container's SBOM | `docs/dependency-track.md` | <https://deptrack.ops.markcheli.com> |
 | **ntfy** | k3s, NodePort 30105 | where every alert ends up (topic `homelab`) | homelab-k8s `apps/ntfy/server.yml` | <https://ntfy.markcheli.com> |
 

@@ -31,8 +31,9 @@ below are a hot copy of the data dirs and may not be crash-consistent.
 | Seafile (MariaDB) | `seafile_<ts>.sql.gz` | `seafile-db` (the k3s pod `seafile/seafile-db` once Seafile has moved: `kubectl exec ... mariadb-dump`; whichever side runs) | `mysqldump --all-databases` |
 | Tallied (PostgreSQL) | `tallied_<ts>.sql.gz` | `tallied-db` | `pg_dump tallied` |
 | Tallied roles (PostgreSQL) | `tallied_globals_<ts>.sql.gz` | `tallied-db` | `pg_dumpall --globals-only`: the `tld_*`, `tallied_app` and `tallied_sql_runner_*` roles with their password hashes, which `pg_dump` leaves out. Restore before the Tallied dump. The other Postgres containers hold only their owner role |
-| Tasks (PostgreSQL) | `tasks_<ts>.sql.gz` | `tasks-db` | `pg_dump tasks` |
-| Energy Monitor (PostgreSQL) | `energy_monitor_<ts>.sql.gz` | `energy-monitor-db` | `pg_dump panel_tool` |
+| Tasks (PostgreSQL) | `tasks_<ts>.sql.gz` | the k3s CNPG pod `tasks/tasks-db-1` since 2026-12-07 (`tasks-db` after a rollback; whichever runs) | `pg_dump tasks` |
+| Cookbook (PostgreSQL) | `cookbook_<ts>.sql.gz` | the k3s CNPG pod `cookbook/cookbook-db-1` since 2026-12-07 (`cookbook-db` after a rollback) | `pg_dump cookbook` |
+| Energy Monitor (PostgreSQL) | `energy_monitor_<ts>.sql.gz` | the k3s CNPG pod `energy-monitor/energy-monitor-db-1` since 2026-12-07 (`energy-monitor-db` after a rollback) | `pg_dump panel_tool` |
 | Dependency-Track (PostgreSQL) | `deptrack_<ts>.sql.gz` | `deptrack-db` | `pg_dump dtrack` (its data dir is not rsynced: the dump is authoritative and the mirrored NVD/OSV data makes the dir large). Skipped, not failed, while the `deptrack-db` container doesn't exist |
 
 The `cleanup_old_backups` step keeps the newest `DB_DUMPS_KEEP_PER_SERVICE` (14) compressed
@@ -360,13 +361,15 @@ gunzip -c /mnt/nas/83rr-backup/databases/tallied_globals_<ts>.sql.gz | \
 gunzip -c /mnt/nas/83rr-backup/databases/tallied_<ts>.sql.gz | \
   docker exec -i tallied-db psql -U tallied tallied
 
-# Tasks
+# Tasks, Cookbook, Energy Monitor: in k3s since 2026-12-07 (CloudNativePG).
+# Scale the app to 0 in MCheli/homelab-k8s first, restore into an empty
+# database as postgres (homelab-k8s docs/postgres.md "Backups"), then back to 1.
 gunzip -c /mnt/nas/83rr-backup/databases/tasks_<ts>.sql.gz | \
-  docker exec -i tasks-db psql -U tasks tasks
-
-# Energy Monitor
+  kubectl -n tasks exec -i tasks-db-1 -c postgres -- psql -U postgres -d tasks -v ON_ERROR_STOP=1
+gunzip -c /mnt/nas/83rr-backup/databases/cookbook_<ts>.sql.gz | \
+  kubectl -n cookbook exec -i cookbook-db-1 -c postgres -- psql -U postgres -d cookbook -v ON_ERROR_STOP=1
 gunzip -c /mnt/nas/83rr-backup/databases/energy_monitor_<ts>.sql.gz | \
-  docker exec -i energy-monitor-db psql -U panel_tool panel_tool
+  kubectl -n energy-monitor exec -i energy-monitor-db-1 -c postgres -- psql -U postgres -d panel_tool -v ON_ERROR_STOP=1
 
 # Dependency-Track: restore into an EMPTY database with the apiserver
 # stopped, restore the deptrack_data volume first, then start the apiserver
