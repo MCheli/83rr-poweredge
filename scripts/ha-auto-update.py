@@ -83,6 +83,8 @@ LOCAL_TZ = ZoneInfo("America/New_York")
 NTFY_TOPIC = "homelab"
 NTFY_PUBLIC = "https://ntfy.markcheli.com/"
 TASKS_PUBLIC = "https://tasks.markcheli.com"
+# Tasks in k3s (MCheli/homelab-k8s, NodePort; since 2026-12-08), straight from the host.
+TASKS_K3S = "http://192.168.1.179:30120"
 USER_AGENT = "ha-auto-update/1.0"
 SOURCE = "ha-auto-update"
 
@@ -370,7 +372,8 @@ class Notifier:
             log(f"HA_AUTO_UPDATE_TASKS_API_KEY not set; cannot file Tasks item \"{title}\"")
             return
         ip = container_ip("tasks")
-        bases = ([f"http://{ip}:8000"] if ip else []) + [TASKS_PUBLIC]
+        # The Compose container only answers after a rollback of the k3s move.
+        bases = ([f"http://{ip}:8000"] if ip else []) + [TASKS_K3S, TASKS_PUBLIC]
         hdr = {"X-API-Key": self.tasks_key, "Accept": "application/json",
                "User-Agent": USER_AGENT, "Content-Type": "application/json"}
         for base in bases:
