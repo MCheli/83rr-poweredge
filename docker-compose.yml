@@ -493,7 +493,13 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Monitoring: Grafana (Visualization Dashboards)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 with grafana.db (MCheli/homelab-k8s apps/grafana,
+  # NodePort 30161). Its provisioning (dashboards, alert rules, contact points)
+  # lives there now; infrastructure/monitoring/grafana/provisioning is the copy
+  # this rollback-only service would load (grafana_data is as of the cutover):
+  # make k8s-rollback a=grafana, then nginx dashboard.ops back to http://grafana:3000.
   grafana:
+    profiles: ["legacy-k8s-moved"]
     # 13.3.2 (2026-11-28, was 13.3.1): security patch (CVE-2026-107561,
     # CVE-2026-88960). Patch bump within 13.3, no new migration.
     # 13.3.1 (2026-11-14, was 13.3.0): Grafana's 10 Nov security release
