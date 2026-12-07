@@ -64,10 +64,6 @@ SAAS_MONITORS = [
 PUBLIC_MAXRETRIES = 2
 LAN_MAXRETRIES = 8
 
-# ARK is checked as a container state (UDP game port, no HTTP); the docker
-# host is the Kuma "Docker host" entry pointing at the local socket.
-ARK_DOCKER_HOST = "Local Docker"
-
 # LAN monitors probe the *backend* over the docker bridge so we bypass
 # nginx basic-auth and the LAN allowlist (Kuma is on the same network as
 # the targets). Reports "is the service running" semantics rather than
@@ -288,17 +284,23 @@ def main() -> int:
         # (2026-11-22). "A" is the library's own default for new monitors.
         "dns_resolve_type": "A",
     }
-    docker_hosts = {h["name"]: h["id"] for h in api.get_docker_hosts()}
-    if ARK_DOCKER_HOST in docker_hosts:
+    # ARK: a push monitor fed every minute by scripts/kuma-push-ark.sh on the
+    # host (container running + 7777/udp bound), since 2026-12-07. It was a
+    # Docker-container monitor, which needed docker.sock inside Kuma; GameDig's
+    # ASA protocol gets 403 from Epic, so it can't be used instead.
+    ark_token = env.get("KUMA_ARK_PUSH_TOKEN")
+    if ark_token:
         public_ids.append(upsert_raw("ARK Server", {
             **game_common,
-            "type": MonitorType.DOCKER,
+            "type": MonitorType.PUSH,
             "name": "ARK Server",
-            "docker_container": "asa",
-            "docker_host": docker_hosts[ARK_DOCKER_HOST],
+            "pushToken": ark_token,
+            # A push is expected every 60 s; down after 90 s without one (or
+            # at once when the script pushes status=down), then 2 retries.
+            "interval": 90,
         }, tag_ids["public"]))
     else:
-        print(f"  skipped ARK Server: no docker host named {ARK_DOCKER_HOST!r} in Kuma")
+        print("  skipped ARK Server: KUMA_ARK_PUSH_TOKEN not in .env")
     public_ids.append(upsert_raw("Minecraft Server", {
         **game_common,
         "type": MonitorType.GAMEDIG,
