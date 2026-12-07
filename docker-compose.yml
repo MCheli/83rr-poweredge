@@ -1002,14 +1002,17 @@ services:
   # (same OAuth client as Tasks/Cookbook: the redirect URI below must be on that client).
   # Explicit environment only (no env_file): the app sees its own secrets and nothing
   # else. Production refuses to start with default secrets or the dev login set.
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/knowledge, NodePort 30141,
+  # app.sqlite/index.sqlite on PVC knowledge-data, Argo CD Image Updater instead
+  # of Watchtower). Kept for rollback only: `make k8s-rollback a=knowledge`
+  # (scales the pod to 0 first), then the nginx backend back to http://knowledge:8000.
   knowledge:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/knowledge:latest
     container_name: knowledge
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     environment:
       - KNOWLEDGE_ENV=production
       - KNOWLEDGE_VAULT_PATH=/vault

@@ -26,9 +26,10 @@ to a plain links_to edge instead (300 relations of type "20:27" otherwise).
 At most --max-lines entry lines are written (default 300), newest first.
 
 Environment:
-    BM_URL        basic-memory MCP endpoint. Unset: resolved from the running
-                  `basic-memory` container (`docker inspect`) as http://<ip>:8000/mcp,
-                  which is how the cron job on the server reaches it.
+    BM_URL        basic-memory MCP endpoint. The server's cron line sets the k3s
+                  NodePort (http://192.168.1.179:30140/mcp, since 2026-12-07).
+                  Unset: resolved from a running `basic-memory` Compose container
+                  (`docker inspect`) as http://<ip>:8000/mcp (the rollback).
     BM_PROJECT    basic-memory project (default main); also selects the rows.
     BM_TIMEOUT    seconds per HTTP request (default 120)
 
@@ -53,6 +54,7 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB = "/data/ai-context/state/basic-memory/config/memory.db"
 DEFAULT_NOTE = "maps/Recently changed by AI.md"
+DEFAULT_VAULT = "/data/ai-context/notes"
 DEFAULT_TZ = "America/New_York"
 UTC = dt.timezone.utc
 
@@ -96,7 +98,11 @@ def parse_utc(value: str) -> dt.datetime:
     return ts.astimezone(UTC)
 
 
-def fetch_changes(db_path: str, project: str | None, days: int, skip_path: str) -> list[dict]:
+def fetch_changes(db_path: str, project: str | None, days: int, skip_path: str,
+                  vault: str | None = None) -> list[dict]:
+    """Change-log rows of the last `days` days, newest first. With `vault`, rows
+    for notes no longer in the vault (removed on disk) are dropped: their link
+    would be dead."""
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     try:
@@ -122,6 +128,8 @@ def fetch_changes(db_path: str, project: str | None, days: int, skip_path: str) 
         rows = []
         for r in con.execute(sql, params):
             if r["file_path"] == skip_path:
+                continue
+            if vault and not (Path(vault) / r["file_path"]).is_file():
                 continue
             operation = r["operation"] or "changed"
             if operation == "moved" and r["previous_file_path"]:
@@ -245,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--db", default=DEFAULT_DB, help="basic-memory SQLite database (opened read-only)")
     p.add_argument("--days", type=int, default=7, help="window in days (default 7)")
     p.add_argument("--note-path", default=DEFAULT_NOTE, help="vault path of the note to write")
+    p.add_argument("--vault", default=DEFAULT_VAULT,
+                   help="notes vault root; changes to notes no longer there are left out ('' to keep all)")
     p.add_argument("--max-lines", type=int, default=300, help="cap on entry lines (default 300)")
     p.add_argument("--tz", default=DEFAULT_TZ, help="time zone for grouping (default America/New_York)")
     p.add_argument("--bm", default=str(HERE / "bm.py"), help="path to bm.py (default: next to this script)")
@@ -256,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
 
     tz = ZoneInfo(args.tz)
     now = dt.datetime.now(UTC)
-    rows = fetch_changes(args.db, project, args.days, args.note_path)
+    rows = fetch_changes(args.db, project, args.days, args.note_path, args.vault or None)
     content, written, total = build_note(rows, tz, args.days, args.max_lines, now)
     if args.dry_run:
         sys.stdout.write(content)

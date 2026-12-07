@@ -348,6 +348,7 @@ backup_k3s_pg_dumps() {
 K3S_VOLUMES=(
     "ntfy/ntfy-data"                 # ntfy users, access rules, tokens (user.db), message cache
     "deptrack/deptrack-data"         # Dependency-Track KEK keyset (decrypts the secrets in its DB)
+    "knowledge/knowledge-data"       # Knowledge app.sqlite (users, grants, API keys, layouts); index.sqlite regenerable
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."
@@ -394,7 +395,7 @@ backup_docker_volumes() {
         "83rr-poweredge_tallied_db_data"
         "83rr-poweredge_tasks_db_data"
         "83rr-poweredge_cookbook_db_data"
-        "83rr-poweredge_knowledge_data"         # Knowledge app.sqlite (users, grants, API keys, layouts); index.sqlite is regenerable from the vault
+        "83rr-poweredge_knowledge_data"         # Knowledge rollback copy as of its 2026-12-07 k3s cutover (live: knowledge/knowledge-data)
         "83rr-poweredge_energy_monitor_db_data"
         "83rr-poweredge_energy_monitor_data"
         "83rr-poweredge_asa_server_files"
