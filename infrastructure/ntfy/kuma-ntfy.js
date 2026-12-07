@@ -1,4 +1,5 @@
-// Runs inside the uptime-kuma container (cwd /app). Token arrives on stdin.
+// Runs inside the uptime-kuma container or, since 2026-12-08, its k3s pod (cwd /app; the pod
+// can't write /app, so the file sits in /tmp with NODE_PATH=/app/node_modules). Token arrives on stdin.
 //   node kuma-ntfy.js wire   -> add/update the "ntfy → homelab" notification, link it to every
 //                               monitor the SendGrid notification is linked to, make it the default
 //   node kuma-ntfy.js test   -> send a test through Kuma's own ntfy provider with the stored config
@@ -38,7 +39,8 @@ async function wire(token) {
 async function test() {
     const [row] = await q("SELECT config FROM notification WHERE name = ?", [NAME]);
     if (!row) throw new Error("not wired yet");
-    const Ntfy = require("./server/notification-providers/ntfy");
+    // Kuma's own provider, from the working directory (not from this file's folder).
+    const Ntfy = require(require("path").join(process.cwd(), "server/notification-providers/ntfy"));
     const res = await new Ntfy().send(JSON.parse(row.config),
         `[homelab] Uptime Kuma alert test, ${new Date().toISOString()}. No action needed.`);
     console.log("test sent:", res);
