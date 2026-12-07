@@ -21,12 +21,14 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack \
             basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp \
             prometheus node-exporter grafana opensearch opensearch-dashboards daily-report \
-            openclaw minecraft asa plex \
+            openclaw minecraft asa plex seafile \
             tasks cookbook energy-monitor uptime-kuma
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
+# Seafile's namespace holds four Deployments named like these Compose services.
+K8S_COMPOSE_seafile := seafile-db seafile-redis seafile seafile-notification
 # Phase 7 (media, games, Seafile): rollback through scripts/k8s-move-p7.sh,
 # which also scales the pod to 0 first and points nginx back.
-K8S_P7 := openclaw minecraft asa plex
+K8S_P7 := openclaw minecraft asa plex seafile
 # Compose databases of apps whose data moved to CloudNativePG (phase 4); the
 # app's rollback starts its DB through depends_on.
 K8S_COMPOSE_DBS := tasks-db cookbook-db energy-monitor-db
@@ -38,10 +40,10 @@ K8S_HAND_SCALED := basic-memory obsidian-sync-notes obsidian-sync-raw knowledge 
 # Those that live in the standalone ai-context compose file.
 K8S_AI_CONTEXT := basic-memory obsidian-sync-notes obsidian-sync-raw
 DC_AI := docker compose -f infrastructure/ai-context/docker-compose.yml
-K8S_COMPOSE_SERVICES := $(filter-out deptrack,$(K8S_APPS)) $(K8S_COMPOSE_deptrack) $(K8S_COMPOSE_DBS)
+K8S_COMPOSE_SERVICES := $(filter-out deptrack seafile,$(K8S_APPS)) $(K8S_COMPOSE_deptrack) $(K8S_COMPOSE_seafile) $(K8S_COMPOSE_DBS)
 KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
 # The k3s app (namespace) a Compose service belongs to.
-k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(1))
+k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(if $(filter $(1),$(K8S_COMPOSE_seafile)),seafile,$(1)))
 
 define refuse_k8s
 	@if [ -n "$(filter $(s),$(K8S_COMPOSE_SERVICES))" ]; then \

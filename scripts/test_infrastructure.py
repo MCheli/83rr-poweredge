@@ -240,15 +240,11 @@ class InfrastructureHealthTest:
             # house-transcriber, Dependency-Track, the AI Context stack
             # (basic-memory, Obsidian Sync, knowledge, homelab-mcp), the
             # observability stack (Prometheus, node-exporter, Grafana, OpenSearch
-            # + Dashboards) with daily-report, (phase 7) OpenClaw,
-            # Minecraft, ARK and Plex, and (phase 4) tasks, cookbook and
+            # + Dashboards) with daily-report, (phase 7) OpenClaw, Minecraft,
+            # ARK, Plex and Seafile, and (phase 4) tasks, cookbook and
             # energy-monitor with their databases: see expected_k3s below; their
             # URLs above still cover them. cAdvisor, the NGINX exporter and Fluent
             # Bit stay in Docker (they read Docker itself).
-            'seafile': {'status': 'running', 'health': 'healthy'},
-            'seafile-db': {'status': 'running', 'health': None},
-            'seafile-redis': {'status': 'running', 'health': None},
-            'seafile-notification': {'status': 'running', 'health': None},
             'cadvisor': {'status': 'running', 'health': 'healthy'},
             # Watchtower retired 2026-12-07 (Argo CD Image Updater in k3s).
         }
@@ -278,11 +274,12 @@ class InfrastructureHealthTest:
             'opensearch': {'deployment': 'opensearch', 'cnpg': None},
             'opensearch-dashboards': {'deployment': 'opensearch-dashboards', 'cnpg': None},
             'daily-report': {'deployment': 'daily-report', 'cnpg': None},
-            # Media and games (phase 7, 2026-12-07); Seafile follows that night.
+            # Media, games and Seafile (phase 7, 2026-12-07/08).
             'openclaw': {'deployment': 'openclaw', 'cnpg': None},
             'minecraft': {'deployment': 'minecraft', 'cnpg': None},
             'asa': {'deployment': 'asa', 'cnpg': None},
             'plex': {'deployment': 'plex', 'cnpg': None},
+            'seafile': {'deployment': ['seafile', 'seafile-db', 'seafile-redis', 'seafile-notification'], 'cnpg': None},
             # Phase 8 (2026-12-07): Tallied with its public Postgres.
             'tallied': {'deployment': ['tallied', 'tallied-scheduler'], 'cnpg': 'tallied-db'},
             # Production apps with their databases (phase 4, 2026-12-08)

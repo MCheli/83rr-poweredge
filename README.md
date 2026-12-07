@@ -6,7 +6,7 @@ Homelab infrastructure on a Dell PowerEdge R630 (Ubuntu Server 24.04): NGINX rev
 
 The server runs two stacks side by side:
 
-- **Docker Compose** (this repo): the edge (NGINX on 80/443), the Docker-side collectors (cAdvisor, NGINX exporter, Fluent Bit), Seafile (moves the night of 2026-12-07) and the rest; everything else has moved (table below).
+- **Docker Compose** (this repo): the edge (NGINX on 80/443), the Docker-side collectors (cAdvisor, NGINX exporter, Fluent Bit) and the rest; everything else has moved (table below).
 - **k3s** (single node, data in `/data/k3s`, Traefik and ServiceLB off) with **Argo CD** syncing the private GitOps repo `MCheli/homelab-k8s`. Apps moved so far:
 
 | App | Public URL | NodePort | Since |
@@ -35,6 +35,7 @@ The server runs two stacks side by side:
 | Cookbook + its Postgres (CloudNativePG) | https://cookbook.markcheli.com | 30121 | 2026-12-07 |
 | Energy monitor panel tool + its Postgres (CloudNativePG) | https://energy.ops.markcheli.com (LAN) | 30122 | 2026-12-07 |
 | Uptime Kuma (status page, uptime alerts) | https://status.markcheli.com | 30164 | 2026-12-07 |
+| Seafile + MariaDB + Redis + notification server (`/storage/seafile` stays in place) | https://files.markcheli.com | 30201, 30202 | 2026-12-07 |
 
 Still in Docker on purpose: cAdvisor, the NGINX exporter and Fluent Bit read the Docker daemon, the nginx container and host log files (cAdvisor and the exporter publish on the Docker gateway `172.24.0.1` for Prometheus). Uptime Kuma moved after energy-monitor, its last Docker-name monitor; its ARK check is a push monitor.
 
