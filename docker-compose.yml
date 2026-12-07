@@ -396,7 +396,11 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # Minecraft Server
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/minecraft: hostPort
+  # 25565, world on PVC minecraft-data). Kept for rollback only
+  # (minecraft_data_local is the world as of the cutover): make k8s-rollback a=minecraft.
   minecraft:
+    profiles: ["legacy-k8s-moved"]
     # java25 rebuild of 2026-11-11 (fresh Ubuntu base for the glibc fix in
     # USN-9065-1), pinned by digest (2026-11-14). It's newer than the last
     # release tag (2026.11.0-java25 @8d5080d8, built 2026-11-09, the rollback),
