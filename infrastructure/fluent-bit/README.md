@@ -160,6 +160,25 @@ container_name: flask-api AND log: *GET* OR log: *POST*
 | `./docker_metadata.lua` | `/fluent-bit/etc/docker_metadata.lua` | Lua script |
 | `/var/log/pg-auth` | `/pg-auth` | tallied-db auth failure lines for fail2ban (file output) |
 | `/var/log` | `/host-log:ro` | `/var/log/fail2ban.log` (tail input, `container_name: fail2ban`) |
+| `/var/log/containers`, `/var/log/pods` | same paths, `:ro` | k3s pod logs (symlinks in `containers/` point at absolute `/var/log/pods/...` paths) |
+
+### k3s pod logs (2026-12-07)
+
+Apps moved to k3s (MCheli/homelab-k8s) log through containerd, not Docker. A
+tail input reads `/var/log/containers/*.log` (CRI format, built-in `cri`
+multiline parser; kube-system left out) with tag
+`k8s.<namespace>.<pod>.<container>`, and `add_k8s_fields` in
+`docker_metadata.lua` sets:
+
+- `container_name`: the k8s container name. Moved apps keep their Compose
+  name as both namespace and container name (`flask-api`, `personal-website`),
+  so the ingest pipeline, dashboards and monitors match exactly as before.
+  Other pods get the namespace in front (`argocd-server`, `argocd-redis`).
+- `k8s_namespace`, `k8s_pod`, `k8s_container`, `stream`, `source: k8s`.
+
+Query: `source:k8s and k8s_namespace:flask-api`. Not covered for k8s pods:
+the `container-died` monitor (it reads Docker events; a pod restart is not
+one). Argo CD shows restarts, and the Kuma probes still go through nginx.
 
 ### tallied-db auth lines for fail2ban (2026-11-25)
 
@@ -168,7 +187,7 @@ A `rewrite_tag` filter copies every tallied-db record to tag
 grep keeps only the `FATAL:` auth failures (password failed, no pg_hba entry,
 pg_hba rejects), and a `file` output writes just the log text to
 `/var/log/pg-auth/tallied-db.log`, a path that survives a tallied-db recreate.
-The OpenSearch output uses `Match_Regex ^(docker|plex|seafile|f2b)\..*` so the
+The OpenSearch output uses `Match_Regex ^(docker|k8s|plex|seafile|f2b)\..*` so the
 copies don't get indexed twice. **A new input tag must be added to that
 regex** or its records won't reach OpenSearch. Jail and thresholds:
 `infrastructure/fail2ban/README.md`.
