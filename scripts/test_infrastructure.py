@@ -94,6 +94,11 @@ class InfrastructureHealthTest:
                 'expected_content': '"demo_mode":true',
                 'description': 'Cookbook public demo (read-only, made-up data)'
             },
+            'tallied-demo': {
+                'url': 'https://money-demo.markcheli.com/api/v1/health',
+                'expected_content': '"status":"ok"',
+                'description': 'Tallied public demo API health (read-only, made-up data)'
+            },
             'knowledge': {
                 # App UI is Google SSO; the unauthenticated health endpoint reports
                 # liveness and the index status.
@@ -183,6 +188,7 @@ class InfrastructureHealthTest:
             'tasks.markcheli.com',
             'tasks-demo.markcheli.com',
             'cookbook-demo.markcheli.com',
+            'money-demo.markcheli.com',
             'knowledge.markcheli.com',
             'status.markcheli.com',
             'minecraft.markcheli.com',
@@ -204,13 +210,12 @@ class InfrastructureHealthTest:
             'opensearch': {'status': 'running', 'health': 'healthy'},
             'opensearch-dashboards': {'status': 'running', 'health': 'healthy'},
             'fluent-bit': {'status': 'running', 'health': None},
-            # personal-website, flask-api and tasks-demo (+ its database) run in
-            # k3s since 2026-12-07 (MCheli/homelab-k8s); their public URLs above
-            # still cover them.
+            # personal-website, flask-api and the three demos (tasks-demo,
+            # cookbook-demo, tallied-demo, each with its CloudNativePG database)
+            # run in k3s since 2026-12-07 (MCheli/homelab-k8s): see
+            # expected_k3s below; their public URLs above still cover them.
             'cookbook': {'status': 'running', 'health': 'healthy'},
             'cookbook-db': {'status': 'running', 'health': 'healthy'},
-            'cookbook-demo': {'status': 'running', 'health': 'healthy'},
-            'cookbook-demo-db': {'status': 'running', 'health': 'healthy'},
             'minecraft': {'status': 'running', 'health': 'healthy'},
             'asa': {'status': 'running', 'health': None},
             'plex': {'status': 'running', 'health': 'healthy'},
@@ -233,6 +238,16 @@ class InfrastructureHealthTest:
             'uptime-kuma': {'status': 'running', 'health': 'healthy'},
             'openclaw': {'status': 'running', 'health': 'healthy'},
             'watchtower': {'status': 'running', 'health': 'healthy'}
+        }
+
+        # Apps in k3s (MCheli/homelab-k8s): namespace -> Deployment name (both
+        # the old Compose container_name) and its CloudNativePG cluster, if any.
+        self.expected_k3s = {
+            'personal-website': {'deployment': 'personal-website', 'cnpg': None},
+            'flask-api': {'deployment': 'flask-api', 'cnpg': None},
+            'tasks-demo': {'deployment': 'tasks-demo', 'cnpg': 'tasks-demo-db'},
+            'cookbook-demo': {'deployment': 'cookbook-demo', 'cnpg': 'cookbook-demo-db'},
+            'tallied-demo': {'deployment': 'tallied-demo', 'cnpg': 'tallied-demo-db'},
         }
 
         self.results = []
@@ -332,6 +347,48 @@ class InfrastructureHealthTest:
                     self.log_test(f"Container: {container}", "FAIL", f"Not running: {status}")
             else:
                 self.log_test(f"Container: {container}", "FAIL", "Container not found")
+
+    def test_k3s_workloads(self):
+        """Test the k3s apps: Deployments ready, CloudNativePG clusters healthy, Argo CD synced"""
+        print("\n☸️  Testing k3s Workloads")
+        print("=" * 50)
+
+        ok, out, err = self.run_command("kubectl get deployments,clusters.postgresql.cnpg.io -A -o json")
+        if not ok:
+            self.log_test("k3s", "FAIL", "kubectl failed (run on the server; KUBECONFIG=~/.kube/config)", err.strip()[:200])
+            return
+        items = json.loads(out).get('items', [])
+        deployments = {(i['metadata']['namespace'], i['metadata']['name']): i for i in items if i['kind'] == 'Deployment'}
+        clusters = {(i['metadata']['namespace'], i['metadata']['name']): i for i in items if i['kind'] == 'Cluster'}
+
+        for ns, want in self.expected_k3s.items():
+            d = deployments.get((ns, want['deployment']))
+            if d is None:
+                self.log_test(f"k3s: {ns}", "FAIL", "Deployment not found")
+            else:
+                ready = d.get('status', {}).get('readyReplicas', 0) or 0
+                desired = d.get('spec', {}).get('replicas', 1)
+                status = "PASS" if desired > 0 and ready >= desired else "FAIL"
+                self.log_test(f"k3s: {ns}", status, f"{ready}/{desired} ready")
+            if want['cnpg']:
+                c = clusters.get((ns, want['cnpg']))
+                phase = (c or {}).get('status', {}).get('phase', 'not found')
+                status = "PASS" if phase == 'Cluster in healthy state' else "FAIL"
+                self.log_test(f"k3s: {ns}/{want['cnpg']}", status, phase)
+
+        ok, out, err = self.run_command("kubectl -n argocd get applications.argoproj.io -o json")
+        if not ok:
+            self.log_test("Argo CD", "FAIL", "Could not list Applications", err.strip()[:200])
+            return
+        bad = [f"{a['metadata']['name']} ({a.get('status', {}).get('sync', {}).get('status')}/"
+               f"{a.get('status', {}).get('health', {}).get('status')})"
+               for a in json.loads(out).get('items', [])
+               if a.get('status', {}).get('sync', {}).get('status') != 'Synced'
+               or a.get('status', {}).get('health', {}).get('status') != 'Healthy']
+        if bad:
+            self.log_test("Argo CD", "FAIL", f"Not Synced/Healthy: {', '.join(bad)}")
+        else:
+            self.log_test("Argo CD", "PASS", "All Applications Synced and Healthy")
 
     def test_opensearch_functionality(self):
         """Test OpenSearch cluster health and log ingestion"""
@@ -582,6 +639,7 @@ class InfrastructureHealthTest:
         # Run all test categories
         self.test_dns_resolution()
         self.test_container_health()
+        self.test_k3s_workloads()
         self.test_opensearch_functionality()
         self.test_web_services()
         self.test_minecraft_connectivity()

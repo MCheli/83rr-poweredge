@@ -298,6 +298,60 @@ backup_deptrack_db() {
     success "Dependency-Track database backed up: ${dump_file}.gz"
 }
 
+# k3s databases (CloudNativePG, one cluster per app; MCheli/homelab-k8s
+# docs/postgres.md): each app's CronJob writes a nightly pg_dump at 01:30 UTC to
+# K3S_PG_DUMPS/<namespace>/<db>_<timestamp>.sql.gz and keeps 7. Mirrored to
+# latest/k3s-pg-dumps/ (the dated snapshots keep older nights). A namespace
+# whose newest dump is older than 26 h is a failure: that is how a failed dump
+# job alerts (missing heartbeat).
+K3S_PG_DUMPS="/data/k3s-pg-dumps"
+backup_k3s_pg_dumps() {
+    log "Backing up k3s Postgres dumps..."
+    local dest="${BACKUP_ROOT}/latest/k3s-pg-dumps" dir ns newest age_h stale=0
+
+    if [[ ! -d "${K3S_PG_DUMPS}" ]]; then
+        log "  ${K3S_PG_DUMPS} not found, skipping"
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        echo "  Would mirror ${K3S_PG_DUMPS}/ to ${dest}/"
+        return 0
+    fi
+
+    for dir in "${K3S_PG_DUMPS}"/*/; do
+        [[ -d "$dir" ]] || continue
+        ns=$(basename "$dir")
+        newest=$(find "$dir" -maxdepth 1 -type f -name '*.sql.gz' -printf '%T@\n' | sort -rn | head -n 1)
+        if [[ -z "$newest" ]]; then
+            # A namespace moved today has only its cutover dump until 01:30.
+            if [[ -n "$(find "$dir" -maxdepth 1 -type d -name 'cutover-*' -mmin -1560)" ]]; then
+                log "  ${ns}: no nightly dump yet (moved in the last 26 h)"
+                continue
+            fi
+            record_failure "k3s Postgres dump: ${ns} has no nightly dump"
+            stale=1
+            continue
+        fi
+        age_h=$(( ( $(date +%s) - ${newest%.*} ) / 3600 ))
+        if (( age_h >= 26 )); then
+            record_failure "k3s Postgres dump: ${ns} newest dump is ${age_h} h old (CronJob ${ns}-db-dump)"
+            stale=1
+        else
+            log "  ${ns}: newest dump ${age_h} h old"
+        fi
+    done
+
+    mkdir -p "${dest}"
+    local rc=0
+    safe_rsync rsync -aL --delete "${K3S_PG_DUMPS}/" "${dest}/" 2>&1 || rc=$?
+    if [[ $rc -ne 0 && $rc -ne 24 ]]; then
+        record_failure "k3s Postgres dumps mirror (rsync exit ${rc})"
+    elif [[ $stale -eq 0 ]]; then
+        success "k3s Postgres dumps mirrored: ${dest}"
+    fi
+    return 0
+}
+
 # Backup Docker volumes
 backup_docker_volumes() {
     log "Backing up Docker volumes..."
@@ -739,6 +793,7 @@ main() {
     backup_configs       || record_failure "Configuration files"
     backup_seafile_data  || record_failure "Seafile data"
     backup_ai_context
+    backup_k3s_pg_dumps
     backup_docker_volumes
 
     # Create daily snapshot
