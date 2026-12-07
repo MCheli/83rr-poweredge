@@ -73,8 +73,8 @@ ARK_DOCKER_HOST = "Local Docker"
 # the targets). Reports "is the service running" semantics rather than
 # "is it reachable through nginx", which is more useful for ops.
 LAN_MONITORS = [
-    ("Grafana", "http://grafana:3000/api/health"),
     # Moved to k3s: probed at their NodePorts, which answer Docker and pods.
+    ("Grafana", "http://192.168.1.179:30161/api/health"),
     ("Prometheus", "http://192.168.1.179:30160/-/healthy"),
     ("OpenSearch Dashboards", "http://opensearch-dashboards:5601/api/status"),
     ("OpenSearch API", "http://opensearch:9200/_cluster/health"),
