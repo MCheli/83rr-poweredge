@@ -123,7 +123,15 @@ end
 function add_k8s_fields(tag, timestamp, record)
     local ns, pod, container = string.match(tag, "^k8s%.([^.]+)%.([^.]+)%.(.+)$")
     if not ns then return 0, timestamp, record end
-    record["container_name"] = container
+    -- Moved apps use namespace = container name, so container_name stays the
+    -- Compose name. Anything else gets the namespace in front unless it is
+    -- already there (argocd "server" -> "argocd-server"), so generic names
+    -- like server/redis can't be mistaken for a Compose container.
+    if container == ns or string.sub(container, 1, #ns + 1) == ns .. "-" then
+        record["container_name"] = container
+    else
+        record["container_name"] = ns .. "-" .. container
+    end
     record["k8s_namespace"] = ns
     record["k8s_pod"] = pod
     record["k8s_container"] = container

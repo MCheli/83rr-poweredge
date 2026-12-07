@@ -207,14 +207,19 @@ services:
   # Flask API Service
   # Image published from: github.com/mcheli/PersonalWebsite
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/flask-api, NodePort 30101;
+  # Argo CD Image Updater replaces Watchtower; in k3s NTFY_URL is the public
+  # https://ntfy.markcheli.com). Kept for rollback only: the profile stops
+  # `docker compose up -d` from recreating it. Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d flask-api`
+  # and point both $flask_backend lines in nginx back to http://flask-api:5000.
   flask-api:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/flask-api:latest
     container_name: flask-api
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     # Image's default CMD lacks gunicorn access logging — override it to
     # emit access + error logs to stdout so requests show up in OpenSearch.
     command:
