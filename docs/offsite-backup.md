@@ -135,6 +135,22 @@ scripts/offsite-backup.sh restore-test   # restore samples, compare checksums
 scripts/offsite-backup.sh snapshots
 ```
 
+### Upload limit
+
+`OFFSITE_LIMIT_UPLOAD_KIB` caps restic's uploads at that many KiB/s
+(`--limit-upload`) for any subcommand; unset or empty means no limit, which is
+what cron uses. Use it when a big upload must not fill the home uplink, e.g.
+the first backup on a working day at about 40 Mbit/s, run in the background so
+it survives the ssh session (only `nightly` writes the log by itself):
+
+```bash
+OFFSITE_LIMIT_UPLOAD_KIB=5000 setsid nohup scripts/offsite-backup.sh backup \
+    > logs/offsite-backup.log 2>&1 < /dev/null &
+tail -f logs/offsite-backup.log
+```
+
+A manual `backup` sends no heartbeat; only `nightly` does.
+
 Then uncomment the `offsite-backup` line in `infrastructure/cron/crontab` and
 install the crontab ([cron README](../infrastructure/cron/README.md)), and turn
 on the heartbeat monitor: set `"enabled": true` in
