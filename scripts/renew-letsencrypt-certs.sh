@@ -1,6 +1,7 @@
 #!/bin/bash
 # Let's Encrypt Certificate Renewal Script
-# Renews *.ops.markcheli.com wildcard certificate and reloads NGINX
+# Renews *.ops.markcheli.com wildcard certificate and reloads NGINX (the k3s
+# edge through its TLS Secrets, the Docker nginx if it runs)
 
 set -e
 
@@ -56,11 +57,26 @@ if [ -f "$LETSENCRYPT_DIR/config/live/status.markcheli.com/fullchain.pem" ]; the
        "$PROJECT_ROOT/infrastructure/nginx/certs/letsencrypt-status.key"
 fi
 
-# Test NGINX configuration
-docker compose -f "$PROJECT_ROOT/docker-compose.yml" -f "$PROJECT_ROOT/docker-compose.prod.yml" exec nginx nginx -t
+# The edge nginx in k3s (MCheli/homelab-k8s apps/edge, since phase 8 of the
+# k3s move) reads the certificates from kubernetes.io/tls Secrets: refresh
+# them from the same files. Its reloader sidecar runs `nginx -t` and reloads
+# within about a minute (a certificate that fails the test is never loaded).
+KUBECTL=(/usr/local/bin/kubectl --kubeconfig "${HOME}/.kube/config")
+if "${KUBECTL[@]}" get namespace edge >/dev/null 2>&1; then
+    for name in letsencrypt-ops-markcheli letsencrypt-status; do
+        "${KUBECTL[@]}" -n edge create secret tls "$name" \
+            --cert="$PROJECT_ROOT/infrastructure/nginx/certs/$name.crt" \
+            --key="$PROJECT_ROOT/infrastructure/nginx/certs/$name.key" \
+            --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f - >/dev/null
+    done
+    echo "edge (k3s): Let's Encrypt Secrets refreshed"
+fi
 
-# Reload NGINX to apply new certificates
-docker compose -f "$PROJECT_ROOT/docker-compose.yml" -f "$PROJECT_ROOT/docker-compose.prod.yml" exec nginx nginx -s reload
+# The Docker nginx, while it runs (before the switch, or after a rollback).
+if [ "$(docker inspect -f '{{.State.Running}}' nginx 2>/dev/null)" = true ]; then
+    docker exec nginx nginx -t
+    docker exec nginx nginx -s reload
+fi
 
 echo "Certificate renewal completed successfully at $(date)"
 

@@ -731,7 +731,13 @@ services:
   # Tallied (Personal Finance Dashboard)
   # Image published from: github.com/mcheli/tallied
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 with its database (MCheli/homelab-k8s apps/tallied:
+  # CloudNativePG tallied-db, the host's 5432 as the Service tallied-db-public's
+  # externalIP, fail2ban banning before the DNAT; web NodePort 30242). These three
+  # services are kept for rollback only (stopped; tallied_db_data is the data as
+  # of the cutover): scripts/k8s-move-p8.sh tallied-rollback.
   tallied-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: tallied-db
     restart: unless-stopped
@@ -768,6 +774,7 @@ services:
       retries: 5
 
   tallied:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/tallied:latest
     container_name: tallied
     restart: unless-stopped
@@ -812,6 +819,7 @@ services:
       start_period: 15s
 
   tallied-scheduler:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/tallied:latest
     container_name: tallied-scheduler
     restart: unless-stopped
