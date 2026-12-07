@@ -21,11 +21,13 @@ K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntf
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 K8S_COMPOSE_SERVICES := $(filter-out deptrack,$(K8S_APPS)) $(K8S_COMPOSE_deptrack)
 KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
+# The k3s app (namespace) a Compose service belongs to.
+k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(1))
 
 define refuse_k8s
 	@if [ -n "$(filter $(s),$(K8S_COMPOSE_SERVICES))" ]; then \
-		echo "$(s) runs in k3s (MCheli/homelab-k8s); use: make k8s-restart a=$(s) / make k8s-logs a=$(s)"; \
-		echo "Its Compose service is only for rollback: make k8s-rollback a=$(s)"; exit 1; fi
+		echo "$(s) runs in k3s (MCheli/homelab-k8s); use: make k8s-restart a=$(call k8s_app_of,$(s)) / make k8s-logs a=$(call k8s_app_of,$(s))"; \
+		echo "Its Compose service is only for rollback: make k8s-rollback a=$(call k8s_app_of,$(s))"; exit 1; fi
 endef
 
 # Default target
