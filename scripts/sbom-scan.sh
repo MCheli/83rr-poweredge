@@ -346,7 +346,7 @@ fi
 # keeps its images in its own containerd, which Syft can't open).
 declare -A K8S_REF=() K8S_DIGEST=()
 K8S_ALL=()   # every k3s workload name, any phase (for --deactivate-missing)
-KUBECTL="${KUBECTL:-kubectl}"
+KUBECTL="${KUBECTL:-/usr/local/bin/kubectl}"   # cron's PATH lacks /usr/local/bin
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 k8s_inventory() {
     local name ref digest phase

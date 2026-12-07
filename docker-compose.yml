@@ -920,7 +920,15 @@ services:
   # own database holding only the made-up Claudius Banks seed (rebuilt on every start; cron
   # restarts it nightly). Never give it env_file: .env or the production database: startup
   # refuses Google/test-user secrets and any database with real users.
+  #
+  # Moved to k3s 2026-12-07 with its database (MCheli/homelab-k8s apps/tasks-demo:
+  # CloudNativePG cluster tasks-demo-db, NodePort 30102; docs/postgres.md there has the
+  # restore-test log). Both services are kept for rollback only (stopped, volume
+  # tasks_demo_db_data untouched). Roll back with
+  # `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved up -d tasks-demo`
+  # (data as of the cutover) and point $tasks_demo_backend in nginx back to http://tasks-demo:8000.
   tasks-demo-db:
+    profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
     container_name: tasks-demo-db
     restart: unless-stopped
@@ -940,13 +948,12 @@ services:
       retries: 5
 
   tasks-demo:
+    profiles: ["legacy-k8s-moved"]
     image: ghcr.io/mcheli/tasks:latest
     container_name: tasks-demo
     restart: unless-stopped
     logging: *default-logging
     security_opt: *no-new-privs
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     depends_on:
       tasks-demo-db:
         condition: service_healthy
