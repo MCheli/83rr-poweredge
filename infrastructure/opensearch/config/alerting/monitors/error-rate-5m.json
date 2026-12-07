@@ -343,7 +343,14 @@
                   }
                 }
               ],
-              "minimum_should_match": 1
+              "minimum_should_match": 1,
+              "must_not": [
+                {
+                  "prefix": {
+                    "container_name": "zz-scratch-"
+                  }
+                }
+              ]
             }
           },
           "aggs": {
