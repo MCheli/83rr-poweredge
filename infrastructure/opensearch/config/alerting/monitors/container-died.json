@@ -73,7 +73,15 @@
                       "grafana",
                       "opensearch",
                       "opensearch-dashboards",
-                      "daily-report"
+                      "daily-report",
+                      "openclaw",
+                      "minecraft",
+                      "asa",
+                      "plex",
+                      "seafile",
+                      "seafile-db",
+                      "seafile-redis",
+                      "seafile-notification"
                     ]
                   }
                 },
