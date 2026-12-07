@@ -1445,8 +1445,17 @@ services:
   # watchtower-managed: majors run one-way DB migrations, so bump deliberately
   # after a backup. SEAFILE_IMAGE / SEAFILE_NOTIFICATION_IMAGE exist only so the
   # runbook can run the intermediate 12.0 hop; leave them unset in .env.
+  #
+  # All four moved to k3s on the night of 2026-12-07/08 (MCheli/homelab-k8s
+  # apps/seafile: NodePorts 30201 web, 30202 notification; /storage/seafile
+  # mounted in place; MariaDB moved by dump/restore onto PVC seafile-db-data).
+  # Kept for rollback only (seafile_db is the database as of the cutover;
+  # anything written in k3s since then is lost on a rollback):
+  # make k8s-rollback a=seafile. Upgrades now change the digests in homelab-k8s
+  # apps/seafile/kustomization.yaml (dump first, as the runbooks say).
   # ═════════════════════════════════════════════════════════════════════════════
   seafile-db:
+    profiles: ["legacy-k8s-moved"]
     # Patch bumps within 10.11: docs/seafile-db-mariadb-10.11.19.md
     # 2026-11-21: same-tag digest refresh (upstream rebuild 2026-11-20 on a
     # fresh Ubuntu base; same MariaDB 10.11.19).
@@ -1465,6 +1474,7 @@ services:
       - infrastructure
 
   seafile-redis:
+    profiles: ["legacy-k8s-moved"]
     image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: seafile-redis
     restart: unless-stopped
@@ -1481,6 +1491,7 @@ services:
       - infrastructure
 
   seafile:
+    profiles: ["legacy-k8s-moved"]
     # 13.0.30 (2026-11-28, was 13.0.29): upstream security release (share-link,
     # WOPI/OnlyOffice permission checks, block upload validation). Same-major
     # bump: the image runs only minor-upgrade.sh. notification-server stays on
@@ -1542,6 +1553,7 @@ services:
   # Real-time sync notifications for desktop/web clients (own image since 12.0).
   # Edge nginx routes files.markcheli.com/notification here.
   seafile-notification:
+    profiles: ["legacy-k8s-moved"]
     # 13.0.31 (2026-12-05, was 13.0.29): Ubuntu 24.04 util-linux/apt updates
     # (Dependency-Track); same protocol as the 13.0.3x server.
     image: ${SEAFILE_NOTIFICATION_IMAGE:-seafileltd/notification-server:13.0.31@sha256:e2015eef7fc1c3338b6c671ba600a66b426f25570b9b0136ea205dcd9f8e61b7}
