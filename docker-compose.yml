@@ -260,7 +260,13 @@ services:
   # OpenSearch (Logging Infrastructure)
   # Note: Using 'latest' because data format requires matching version; pin after fresh install
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 with its data directory (MCheli/homelab-k8s
+  # apps/opensearch, NodePort 30162). Fluent Bit, nginx and the host scripts
+  # use the NodePort. Kept for rollback only (opensearch_data is as of the
+  # cutover): make k8s-rollback a=opensearch, then point fluent-bit.conf and
+  # nginx back to opensearch:9200 (docs/OBSERVABILITY.md).
   opensearch:
+    profiles: ["legacy-k8s-moved"]
     # 3.2.0: the persistent data volume (opensearch_data) is OpenSearch 3.x
     # format (Lucene 10.1). 2.19.0 could not load it ("indexCreatedVersion
     # Major in the future: 10") — that downgrade pin caused the 2026-05-17
@@ -316,7 +322,11 @@ services:
   # ═════════════════════════════════════════════════════════════════════════════
   # OpenSearch Dashboards (Logging UI)
   # ═════════════════════════════════════════════════════════════════════════════
+  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/opensearch-dashboards,
+  # NodePort 30163; stateless, its saved objects live in OpenSearch).
+  # Rollback only: make k8s-rollback a=opensearch-dashboards.
   opensearch-dashboards:
+    profiles: ["legacy-k8s-moved"]
     # MUST match the opensearch version above (same major.minor; there is no
     # Dashboards 3.10.1, and 3.10.0 runs against OpenSearch 3.10.1).
     # 3.10.0 (2026-11-28, was 3.9.0): bundles Node 22.23.4 (was 22.23.0).
@@ -375,8 +385,9 @@ services:
       # /var/log/pods/... paths, so both are mounted at their host paths.
       - /var/log/containers:/var/log/containers:ro
       - /var/log/pods:/var/log/pods:ro
-    depends_on:
-      - opensearch
+    # Ships to OpenSearch in k3s (NodePort 30162, fluent-bit.conf). Stays in
+    # Docker: it reads Docker's container logs and event stream through the
+    # socket and host log files (Plex, Seafile, fail2ban) besides the pod logs.
     # Note: Fluent Bit distroless image has no shell utilities for health checks
     # Service health can be verified via: docker logs fluent-bit | grep -i error
     networks:

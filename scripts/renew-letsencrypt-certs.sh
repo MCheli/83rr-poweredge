@@ -9,8 +9,8 @@ emit_failure_doc() {
     local exit_code=$?
     [ "$exit_code" -eq 0 ] && return
     local now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-    docker exec opensearch curl -s -X POST \
-        "http://localhost:9200/logs-homelab-$(date +%Y.%m.%d)/_doc" \
+    curl -s -m 20 -X POST \
+        "${OPENSEARCH_URL:-http://192.168.1.179:30162}/logs-homelab-$(date +%Y.%m.%d)/_doc" \
         -H 'Content-Type: application/json' \
         -d "{\"@timestamp\":\"${now_iso}\",\"container_name\":\"letsencrypt-renew\",\"event_type\":\"renew_failed\",\"level\":\"ERROR\",\"msg\":\"LE cert renewal failed (exit ${exit_code})\"}" \
         >/dev/null 2>&1 || true
@@ -66,8 +66,9 @@ echo "Certificate renewal completed successfully at $(date)"
 
 # Emit success heartbeat to OpenSearch so we can alert on its absence.
 NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-docker exec opensearch curl -s -X POST \
-    "http://localhost:9200/logs-homelab-$(date +%Y.%m.%d)/_doc" \
+# OpenSearch in k3s (NodePort 30162) since 2026-12-07.
+curl -s -m 20 -X POST \
+    "${OPENSEARCH_URL:-http://192.168.1.179:30162}/logs-homelab-$(date +%Y.%m.%d)/_doc" \
     -H 'Content-Type: application/json' \
     -d "{\"@timestamp\":\"${NOW_ISO}\",\"container_name\":\"letsencrypt-renew\",\"event_type\":\"renew_completed\",\"level\":\"INFO\",\"msg\":\"LE cert renewal cycle completed\"}" \
     >/dev/null 2>&1 || true

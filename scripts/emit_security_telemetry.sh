@@ -47,8 +47,9 @@ INDEX="logs-homelab-$(date +%Y.%m.%d)"
 
 emit() {
   # $1 = JSON object (single line)
-  docker exec opensearch curl -s -X POST \
-    "http://localhost:9200/${INDEX}/_doc" \
+  # OpenSearch in k3s (NodePort 30162) since 2026-12-07.
+  curl -s -m 20 -X POST \
+    "${OPENSEARCH_URL:-http://192.168.1.179:30162}/${INDEX}/_doc" \
     -H 'Content-Type: application/json' -d "$1" >/dev/null 2>&1 || true
 }
 

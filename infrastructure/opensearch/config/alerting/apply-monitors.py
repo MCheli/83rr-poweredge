@@ -8,8 +8,9 @@
   fired and the rendered ntfy message (or the error). Use it to check queries and
   trigger scripts compile before applying.
 - Positional names limit it to those monitors, e.g. `nginx-5xx-burst container-died`.
-- --ssh HOST runs the docker commands on HOST over ssh (e.g. from the Mac mini:
-  --ssh 83rr-poweredge). Without it, run on the server from the repo root.
+- --ssh HOST runs the curl commands on HOST over ssh (e.g. from the Mac mini:
+  --ssh 83rr-poweredge), since OpenSearch's NodePort (30162) doesn't answer LAN
+  devices. Without it, run on the server from the repo root.
 
   python3 infrastructure/opensearch/config/alerting/apply-monitors.py [--dry-run] [--ssh HOST] [name ...]
 """
@@ -23,11 +24,13 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SSH = None
+# OpenSearch in k3s (NodePort 30162, answers the host, not LAN devices).
+OS_URL = os.environ.get("OPENSEARCH_URL", "http://192.168.1.179:30162")
 
 
 def os_api(method, path, body=None):
-    cmd = ["docker", "exec", "-i", "opensearch", "curl", "-s", "-X", method,
-           f"http://localhost:9200{path}", "-H", "Content-Type: application/json"]
+    cmd = ["curl", "-s", "-m", "60", "-X", method,
+           f"{OS_URL}{path}", "-H", "Content-Type: application/json"]
     if body is not None:
         cmd += ["--data-binary", "@-"]
     if SSH:

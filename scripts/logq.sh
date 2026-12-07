@@ -10,7 +10,8 @@
 # Exit code: 0 = no hits, 1 = hits found, 2 = query/transport failure
 # (so a deploy watch can do: `logq.sh errors 0.25 tasks || echo "errors after deploy"`).
 # Only issues _search requests. OpenSearch has the security plugin disabled, so no auth;
-# it is reached with `docker exec opensearch curl` because 9200 isn't published on the host.
+# on the server it is reached at its k3s NodePort (30162; answers the host and Docker,
+# not LAN devices), elsewhere through ssh to the server.
 set -euo pipefail
 
 Q="${1:-errors}"
@@ -37,12 +38,12 @@ BODY=$(jq -cn --arg q "$Q" --arg since "now-${MINUTES}m" '{
   aggs: {svc: {terms: {field: "container_name", size: 100}}}}')
 
 run() {
-  if command -v docker >/dev/null 2>&1 && docker inspect opensearch >/dev/null 2>&1; then
-    docker exec -i opensearch curl -sf -H 'Content-Type: application/json' \
-      'localhost:9200/logs-homelab-*/_search' --data-binary @-
+  if [ "$(hostname)" = 83rr-poweredge ]; then
+    curl -sf -m 60 -H 'Content-Type: application/json' \
+      "${OPENSEARCH_URL:-http://192.168.1.179:30162}/logs-homelab-*/_search" --data-binary @-
   else
     ssh -o ConnectTimeout=10 -o BatchMode=yes "$HOST" \
-      "docker exec -i opensearch curl -sf -H 'Content-Type: application/json' 'localhost:9200/logs-homelab-*/_search' --data-binary @-"
+      "curl -sf -m 60 -H 'Content-Type: application/json' 'http://192.168.1.179:30162/logs-homelab-*/_search' --data-binary @-"
   fi
 }
 
