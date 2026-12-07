@@ -28,11 +28,13 @@ TOPIC = "homelab"
 NTFY_URL = "http://192.168.1.179:30105/"  # ntfy in k3s (MCheli/homelab-k8s apps/ntfy)
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIORITY = {"1": 5, "2": 4, "3": 3, "4": 2, "5": 1}
+# OpenSearch in k3s (NodePort 30162, answers the host, not LAN devices).
+OS_URL = os.environ.get("OPENSEARCH_URL", "http://192.168.1.179:30162")
 
 
 def os_api(method, path, body=None):
-    cmd = ["docker", "exec", "-i", "opensearch", "curl", "-s", "-X", method,
-           f"http://localhost:9200{path}", "-H", "Content-Type: application/json"]
+    cmd = ["curl", "-s", "-m", "60", "-X", method,
+           f"{OS_URL}{path}", "-H", "Content-Type: application/json"]
     if body is not None:
         cmd += ["--data-binary", "@-"]
     out = subprocess.run(cmd, input=json.dumps(body) if body is not None else None,

@@ -76,8 +76,8 @@ LAN_MONITORS = [
     # Moved to k3s: probed at their NodePorts, which answer Docker and pods.
     ("Grafana", "http://192.168.1.179:30161/api/health"),
     ("Prometheus", "http://192.168.1.179:30160/-/healthy"),
-    ("OpenSearch Dashboards", "http://opensearch-dashboards:5601/api/status"),
-    ("OpenSearch API", "http://opensearch:9200/_cluster/health"),
+    ("OpenSearch Dashboards", "http://192.168.1.179:30163/api/status"),
+    ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
     ("Energy Monitor", "http://energy-monitor:8000/api/health"),
     ("Daily Report", "http://daily-report:8080/health"),
     ("cAdvisor", "http://cadvisor:8080/healthz"),

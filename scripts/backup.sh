@@ -763,8 +763,9 @@ emit_heartbeat() {
     local now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
     local payload="{\"@timestamp\":\"${now_iso}\",\"container_name\":\"backup-heartbeat\",\"event_type\":\"backup_completed\",\"level\":\"INFO\",\"msg\":\"83rr-poweredge backup completed successfully\",\"backup_size\":\"$(du -sb "${BACKUP_ROOT}" 2>/dev/null | cut -f1 || echo 0)\"}"
 
-    if docker exec opensearch curl -s -X POST \
-        "http://localhost:9200/logs-homelab-$(date +%Y.%m.%d)/_doc" \
+    # OpenSearch in k3s (NodePort 30162) since 2026-12-07.
+    if curl -sf -m 20 -X POST \
+        "${OPENSEARCH_URL:-http://192.168.1.179:30162}/logs-homelab-$(date +%Y.%m.%d)/_doc" \
         -H 'Content-Type: application/json' \
         -d "${payload}" >/dev/null 2>&1; then
         success "Heartbeat emitted to OpenSearch"

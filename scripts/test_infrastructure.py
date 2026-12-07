@@ -21,6 +21,10 @@ import requests
 import urllib3
 from dotenv import load_dotenv
 
+# OpenSearch runs in k3s since 2026-12-07 (MCheli/homelab-k8s apps/opensearch);
+# its NodePort answers the host and Docker, not LAN devices.
+OPENSEARCH_URL = os.environ.get("OPENSEARCH_URL", "http://192.168.1.179:30162")
+
 # Disable SSL warnings for self-signed certificates
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -432,7 +436,8 @@ class InfrastructureHealthTest:
         print("=" * 50)
 
         # Test cluster health
-        success, output, error = self.run_command("docker exec opensearch curl -s http://localhost:9200/_cluster/health")
+        # OpenSearch in k3s since 2026-12-07: its NodePort answers the host.
+        success, output, error = self.run_command(f"curl -s -m 20 {OPENSEARCH_URL}/_cluster/health")
         if success:
             try:
                 health_data = json.loads(output)
@@ -446,14 +451,14 @@ class InfrastructureHealthTest:
             self.log_test("OpenSearch Cluster", "FAIL", "Could not check cluster health", error)
 
         # Test log indices exist
-        success, output, error = self.run_command("docker exec opensearch curl -s 'http://localhost:9200/_cat/indices?h=index' | grep logs-homelab")
+        success, output, error = self.run_command(f"curl -s -m 20 '{OPENSEARCH_URL}/_cat/indices?h=index' | grep logs-homelab")
         if success and output.strip():
             indices_count = len(output.strip().split('\n'))
             self.log_test("OpenSearch Indices", "PASS", f"Found {indices_count} log indices")
 
             # Test recent log ingestion
             today_index = f"logs-homelab-{datetime.now().strftime('%Y.%m.%d')}"
-            success, output, error = self.run_command(f"docker exec opensearch curl -s 'http://localhost:9200/{today_index}/_count'")
+            success, output, error = self.run_command(f"curl -s -m 20 '{OPENSEARCH_URL}/{today_index}/_count'")
             if success:
                 try:
                     count_data = json.loads(output)
@@ -613,8 +618,8 @@ class InfrastructureHealthTest:
         else:
             self.log_test("Backup NAS Mount", "WARN", "NAS not mounted at /mnt/nas (backup.sh will try to mount it)")
 
-        query = ("docker exec opensearch curl -s "
-                 "'http://localhost:9200/logs-homelab-*/_search?size=1&sort=@timestamp:desc"
+        query = (f"curl -s -m 20 "
+                 f"'{OPENSEARCH_URL}/logs-homelab-*/_search?size=1&sort=@timestamp:desc"
                  "&q=container_name:backup-heartbeat&_source=@timestamp'")
         success, output, error = self.run_command(query)
         if not success:

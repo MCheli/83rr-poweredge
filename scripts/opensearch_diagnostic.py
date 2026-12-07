@@ -46,7 +46,9 @@ class OpenSearchDiagnostic:
             return ""
 
     def _opensearch_request(self, method: str, path: str, data: Dict = None) -> Dict:
-        """Make request to OpenSearch via docker exec"""
+        """Make request to OpenSearch at its k3s NodePort (run on the server)"""
+        import os
+        base = os.environ.get("OPENSEARCH_URL", "http://192.168.1.179:30162")
         if data:
             # Write JSON to temp file to avoid escaping issues
             import tempfile
@@ -54,20 +56,13 @@ class OpenSearchDiagnostic:
                 json.dump(data, f)
                 temp_file = f.name
 
-            # Copy temp file into container and use it
-            copy_cmd = f"docker cp {temp_file} opensearch:/tmp/request.json"
-            self._run_command(copy_cmd)
-
-            curl_cmd = f"docker exec opensearch curl -s -X {method} 'http://localhost:9200{path}' -H 'Content-Type: application/json' -d @/tmp/request.json"
+            curl_cmd = f"curl -s -X {method} '{base}{path}' -H 'Content-Type: application/json' -d @{temp_file}"
 
             result = self._run_command(curl_cmd)
 
-            # Cleanup
-            import os
             os.unlink(temp_file)
-            self._run_command("docker exec opensearch rm /tmp/request.json")
         else:
-            curl_cmd = f"docker exec opensearch curl -s -X {method} 'http://localhost:9200{path}'"
+            curl_cmd = f"curl -s -X {method} '{base}{path}'"
             result = self._run_command(curl_cmd)
 
         if not result:
