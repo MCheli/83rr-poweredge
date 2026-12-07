@@ -43,6 +43,30 @@ Dumps of a retired service (no new files) keep their newest 14 forever; delete t
 Only files named exactly `<service>_YYYY-MM-DD_HH-MM-SS.sql.gz` are counted or pruned, so a
 hand-made dump such as `seafile_before-upgrade.sql.gz` is never touched.
 
+### k3s databases (CloudNativePG) — `latest/k3s-pg-dumps/<app>/`
+
+Apps moved to k3s keep their database in a CloudNativePG cluster (since
+2026-12-07: `tasks-demo-db`, `cookbook-demo-db`, `tallied-demo-db`). Each has a
+CronJob (`<app>-db-dump`, MCheli/homelab-k8s `apps/<app>/pg-dump.yaml`) that at
+**01:30 UTC** writes `pg_dump | gzip` to `/data/k3s-pg-dumps/<app>/<db>_<ts>.sql.gz`
+on the host and keeps 7 there. `backup_k3s_pg_dumps` in `backup.sh` mirrors the
+whole folder to `latest/k3s-pg-dumps/` (the dated snapshots keep older nights)
+and records a failure, which suppresses the heartbeat, when a namespace's newest
+dump is 26 h old or older (a failed or missing dump job). Each folder also holds
+the `cutover-<ts>/` evidence of that database's move (final Docker dump, roles,
+row counts).
+
+Restore one (app at 0 replicas, empty database; homelab-k8s `docs/postgres.md`
+"Backups"):
+```bash
+gunzip -c /mnt/nas/83rr-backup/latest/k3s-pg-dumps/tasks-demo/tasks_demo_<ts>.sql.gz \
+  | kubectl -n tasks-demo exec -i tasks-demo-db-1 -c postgres -- psql -U postgres -d tasks_demo -v ON_ERROR_STOP=1
+```
+The cluster's own data dir (`/data/k3s/storage/pvc-*`) and the k3s state
+(`/data/k3s/server`) are not backed up: the manifests are in git (Argo CD
+recreates everything), and the dump is the authoritative copy. A dump job can be
+run by hand with `make k8s-dump a=<app>`.
+
 To see exactly what the next run would prune (snapshots, dumps and partials, one line each),
 run `./scripts/backup.sh --dry-run`. The dry run and the real run share one selection
 function, so the list is what a real run would delete.
@@ -104,6 +128,8 @@ script needs to grow.
 | OpenSearch data | Logs are ephemeral; Fluent Bit re-ships from container stdout. |
 | Fluent Bit buffer / Marimo / personal-website-node-modules | Ephemeral or regenerable. |
 | Docker images | Pulled from `ghcr.io` / Docker Hub on `docker compose up`. |
+| k3s state and CNPG data dirs (`/data/k3s`) | Manifests are in MCheli/homelab-k8s (Argo CD rebuilds the cluster's objects); Secrets are recreated from `.env`; databases come back from `latest/k3s-pg-dumps/`. Reinstall: homelab-k8s `docs/runbook.md`. |
+| Old demo DB volumes (`*_demo_db_data`) | Not in the volume list (never were); kept untouched on the host only as the rollback copy from the k3s cutover. |
 | Crontab / systemd units / `/etc` | Re-created by hand during recovery. The single backup cron line is documented in `scripts/backup.sh` header. |
 | Monarch session token (Tallied) | Provider invalidates on re-login; must reconnect via UI after restore. |
 | Home Assistant token in Energy Monitor | Encrypted at rest with `ENERGY_MONITOR_SECRET_KEY` from `.env` — which *is* backed up — so this survives if `.env` does. |

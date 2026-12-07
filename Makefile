@@ -3,12 +3,26 @@
 
 .PHONY: help up down restart logs status build clean test health \
         nginx-reload nginx-test prometheus-reload grafana-reload \
-        venv deps shell backup deploy pull purge-cache
+        venv deps shell backup deploy pull purge-cache \
+        k8s-status k8s-logs k8s-restart k8s-psql k8s-dump k8s-rollback
 
 # Production compose files. A bare `docker compose` also loads
 # docker-compose.override.yml (local development), which never belongs on the
 # server. Only `make up-dev` uses it.
 DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
+
+# Apps that run in k3s (MCheli/homelab-k8s). Their Compose services stay under
+# the profile legacy-k8s-moved for rollback only; naming one in `docker compose
+# up/pull/restart` would start the old container, so the Compose targets refuse
+# them. Namespace = Deployment = the old container_name.
+K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo
+KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
+
+define refuse_k8s
+	@if [ -n "$(filter $(s),$(K8S_APPS))" ]; then \
+		echo "$(s) runs in k3s (MCheli/homelab-k8s); use: make k8s-restart a=$(s) / make k8s-logs a=$(s)"; \
+		echo "Its Compose service is only for rollback: make k8s-rollback a=$(s)"; exit 1; fi
+endef
 
 # Default target
 help:
@@ -47,6 +61,14 @@ help:
 	@echo "  make venv            - Create Python virtual environment"
 	@echo "  make deps            - Install Python dependencies"
 	@echo ""
+	@echo "Kubernetes (k3s; apps: $(K8S_APPS)):"
+	@echo "  make k8s-status          - Argo CD apps, Deployments, Postgres clusters"
+	@echo "  make k8s-logs a=APP      - Follow an app's logs"
+	@echo "  make k8s-restart a=APP   - Rolling restart (demos reseed on start)"
+	@echo "  make k8s-psql a=APP      - psql as postgres in an app's CNPG database"
+	@echo "  make k8s-dump a=APP      - Run the nightly pg_dump job now"
+	@echo "  make k8s-rollback a=APP  - Start the old Compose service (then edit nginx)"
+	@echo ""
 	@echo "Utilities:"
 	@echo "  make shell s=NAME    - Open shell in container"
 	@echo "  make clean           - Remove stopped containers and unused images"
@@ -73,6 +95,7 @@ down:
 
 restart:
 ifdef s
+	$(refuse_k8s)
 	$(DC) restart $(s)
 else
 	$(DC) down
@@ -86,6 +109,7 @@ ifndef s
 	@echo "Example: make pull s=cookbook"
 	@exit 1
 endif
+	$(refuse_k8s)
 	$(DC) pull $(s)
 
 # Purge Cloudflare cache for a service
@@ -105,6 +129,7 @@ ifndef s
 	@echo "Example: make deploy s=cookbook"
 	@exit 1
 endif
+	$(refuse_k8s)
 	@echo "=== Deploying $(s) ==="
 	@echo ""
 	@echo "Step 1: Pulling latest image..."
@@ -173,6 +198,13 @@ health:
 	@echo "Flask API (flask.markcheli.com):"
 	@curl -sf https://flask.markcheli.com/health && echo " [OK]" || echo " [FAIL]"
 	@echo ""
+	@echo "Demos (k3s):"
+	@for u in https://tasks-demo.markcheli.com/api/health https://cookbook-demo.markcheli.com/api/health https://money-demo.markcheli.com/api/v1/health; do \
+		printf "  %s " "$$u"; curl -sf -o /dev/null -w "%{http_code}" "$$u" && echo " [OK]" || echo " [FAIL]"; done
+	@echo ""
+	@echo "k3s Deployments not fully ready:"
+	@$(KUBECTL) get deploy -A --no-headers 2>/dev/null | awk '{split($$3,r,"/"); if (r[1]!=r[2]) {print "  " $$1 "/" $$2 " " $$3; bad=1}} END {if (!bad) print "  none [OK]"}' || echo "  kubectl failed [FAIL]"
+	@echo ""
 	@echo "Prometheus:"
 	@docker exec prometheus wget -qO- http://localhost:9090/-/healthy && echo " [OK]" || echo " [FAIL]"
 	@echo ""
@@ -211,6 +243,57 @@ grafana-reload:
 	@echo "Waiting for Grafana to start..."
 	@sleep 5
 	$(DC) exec nginx nginx -s reload
+
+# =============================================================================
+# Kubernetes (k3s) Commands
+# Manifests live in MCheli/homelab-k8s; Argo CD deploys what is on its main.
+# These targets only observe and restart; config changes go through that repo.
+# =============================================================================
+
+define need_app
+	@if [ -z "$(a)" ]; then echo "Error: specify the app with a=NAME ($(K8S_APPS))"; exit 1; fi
+endef
+
+k8s-status:
+	@echo "=== Argo CD Applications ==="
+	@$(KUBECTL) -n argocd get applications.argoproj.io
+	@echo ""
+	@echo "=== Deployments ==="
+	@$(KUBECTL) get deploy -A | grep -v -E '^kube-system '
+	@echo ""
+	@echo "=== Postgres clusters (CloudNativePG) ==="
+	@$(KUBECTL) get clusters.postgresql.cnpg.io -A
+
+k8s-logs:
+	$(need_app)
+	$(KUBECTL) -n $(a) logs -f --tail=100 deploy/$(a)
+
+k8s-restart:
+	$(need_app)
+	$(KUBECTL) -n $(a) rollout restart deployment/$(a)
+	$(KUBECTL) -n $(a) rollout status deployment/$(a) --timeout=300s
+
+k8s-psql:
+	$(need_app)
+	$(KUBECTL) -n $(a) exec -it $(a)-db-1 -c postgres -- psql -U postgres -d $$($(KUBECTL) -n $(a) get clusters.postgresql.cnpg.io $(a)-db -o jsonpath='{.spec.bootstrap.initdb.database}')
+
+k8s-dump:
+	$(need_app)
+	$(KUBECTL) -n $(a) delete job manual-dump --ignore-not-found
+	$(KUBECTL) -n $(a) create job manual-dump --from=cronjob/$(a)-db-dump
+	$(KUBECTL) -n $(a) wait --for=condition=complete job/manual-dump --timeout=300s
+	$(KUBECTL) -n $(a) logs job/manual-dump
+	$(KUBECTL) -n $(a) delete job manual-dump
+
+# Rollback to Compose (data of a database app as of its cutover). nginx must be
+# pointed back by hand: the comment above the app's backend line in
+# infrastructure/nginx/conf.d/production.conf names the old upstream.
+k8s-rollback:
+	$(need_app)
+	$(DC) --profile legacy-k8s-moved up -d $(a)
+	@echo ""
+	@echo "Now edit production.conf: set the $(a) backend back to its Compose upstream (see the comment there), then:"
+	@echo "  make nginx-test && make nginx-reload"
 
 # =============================================================================
 # Python Commands

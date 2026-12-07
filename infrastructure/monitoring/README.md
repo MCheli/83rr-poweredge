@@ -83,7 +83,14 @@ scrape_configs:
 
   - job_name: 'nginx-exporter'
     targets: ['nginx-exporter:9113']
+
+  # k3s object state (kube-state-metrics in the cluster, NodePort; since 2026-12-07)
+  - job_name: 'kube-state-metrics'
+    targets: ['192.168.1.179:30910']
 ```
+
+`prometheus.yml` is a single-file bind mount: after `git pull` replaces it,
+restart Prometheus (`make prometheus-reload`) or it keeps reading the old file.
 
 ### Checking Target Health
 

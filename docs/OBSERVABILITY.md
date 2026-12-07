@@ -40,7 +40,21 @@ fail2ban.log ─┘        │                                                  
   `compose_project`, `compose_oneoff`, `exit_code` and `image`, so restarts, OOMs and
   Watchtower updates are queryable without grepping log text;
 - Plex's and Seafile's own log files, and the host's `/var/log/fail2ban.log`
-  (tagged `container_name: plex`, `seafile`, `fail2ban`, `source: file`).
+  (tagged `container_name: plex`, `seafile`, `fail2ban`, `source: file`);
+- k3s pod logs (since 2026-12-07): `/var/log/containers/*.log` (CRI format,
+  kube-system left out) with `source: k8s`, `k8s_namespace`, `k8s_pod`,
+  `k8s_container`. `container_name` is the k8s container name when it equals the
+  namespace (every moved app, so `tasks-demo` etc. keep their Compose name and
+  their parsing), otherwise `<namespace>-<container>`: CloudNativePG instances are
+  `<app>-postgres` (e.g. `tasks-demo-postgres`; CNPG logs JSON), dump jobs
+  `<app>-pg-dump`, Argo CD `argocd-server`. Details: `infrastructure/fluent-bit/README.md`.
+
+**k3s gaps**: the Docker-event inputs (`container-died` monitor, the restart gate
+of the noisy monitors) don't see pods. Pod restarts and pods that aren't Ready
+alert through the Grafana rules `hl-pod-restarting` / `hl-pod-not-ready`
+instead, and a k8s rollout (Image Updater, the nightly demo reseed) is not
+recognised as "deploy noise". Rollouts are zero-downtime (new pod Ready before
+the old one stops, 10 s preStop), so they rarely produce 5xx.
 
 **Dropped before indexing** (noise with no signal): successful healthchecks (`GET
 /health`, `/api/health`, `/api/v1/health` answered 200), Plex `DEBUG`/`VERBOSE`
@@ -140,9 +154,13 @@ Discover queries (Lucene):
 
 ## Metrics
 
-**Prometheus** (`infrastructure/monitoring/prometheus.yml`) scrapes four jobs every
-15 s: `prometheus`, `cadvisor`, `node-exporter`, `nginx-exporter`; retention is 30
-days. Its port isn't published: from the host use `docker exec prometheus wget -qO-
+**Prometheus** (`infrastructure/monitoring/prometheus.yml`) scrapes five jobs every
+15 s: `prometheus`, `cadvisor`, `node-exporter`, `nginx-exporter` and, since
+2026-12-07, `kube-state-metrics` (k3s object state: pods, Deployments, restarts,
+readiness; kube-state-metrics runs in the cluster, managed by Argo CD from
+MCheli/homelab-k8s, and is scraped at its NodePort `192.168.1.179:30910`); retention is 30
+days. cAdvisor sees only Docker containers, so k3s pods appear through
+kube-state-metrics (state) and not cAdvisor (resource usage). Its port isn't published: from the host use `docker exec prometheus wget -qO-
 http://localhost:9090/...`, or the LAN UI.
 
 **Textfile metrics**: node-exporter reads `logs/textfile/*.prom`, written by cron
@@ -207,11 +225,13 @@ to the same contact point.
 
 | Rule (uid) | Condition | For | Severity |
 |---|---|---|---|
-| Prometheus target down (`hl-target-down`) | `up < 1` (prometheus, cadvisor, node-exporter, nginx-exporter) | 5 m | critical |
+| Prometheus target down (`hl-target-down`) | `up < 1` (prometheus, cadvisor, node-exporter, nginx-exporter, kube-state-metrics) | 5 m | critical |
 | Disk above 85% (`hl-disk-85`) | `/`, `/data`, `/storage`, `/mnt/nas` used > 85% | 15 m | warning |
 | Disk above 95% (`hl-disk-95`) | same mounts > 95% | 5 m | critical |
 | Host memory pressure (`hl-memory-low`) | `MemAvailable/MemTotal < 10%` | 15 m | critical |
-| Container restarting repeatedly (`hl-restart-loop`) | > 5 starts of one container name in 30 min (cAdvisor `container_start_time_seconds`) | 1 m | critical |
+| Container restarting repeatedly (`hl-restart-loop`) | > 5 starts of one container name in 30 min (cAdvisor `container_start_time_seconds`; Docker only) | 1 m | critical |
+| k3s pod restarting repeatedly (`hl-pod-restarting`) | more than 1 container restart in 15 min (`increase(kube_pod_container_status_restarts_total[15m])`), per namespace/pod/container | 5 m | critical |
+| k3s pod not Ready (`hl-pod-not-ready`) | a Running/Pending/Unknown pod with `kube_pod_status_ready{condition="false"}` (finished Job pods excluded) | 5 m | critical |
 | Backup not succeeded in 26 h (`hl-backup-stale`) | `homelab_cron_last_success_timestamp_seconds{exported_job="backup"}` older than 26 h (the file's `job` label is scraped as `exported_job`; until 2026-12-04 the rule matched `job` and so never had data) | 10 m | warning (backstop to the OpenSearch heartbeat monitor) |
 | Certificate expires in under 14 days (`hl-cert-expiry`) | any `ssl_certificate` in `production.conf` | 1 h | warning (LE renews at 30 days; renewal failures already alert) |
 | UPS on battery (`hl-ups-on-battery`) | `homelab_ups_on_battery > 0` | 1 m | warning (backstop; NUT sends the loud push itself) |

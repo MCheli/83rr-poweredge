@@ -1,28 +1,44 @@
 # 83RR PowerEdge Homelab Infrastructure
 
-A comprehensive Docker-based homelab infrastructure running on Ubuntu Server with NGINX reverse proxy, Cloudflare SSL, and comprehensive monitoring.
+Homelab infrastructure on a Dell PowerEdge R630 (Ubuntu Server 24.04): NGINX reverse proxy, Cloudflare SSL, Prometheus/Grafana/OpenSearch monitoring, and a move in progress from Docker Compose to k3s.
+
+## Hybrid state: Docker Compose + k3s (since December 2026)
+
+The server runs two stacks side by side:
+
+- **Docker Compose** (this repo): the edge (NGINX on 80/443), monitoring and logging, the production apps and their databases, Plex, Seafile, the game servers and the rest. Watchtower updates the `ghcr.io/mcheli/*` images here.
+- **k3s** (single node, data in `/data/k3s`, Traefik and ServiceLB off) with **Argo CD** syncing the private GitOps repo `MCheli/homelab-k8s`. Apps moved so far:
+
+| App | Public URL | NodePort | Since |
+|---|---|---|---|
+| personal-website | https://www.markcheli.com | 30100 | 2026-12-07 |
+| flask-api | https://flask.markcheli.com | 30101 | 2026-12-07 |
+| tasks-demo + its Postgres (CloudNativePG) | https://tasks-demo.markcheli.com | 30102 | 2026-12-07 |
+| cookbook-demo + its Postgres (CloudNativePG) | https://cookbook-demo.markcheli.com | 30103 | 2026-12-07 |
+| tallied-demo + its Postgres (CloudNativePG) | https://money-demo.markcheli.com | 30104 | 2026-12-07 |
+
+NGINX (still Docker) proxies each moved app to `http://192.168.1.179:<NodePort>`. Argo CD Image Updater replaces Watchtower for them. Their databases run on the CloudNativePG operator, dumped nightly to `/data/k3s-pg-dumps` and copied to the NAS by `scripts/backup.sh`. kube-state-metrics (NodePort 30910) feeds Prometheus, so pod restarts and pods that aren't Ready alert through Grafana to ntfy. Every moved app's Compose service is kept, stopped, under the profile `legacy-k8s-moved` for rollback. How to run kubectl, deploy and roll back: [Kubernetes (k3s)](#kubernetes-k3s) below; manifests, app pattern and the database move procedure live in MCheli/homelab-k8s.
 
 ## Project Structure
 
 ```
-├── infrastructure/           # Service configurations
-│   ├── nginx/               # NGINX reverse proxy
+├── infrastructure/           # Service configurations (Compose stack + host config)
+│   ├── nginx/               # NGINX reverse proxy (also the edge for k3s apps)
 │   ├── opensearch/          # OpenSearch logging stack
 │   ├── minecraft/           # Minecraft server
-│   ├── plex/                # Plex Media Server
-│   ├── seafile/             # Seafile file sync service
-│   ├── monitoring/          # Prometheus/Grafana monitoring
-│   ├── fluent-bit/          # Log shipper configuration
-│   ├── tallied/             # Tallied personal finance dashboard
-│   └── tasks/               # Tasks cycle-based todo app
-├── scripts/                 # Management and utility scripts
+│   ├── monitoring/          # Prometheus/Grafana (scrapes kube-state-metrics too)
+│   ├── fluent-bit/          # Log shipper (Docker + k3s pod logs)
+│   ├── cron/                # Server crontab (source of truth)
+│   └── ...                  # nut, fail2ban, homelab-mcp, ai-context, openclaw, ...
+├── scripts/                 # Management and utility scripts (scripts/README.md)
 ├── docker-compose.yml       # Base service definitions
 ├── docker-compose.prod.yml  # Production overrides
-├── Makefile                 # Common operations (make help)
-├── .env                     # Environment configuration (secrets)
+├── Makefile                 # Common operations (make help), incl. k8s-* targets
+├── .env                     # Environment configuration (secrets; also the source of k8s Secrets)
 ├── requirements.txt         # Python dependencies
 └── venv/                    # Python virtual environment
 ```
+Kubernetes manifests are not here: they are in MCheli/homelab-k8s (private), synced by Argo CD.
 
 ## Quick Start
 
@@ -70,12 +86,13 @@ curl https://flask.markcheli.com/health
 ### Active Services
 
 **Public Services:**
-- **Personal Website** - https://www.markcheli.com, https://markcheli.com
+- **Personal Website** - https://www.markcheli.com, https://markcheli.com (k3s)
   - Nuxt.js terminal-style interactive website
   - Communicates with Flask API backend
-- **Flask API** - https://flask.markcheli.com
+- **Flask API** - https://flask.markcheli.com (k3s)
   - Python API with weather endpoint and profile data
   - Health check: `/health`
+- **Public demos** (k3s, each with its own CloudNativePG database, read-only made-up data, reseeded nightly by a `kubectl rollout restart` from cron) - https://tasks-demo.markcheli.com, https://cookbook-demo.markcheli.com, https://money-demo.markcheli.com
 - **Plex Media Server** - https://videos.markcheli.com
   - Media streaming for movies, TV shows, and music
   - Personal media library management
@@ -122,7 +139,7 @@ curl https://flask.markcheli.com/health
 - **Seafile Redis** - Cache for Seafile 13 (`CACHE_PROVIDER=redis`)
 - **Tallied DB** - PostgreSQL database backend for Tallied
 - **Tasks DB** - PostgreSQL database backend for Tasks
-- **Watchtower** - Automatic container updates (monitors ghcr.io images)
+- **Watchtower** - Automatic container updates for the Compose apps (monitors ghcr.io images; k3s apps use Argo CD Image Updater)
 
 ### Server Details
 - **Host**: 83rr-poweredge
@@ -130,7 +147,7 @@ curl https://flask.markcheli.com/health
 - **User**: mcheli
 - **Local IP**: 192.168.1.179
 - **Public IP**: 173.48.155.66
-- **Management**: Docker Compose (native)
+- **Management**: Docker Compose (native) + k3s v1.37 with Argo CD (MCheli/homelab-k8s)
 
 ## Architecture
 
@@ -152,11 +169,10 @@ curl https://flask.markcheli.com/health
   - Cloudflare DNS-01 challenge
 
 ### Deployment Method
-- **Native Docker Compose** - All services managed via Docker Compose CLI
-- **No SSH Required** - Claude runs directly on server
-- **Environment-Aware** - Base config + production overrides
+- **Docker Compose** for everything not yet moved: base config + production overrides, always `-f docker-compose.yml -f docker-compose.prod.yml` (or the Makefile)
+- **k3s + Argo CD (GitOps)** for the moved apps: what is on `main` in MCheli/homelab-k8s is what runs
 - **Pre-built Images** - App services pull from ghcr.io (built via GitHub Actions)
-- **Auto-deploy** - Watchtower monitors for new images and does rolling restarts
+- **Auto-deploy** - Watchtower (Compose) and Argo CD Image Updater (k3s, zero-downtime rolling updates) follow the digest behind `:latest`
 
 ## Service Management
 
@@ -235,6 +251,32 @@ make logs s=nginx
 - Manual renewal: `bash scripts/renew-letsencrypt-certs.sh`
 - Check renewal logs: `cat ~/letsencrypt/logs/renewal.log`
 
+## Kubernetes (k3s)
+
+k3s runs on the same host next to Docker (installed 2026-12-07; data in `/data/k3s`, NodePorts limited to 30000-32000 because Plex owns 32400). Install details, Argo CD access and how to remove k3s without touching Compose: `docs/runbook.md` in MCheli/homelab-k8s.
+
+**kubectl** works for `mcheli` on the server (`KUBECONFIG=~/.kube/config` is exported in `~/.zshenv` and `~/.bashrc`; cron and the Makefile pass `--kubeconfig` explicitly). There is no kubectl access from outside the server.
+
+```bash
+make k8s-status            # Argo CD apps, Deployments, Postgres clusters
+make k8s-logs a=tasks-demo # follow an app's logs (also in OpenSearch, container_name = app)
+make k8s-restart a=tasks-demo
+make k8s-psql a=tasks-demo # psql as postgres in the app's CloudNativePG database
+make k8s-dump a=tasks-demo # run the nightly pg_dump now (→ /data/k3s-pg-dumps/tasks-demo/)
+```
+
+**Deploying**
+- A new app image: CI pushes `:latest`, Argo CD Image Updater sees the new digest within about 2 minutes and Argo CD rolls the Deployment (new pod Ready before the old one stops). Nothing to do here; `make deploy` refuses moved apps.
+- Config changes (env, resources, ports, new apps): a PR to MCheli/homelab-k8s; Argo CD applies `main` within 3 minutes (hard refresh: `kubectl -n argocd annotate application <app> argocd.argoproj.io/refresh=hard --overwrite`).
+- Secrets: Kubernetes Secrets created on the server from this repo's `.env` (never in git); see `docs/app-pattern.md` in homelab-k8s.
+- Argo CD UI: https://192.168.1.179:30443 (LAN only, self-signed).
+
+**Rollback of a moved app to Compose**: `make k8s-rollback a=<app>` starts its Compose service from the `legacy-k8s-moved` profile (for a demo with a database, with the data as of its cutover); then point its backend in `infrastructure/nginx/conf.d/production.conf` back to the Compose upstream named in the comment above that line, and `make nginx-test && make nginx-reload`.
+
+**Databases** in k3s use CloudNativePG, one cluster per app (`<app>-db`, Postgres 16). Each one passed a restore test before it moved (final dump with the app stopped, restore, identical row counts per table); the procedure and results are in `docs/postgres.md` in homelab-k8s.
+
+**Alerts**: Grafana rules `hl-pod-restarting` and `hl-pod-not-ready` (kube-state-metrics) push to ntfy; Uptime Kuma still probes every public URL through nginx.
+
 ## Configuration Management
 
 All service configurations are managed in the repository:
@@ -276,14 +318,14 @@ OPENWEATHER_API_KEY=your_openweather_key
   - Login: admin / `GRAFANA_ADMIN_PASSWORD` in `.env`
 - **Prometheus**: https://prometheus.ops.markcheli.com
   - 30-day metric retention
-  - Scrapes: cAdvisor, Node Exporter, NGINX Exporter
+  - Scrapes: cAdvisor, Node Exporter, NGINX Exporter, kube-state-metrics (k3s, `192.168.1.179:30910`)
 - **cAdvisor**: https://cadvisor.ops.markcheli.com
   - Real-time container resource metrics
 - **Node Exporter**: Host system metrics (CPU, memory, disk, network)
 - **NGINX Exporter**: NGINX connections and request metrics
 
 ### Logging Stack
-- **Fluent Bit**: Log shipper collecting from all containers
+- **Fluent Bit**: Log shipper collecting from all Docker containers and k3s pods (`/var/log/containers`; a moved app keeps its Compose `container_name`)
   - Ships to OpenSearch with daily index rotation
 - **OpenSearch**: Centralized log storage and search
 - **OpenSearch Dashboards**: https://logs.ops.markcheli.com
@@ -295,7 +337,7 @@ OPENWEATHER_API_KEY=your_openweather_key
 - **SSL Everywhere**: All services use HTTPS
 - **LAN Restrictions**: Admin interfaces restricted to 192.168.1.0/24
 - **Cloudflare Protection**: Public services proxied through Cloudflare
-- **Container Security**: Non-root users, isolated networks
+- **Container Security**: Non-root users, isolated networks (Compose internal networks; NetworkPolicies in k3s, e.g. each demo app reaches only its own database)
 - **Automatic Updates**: Security patches via Docker image updates
 
 ## Development
