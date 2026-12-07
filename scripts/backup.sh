@@ -34,10 +34,13 @@ ONLY=""
 
 # AI Context (main copy of the notes + RAW vault since the 2026-11-23 cut-over).
 # basic-memory keeps its SQLite index in its state dir; it is copied with the
-# SQLite backup API from inside the container, never as a live file.
+# SQLite backup API from inside the container, never as a live file. In k3s
+# since 2026-12-07 (namespace basic-memory, same hostPath state dir); the
+# Compose container is the rollback and is used when it runs.
 AI_CONTEXT_DIR="/data/ai-context"
 BM_CONTAINER="basic-memory"
-BM_STATE_HOST="${AI_CONTEXT_DIR}/state/basic-memory"   # mounted at /state in the container
+BM_K3S_NS="basic-memory"
+BM_STATE_HOST="${AI_CONTEXT_DIR}/state/basic-memory"   # mounted at /state in the container/pod
 BM_DB_CONTAINER="/state/config/memory.db"
 BM_TMP_REL=".backup-tmp"                               # under BM_STATE_HOST, excluded from the rsync
 
@@ -584,17 +587,23 @@ backup_ai_context() {
         success "AI Context mirrored: ${dest}"
     fi
 
-    # basic-memory index. Not deployed (or removed): nothing to copy, not a
-    # failure. A container that exists but is stopped fails below.
-    if ! docker inspect "${BM_CONTAINER}" >/dev/null 2>&1; then
-        log "  ${BM_CONTAINER} container not found, skipping its database"
+    # basic-memory index: from the Compose container when it runs (rollback),
+    # else from the k3s Deployment. Neither present: a failure (the index
+    # would silently stop being backed up).
+    local bm_exec
+    if [[ "$(docker inspect -f '{{.State.Running}}' "${BM_CONTAINER}" 2>/dev/null)" == true ]]; then
+        bm_exec=(docker exec -i "${BM_CONTAINER}")
+    elif "${KUBECTL[@]}" -n "${BM_K3S_NS}" get deploy basic-memory -o jsonpath='{.status.readyReplicas}' 2>/dev/null | grep -qx 1; then
+        bm_exec=("${KUBECTL[@]}" -n "${BM_K3S_NS}" exec -i deploy/basic-memory -c basic-memory --)
+    else
+        record_failure "basic-memory database copy: neither the ${BM_CONTAINER} container nor the k3s Deployment is running"
         return 0
     fi
 
     # sqlite3 isn't on the host; the container's Python has the SQLite
     # backup API (same result as `sqlite3 db ".backup dest"`), then a
     # quick_check on the copy.
-    if ! docker exec -i "${BM_CONTAINER}" python3 - "${BM_DB_CONTAINER}" "${tmp_container}" <<'PY'
+    if ! "${bm_exec[@]}" python3 - "${BM_DB_CONTAINER}" "${tmp_container}" <<'PY'
 import os, sqlite3, sys
 src, dst = sys.argv[1], sys.argv[2]
 os.makedirs(os.path.dirname(dst), exist_ok=True)

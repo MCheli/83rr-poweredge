@@ -17,8 +17,16 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 # them. Namespace = Deployment = the old container_name, except deptrack
 # (Deployments deptrack-apiserver and deptrack-frontend; Compose services
 # listed in K8S_COMPOSE_deptrack).
-K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack
+K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack \
+            basic-memory obsidian-sync-notes obsidian-sync-raw
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
+# AI Context stack (phase 5b): single writers over the vaults, SQLite files or
+# the OAuth store, so their Argo CD Applications ignore replicas and a rollback
+# scales the pod to 0 before the Compose service starts (never both at once).
+K8S_HAND_SCALED := basic-memory obsidian-sync-notes obsidian-sync-raw
+# Those that live in the standalone ai-context compose file.
+K8S_AI_CONTEXT := basic-memory obsidian-sync-notes obsidian-sync-raw
+DC_AI := docker compose -f infrastructure/ai-context/docker-compose.yml
 K8S_COMPOSE_SERVICES := $(filter-out deptrack,$(K8S_APPS)) $(K8S_COMPOSE_deptrack)
 KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
 # The k3s app (namespace) a Compose service belongs to.
@@ -301,10 +309,12 @@ k8s-rollback:
 	$(need_app)
 	@if [ "$(a)" = house-transcriber ] && [ "$$($(KUBECTL) -n $(a) get deploy $(a) -o jsonpath='{.spec.replicas}')" != 0 ]; then \
 		echo "Scale house-transcriber to 0 in MCheli/homelab-k8s first: two instances would append every line twice."; exit 1; fi
-	$(DC) --profile legacy-k8s-moved up -d $(or $(K8S_COMPOSE_$(a)),$(a))
+	$(if $(filter $(a),$(K8S_HAND_SCALED)),$(KUBECTL) -n $(a) scale deploy/$(a) --replicas=0 && $(KUBECTL) -n $(a) wait --for=delete pod -l app.kubernetes.io/name=$(a) --timeout=120s)
+	$(if $(filter $(a),$(K8S_AI_CONTEXT)),$(DC_AI),$(DC)) --profile legacy-k8s-moved up -d $(or $(K8S_COMPOSE_$(a)),$(a))
 	@echo ""
 	@echo "Now edit production.conf: set the $(a) backend back to its Compose upstream (see the comment there), then:"
 	@echo "  make nginx-test && make nginx-reload"
+	@echo "(basic-memory: also point knowledge/homelab-mcp and the recent-ai-changes cron line back; infrastructure/ai-context/README.md)"
 
 # =============================================================================
 # Python Commands
