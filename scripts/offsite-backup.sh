@@ -36,7 +36,8 @@
 # What it reads (read-only mounts, see infrastructure/offsite-backup/excludes.txt):
 #   - the consistent copies backup.sh wrote to the NAS: latest/{ai-context,
 #     ai-context-db,config,seafile,docker-volumes}, the k3s PVC mirrors of the
-#     game worlds (latest/k3s-volumes/{asa_asa-data,minecraft_minecraft-data})
+#     game worlds and Plex's config (latest/k3s-volumes/{asa_asa-data,
+#     minecraft_minecraft-data,plex_plex-config})
 #     and the newest dump of each database in databases/
 #   - /storage/share, and ~/.secrets, ~/.config/deptrack, ~/.ssh, ~/.kube
 # NOT: Plex media (/storage/media), live database data dirs, the ARK install.
@@ -87,11 +88,13 @@ NAS_TARGETS=(
     latest/config
     latest/seafile
     latest/docker-volumes
-    # k3s PVC mirrors (backup.sh K3S_VOLUMES) of the game worlds, moved off
-    # Compose 2026-12-07: ARK keeps only its saves and server config (excludes),
-    # Minecraft the whole world. Plex's PVC stays off-site-free like its media.
+    # k3s PVC mirrors (backup.sh K3S_VOLUMES) of the apps moved off Compose
+    # 2026-12-07 whose Docker volumes were here: ARK keeps only its saves and
+    # server config, Plex its databases and metadata (excludes; the media
+    # library stays out), Minecraft the whole world.
     latest/k3s-volumes/asa_asa-data
     latest/k3s-volumes/minecraft_minecraft-data
+    latest/k3s-volumes/plex_plex-config
 )
 
 KEEP_DAILY=7
