@@ -238,24 +238,18 @@ class InfrastructureHealthTest:
             # cookbook-demo, tallied-demo, each with its CloudNativePG database)
             # run in k3s since 2026-12-07 (MCheli/homelab-k8s), as do ntfy,
             # house-transcriber, Dependency-Track, the AI Context stack
-            # (basic-memory, Obsidian Sync, knowledge, homelab-mcp) and the
+            # (basic-memory, Obsidian Sync, knowledge, homelab-mcp), the
             # observability stack (Prometheus, node-exporter, Grafana, OpenSearch
-            # + Dashboards) with daily-report, and (phase 7) OpenClaw, Minecraft,
-            # ARK and Plex: see expected_k3s below; their URLs above still cover
-            # them. cAdvisor, the NGINX exporter and Fluent Bit stay in Docker
-            # (they read Docker itself).
-            'cookbook': {'status': 'running', 'health': 'healthy'},
-            'cookbook-db': {'status': 'running', 'health': 'healthy'},
+            # + Dashboards) with daily-report, (phase 7) OpenClaw,
+            # Minecraft, ARK and Plex, and (phase 4) tasks, cookbook and
+            # energy-monitor with their databases: see expected_k3s below; their
+            # URLs above still cover them. cAdvisor, the NGINX exporter and Fluent
+            # Bit stay in Docker (they read Docker itself).
             'seafile': {'status': 'running', 'health': 'healthy'},
             'seafile-db': {'status': 'running', 'health': None},
             'seafile-redis': {'status': 'running', 'health': None},
             'seafile-notification': {'status': 'running', 'health': None},
             'cadvisor': {'status': 'running', 'health': 'healthy'},
-            'tasks': {'status': 'running', 'health': 'healthy'},
-            'tasks-db': {'status': 'running', 'health': 'healthy'},
-            'energy-monitor': {'status': 'running', 'health': 'healthy'},
-            'energy-monitor-db': {'status': 'running', 'health': 'healthy'},
-            'uptime-kuma': {'status': 'running', 'health': 'healthy'},
             # Watchtower retired 2026-12-07 (Argo CD Image Updater in k3s).
         }
 
@@ -276,8 +270,8 @@ class InfrastructureHealthTest:
             'obsidian-sync-raw': {'deployment': 'obsidian-sync-raw', 'cnpg': None},
             'knowledge': {'deployment': 'knowledge', 'cnpg': None},
             'homelab-mcp': {'deployment': 'homelab-mcp', 'cnpg': None},
-            # Observability (phase 6, 2026-12-07). Uptime Kuma is staged at 0
-            # replicas until it moves (task #288), so it's still a container above.
+            # Observability (phase 6, 2026-12-07; Uptime Kuma since that evening, #288).
+            'uptime-kuma': {'deployment': 'uptime-kuma', 'cnpg': None},
             'prometheus': {'deployment': 'prometheus', 'cnpg': None},
             'node-exporter': {'daemonset': 'node-exporter', 'cnpg': None},
             'grafana': {'deployment': 'grafana', 'cnpg': None},
@@ -291,6 +285,10 @@ class InfrastructureHealthTest:
             'plex': {'deployment': 'plex', 'cnpg': None},
             # Phase 8 (2026-12-07): Tallied with its public Postgres.
             'tallied': {'deployment': ['tallied', 'tallied-scheduler'], 'cnpg': 'tallied-db'},
+            # Production apps with their databases (phase 4, 2026-12-08)
+            'tasks': {'deployment': 'tasks', 'cnpg': 'tasks-db'},
+            'cookbook': {'deployment': 'cookbook', 'cnpg': 'cookbook-db'},
+            'energy-monitor': {'deployment': 'energy-monitor', 'cnpg': 'energy-monitor-db'},
         }
 
         self.results = []

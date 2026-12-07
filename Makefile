@@ -4,7 +4,8 @@
 .PHONY: help up down restart logs status build clean test health \
         nginx-reload nginx-test prometheus-reload grafana-reload \
         venv deps shell backup deploy pull purge-cache \
-        k8s-status k8s-logs k8s-restart k8s-psql k8s-dump k8s-rollback
+        k8s-status k8s-logs k8s-restart k8s-psql k8s-dump k8s-rollback \
+        deploy-tasks deploy-cookbook
 
 # Production compose files. A bare `docker compose` also loads
 # docker-compose.override.yml (local development), which never belongs on the
@@ -20,11 +21,15 @@ DC := docker compose -f docker-compose.yml -f docker-compose.prod.yml
 K8S_APPS := personal-website flask-api tasks-demo cookbook-demo tallied-demo ntfy house-transcriber deptrack \
             basic-memory obsidian-sync-notes obsidian-sync-raw knowledge homelab-mcp \
             prometheus node-exporter grafana opensearch opensearch-dashboards daily-report \
-            openclaw minecraft asa plex
+            openclaw minecraft asa plex \
+            tasks cookbook energy-monitor uptime-kuma
 K8S_COMPOSE_deptrack := deptrack-db deptrack-apiserver deptrack-frontend
 # Phase 7 (media, games, Seafile): rollback through scripts/k8s-move-p7.sh,
 # which also scales the pod to 0 first and points nginx back.
 K8S_P7 := openclaw minecraft asa plex
+# Compose databases of apps whose data moved to CloudNativePG (phase 4); the
+# app's rollback starts its DB through depends_on.
+K8S_COMPOSE_DBS := tasks-db cookbook-db energy-monitor-db
 # AI Context stack (phase 5b): single writers over the vaults, SQLite files or
 # the OAuth store, so their Argo CD Applications ignore replicas and a rollback
 # scales the pod to 0 before the Compose service starts (never both at once).
@@ -33,7 +38,7 @@ K8S_HAND_SCALED := basic-memory obsidian-sync-notes obsidian-sync-raw knowledge 
 # Those that live in the standalone ai-context compose file.
 K8S_AI_CONTEXT := basic-memory obsidian-sync-notes obsidian-sync-raw
 DC_AI := docker compose -f infrastructure/ai-context/docker-compose.yml
-K8S_COMPOSE_SERVICES := $(filter-out deptrack,$(K8S_APPS)) $(K8S_COMPOSE_deptrack)
+K8S_COMPOSE_SERVICES := $(filter-out deptrack,$(K8S_APPS)) $(K8S_COMPOSE_deptrack) $(K8S_COMPOSE_DBS)
 KUBECTL := kubectl --kubeconfig $(HOME)/.kube/config
 # The k3s app (namespace) a Compose service belongs to.
 k8s_app_of = $(if $(filter $(1),$(K8S_COMPOSE_deptrack)),deptrack,$(1))
@@ -57,6 +62,7 @@ help:
 	@echo "  make deploy s=NAME   - Pull, restart, and purge cache for service"
 	@echo "  make pull s=NAME     - Pull latest image for service"
 	@echo "  make purge-cache s=NAME - Purge Cloudflare cache for service"
+	@echo "  make deploy-tasks / deploy-cookbook - k3s: DB backup, newest image now, checks"
 	@echo ""
 	@echo "Building:"
 	@echo "  make build           - Build all services"
@@ -142,6 +148,13 @@ ifndef s
 endif
 	@. venv/bin/activate && python scripts/cloudflare_cache_purge.py $(s)
 
+# k3s apps that have a by-hand deploy with a DB backup and checks
+# (Image Updater rolls new images on its own within ~2 minutes)
+deploy-tasks:
+	scripts/tasks-deploy.sh
+deploy-cookbook:
+	scripts/cookbook-deploy.sh
+
 # Full deploy: pull image, restart service, purge cache
 deploy:
 ifndef s
@@ -218,8 +231,8 @@ health:
 	@echo "Flask API (flask.markcheli.com):"
 	@curl -sf https://flask.markcheli.com/health && echo " [OK]" || echo " [FAIL]"
 	@echo ""
-	@echo "Demos (k3s):"
-	@for u in https://tasks-demo.markcheli.com/api/health https://cookbook-demo.markcheli.com/api/health https://money-demo.markcheli.com/api/v1/health; do \
+	@echo "Apps and demos (k3s):"
+	@for u in https://tasks.markcheli.com/api/health https://cookbook.markcheli.com/api/health https://energy.ops.markcheli.com/api/health https://tasks-demo.markcheli.com/api/health https://cookbook-demo.markcheli.com/api/health https://money-demo.markcheli.com/api/v1/health; do \
 		printf "  %s " "$$u"; curl -sf -o /dev/null -w "%{http_code}" "$$u" && echo " [OK]" || echo " [FAIL]"; done
 	@echo ""
 	@echo "k3s Deployments not fully ready:"
@@ -312,6 +325,7 @@ k8s-dump:
 k8s-rollback:
 	$(need_app)
 	@if [ "$(a)" = homelab-mcp ]; then scripts/k8s-rollback-homelab-mcp.sh; exit $$?; fi
+	@if [ "$(a)" = uptime-kuma ]; then scripts/k8s-move-uptime-kuma.sh rollback; exit $$?; fi
 	@if [ -n "$(filter $(a),$(K8S_P7))" ]; then scripts/k8s-move-p7.sh rollback $(a); exit $$?; fi
 	@if [ "$(a)" = house-transcriber ] && [ "$$($(KUBECTL) -n $(a) get deploy $(a) -o jsonpath='{.spec.replicas}')" != 0 ]; then \
 		echo "Scale house-transcriber to 0 in MCheli/homelab-k8s first: two instances would append every line twice."; exit 1; fi
