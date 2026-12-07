@@ -130,8 +130,10 @@ cutover)
     # any -wal left behind), owned by mcheli: the Docker volume itself is
     # never opened.
     sudo rsync -a --delete "$SRC/" "$W/src/"; sudo chown -R "$(id -u):$(id -g)" "$W/src"
+    # The PVC side likewise (/data/k3s/storage is root-only, mode 700).
+    sudo rsync -a --delete "$DST/" "$W/dst/"; sudo chown -R "$(id -u):$(id -g)" "$W/dst"
     db_facts "$W/src/kuma.db" > "$W/before.txt"
-    db_facts "$DST/kuma.db" > "$W/after.txt"
+    db_facts "$W/dst/kuma.db" > "$W/after.txt"
     if ! diff "$W/before.txt" "$W/after.txt" || ! grep -q "integrity_check: ok" "$W/after.txt"; then
         log "DB check failed"; rollback; exit 1
     fi
