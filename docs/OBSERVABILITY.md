@@ -75,7 +75,7 @@ the old one stops, 10 s preStop), so they rarely produce 5xx.
 /health`, `/api/health`, `/api/v1/health` answered 200), Plex `DEBUG`/`VERBOSE`
 lines, and tallied-db's routine connection lines (local-socket connections and the
 "received"/"authenticated" lines; remote "connection authorized" lines are kept for
-the `pg-tld-login` monitor). Background: `docs/log-noise-2026-11.md`.
+the `pg-tld-login` monitor).
 
 **Parsing** happens in the OpenSearch ingest pipeline `homelab-logs`
 (`ingest_pipeline_homelab_logs.json`, the index template's default pipeline), one

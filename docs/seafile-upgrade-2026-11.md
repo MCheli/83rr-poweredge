@@ -1,7 +1,7 @@
 # Seafile upgrade runbook: 11.0.13 → 12.0.14 → 13.0.28 (November 2026)
 
 **Status:** done. The upgrade to 13.0 went live around 2026-11-03 and is final; this runbook is now
-history. Replaces the earlier draft in `docs/SEAFILE_UPGRADE_RUNBOOK.md`.
+history. Replaced an earlier draft (removed after the k3s move; git history has it).
 
 > **The pre-13 rollback is no longer possible.** The `seafileltd/seafile-mc:11.0.13` and
 > `seafileltd/notification-server:12.0.11` images were removed from the R630 on 2026-11-25, and

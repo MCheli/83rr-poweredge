@@ -3,11 +3,12 @@
 Prometheus, Grafana and the exporters for the 83RR PowerEdge. Logs, alert routes
 and the status page: [docs/OBSERVABILITY.md](../../docs/OBSERVABILITY.md).
 
-Since 2026-12-07 (k3s move, phase 6) Prometheus, Grafana and node-exporter run in
-k3s and are defined in the private GitOps repo **MCheli/homelab-k8s**; cAdvisor and
-the NGINX exporter stay in Docker because they read the Docker daemon and the
-nginx container. What is left in this folder is the copy the Compose rollback
-would load.
+Since 2026-12-07 (k3s move, phases 6 and 8) Prometheus, Grafana and node-exporter run in
+k3s and are defined in the private GitOps repo **MCheli/homelab-k8s** (`apps/prometheus`,
+`apps/grafana`, `apps/node-exporter`); container metrics come from the kubelet's
+built-in cAdvisor and NGINX metrics from the edge pod's exporter sidecar (the Docker
+cAdvisor and NGINX exporter were retired). What is left in this folder is the copy
+the Compose rollback would load (until Tasks #290); edit the live config in homelab-k8s.
 
 ## Components
 
@@ -72,10 +73,8 @@ make grafana-reload               # rollout restart of the Grafana pod
 # Logs
 kubectl -n prometheus logs deploy/prometheus --tail=50
 kubectl -n grafana logs deploy/grafana --tail=50
-make logs s=cadvisor              # Docker side
 
 # An exporter's raw metrics
-curl -s http://172.24.0.1:9180/metrics | head       # cAdvisor
 kubectl -n node-exporter exec ds/node-exporter -- wget -qO- localhost:9100/metrics | head
 ```
 

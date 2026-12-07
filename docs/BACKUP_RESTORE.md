@@ -287,7 +287,7 @@ done
 
 The game worlds and Plex run in k3s since 2026-12-07: once Argo CD has
 recreated their PVCs (`minecraft-data`, `asa-data`, `plex-config`; bind each with
-`scripts/k8s-move-p7.sh presync <app>`'s throwaway pod or by scaling the app to 1
+a throwaway pod or by scaling the app to 1
 and back to 0), copy `latest/k3s-volumes/<ns>_<pvc>/` into the PVC folder
 (`kubectl get pv` shows it) with `sudo rsync -aHAX --numeric-ids`, then scale the
 Deployment to 1. ARK's Proton prefix isn't in the backup; the image recreates it.

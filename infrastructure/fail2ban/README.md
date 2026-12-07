@@ -29,7 +29,7 @@ What changed for the jail:
 - **pg_hba** is in homelab-k8s `apps/tallied/postgres.yaml`: the same rules with
   the pod network (10.42.0.0/16) in place of Docker's, and the privileged roles
   never trusted from 10.42.0.1 (masqueraded host/Docker traffic).
-- **Proof** (2026-12-07 19:00 UTC, `scripts/k8s-move-p8.sh f2b-proof`): from a
+- **Proof** (2026-12-07 19:00 UTC, the phase 8 move script's `f2b-proof`, now in git history): from a
   scratch Docker network on TEST-NET-1 (192.0.2.10, routed mode, no
   masquerade): 15 failures logged with `host=192.0.2.10`, banned, the next
   connections timed out; OpenSearch had the `pg_auth_failure` and `fail2ban_ban`

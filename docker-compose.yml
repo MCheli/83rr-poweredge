@@ -1,7 +1,14 @@
-# 83RR PowerEdge Infrastructure
-# Base Docker Compose configuration for all services
-# Auto-loads docker-compose.override.yml for local development
-# Use docker-compose.prod.yml for production deployment
+# 83RR PowerEdge Infrastructure: ROLLBACK DEFINITIONS ONLY
+#
+# Everything runs in k3s since December 2026 (MCheli/homelab-k8s, Argo CD).
+# Every service below sits under the profile legacy-k8s-moved and stays
+# stopped; Docker runs no containers. They exist only to roll an app back to
+# Compose with its Docker volume (data as of its cutover, 2026-12-07/08):
+#   scripts/k8s-rollback.sh <app>   (make k8s-rollback a=<app>)
+# Always with the production file: -f docker-compose.yml -f docker-compose.prod.yml.
+# This file, docker-compose.prod.yml, the standalone ai-context/openclaw
+# compose files and the rollback script go once Mark OKs deleting the old
+# Docker volumes (Tasks #290).
 
 # Shared logging configuration to prevent disk space issues
 x-logging: &default-logging
@@ -33,7 +40,7 @@ services:
   # The web entry runs in k3s since 2026-12-07 (MCheli/homelab-k8s apps/edge: the
   # same nginx and vhosts on hostPorts 80/443). Kept for rollback only (stopped;
   # Docker's DNAT for 80/443 wins over the edge's hostPorts the moment it starts):
-  # scripts/k8s-move-p8.sh edge-rollback.
+  # scripts/k8s-rollback.sh edge.
   nginx:
     profiles: ["legacy-k8s-moved"]
     build:
@@ -365,7 +372,7 @@ services:
   # Fluent Bit (Log Shipper)
   # ═════════════════════════════════════════════════════════════════════════════
   # A k3s DaemonSet since 2026-12-07 (MCheli/homelab-k8s apps/fluent-bit, tail
-  # positions carried over). Kept for rollback only: k8s-move-p8.sh fluent-bit-rollback.
+  # positions carried over). Kept for rollback only: scripts/k8s-rollback.sh fluent-bit.
   fluent-bit:
     profiles: ["legacy-k8s-moved"]
     # 5.1.5 (2026-11-01, was floating 3.2 = 3.2.10). The classic-format config
@@ -756,7 +763,7 @@ services:
   # CloudNativePG tallied-db, the host's 5432 as the Service tallied-db-public's
   # externalIP, fail2ban banning before the DNAT; web NodePort 30242). These three
   # services are kept for rollback only (stopped; tallied_db_data is the data as
-  # of the cutover): scripts/k8s-move-p8.sh tallied-rollback.
+  # of the cutover): scripts/k8s-rollback.sh tallied.
   tallied-db:
     profiles: ["legacy-k8s-moved"]
     image: *postgres16-image
@@ -1205,9 +1212,9 @@ services:
   # (the self-hosted ntfy below) is configured via the in-app Settings UI.
   # ═════════════════════════════════════════════════════════════════════════════
   # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/uptime-kuma, NodePort 30164,
-  # PVC uptime-kuma-data; scripts/k8s-move-uptime-kuma.sh). Kept for rollback only
+  # PVC uptime-kuma-data). Kept for rollback only
   # (removed, volume uptime_kuma_data untouched, data as of the cutover). Roll back
-  # with `scripts/k8s-move-uptime-kuma.sh rollback` and point $kuma_backend in nginx
+  # with `scripts/k8s-rollback.sh uptime-kuma` and point $kuma_backend in nginx
   # back to http://uptime-kuma:3001.
   uptime-kuma:
     profiles: ["legacy-k8s-moved"]
@@ -1604,12 +1611,11 @@ services:
   # infrastructure/homelab-mcp/README.md
   # ═════════════════════════════════════════════════════════════════════════════
   # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/homelab-mcp, NodePort 30142,
-  # OAuth store on PVC homelab-mcp-data, this image imported into containerd).
-  # Kept for rollback only: scripts/k8s-rollback-homelab-mcp.sh (pod to 0,
+  # OAuth store on PVC homelab-mcp-data, image from the local registry).
+  # Kept for rollback only: scripts/k8s-rollback.sh homelab-mcp (pod to 0,
   # OAuth store copied back, this container, nginx back), or
-  # `make k8s-rollback a=homelab-mcp`. Rebuilds still start here:
-  # `docker compose ... build homelab-mcp`, then import (homelab-k8s
-  # docs/runbook.md "Locally built images").
+  # `make k8s-rollback a=homelab-mcp`. New images: `make k8s-image i=homelab-mcp`
+  # (homelab-k8s docs/runbook.md "Locally built images").
   homelab-mcp:
     profiles: ["legacy-k8s-moved"]
     build:

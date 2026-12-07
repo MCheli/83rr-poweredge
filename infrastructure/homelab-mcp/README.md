@@ -256,7 +256,7 @@ OAuth store), NodePort 30142, the Argo CD Application ignores `replicas`.
 - **Checks**: `make k8s-logs a=homelab-mcp` (expect "Connected to Seafile
   library" and "Notes tools enabled"); `curl -s -o /dev/null -w '%{http_code}'
   -X POST https://mcp.markcheli.com/mcp` → 401.
-- **Rollback**: `scripts/k8s-rollback-homelab-mcp.sh` (pod to 0, OAuth store
+- **Rollback**: `scripts/k8s-rollback.sh homelab-mcp` (pod to 0, OAuth store
   copied back into the Compose volume, the Compose container, nginx back).
 
 ## Configuration
