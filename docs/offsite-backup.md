@@ -149,14 +149,19 @@ OFFSITE_LIMIT_UPLOAD_KIB=5000 setsid nohup scripts/offsite-backup.sh backup \
 tail -f logs/offsite-backup.log
 ```
 
-A manual `backup` sends no heartbeat; only `nightly` does.
+A manual `backup` sends no heartbeat; only `nightly` does. After a manual
+first backup and a passing `restore-test`, send one by hand with
+`scripts/offsite-backup.sh heartbeat`, so the monitor doesn't page before the
+first nightly run.
 
 Then uncomment the `offsite-backup` line in `infrastructure/cron/crontab` and
 install the crontab ([cron README](../infrastructure/cron/README.md)), and turn
 on the heartbeat monitor: set `"enabled": true` in
 `infrastructure/opensearch/config/alerting/monitors/offsite-backup-no-heartbeat.json`
-and run `apply-monitors.py offsite-backup-no-heartbeat`. It ships disabled
-because it would page every hour until the first nightly run.
+and run `apply-monitors.py offsite-backup-no-heartbeat`.
+
+Done 2026-12-07: first backup (capped at 5000 KiB/s), restore test, manual
+heartbeat, cron line installed, monitor enabled.
 
 ## Schedule
 

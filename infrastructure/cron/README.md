@@ -15,7 +15,7 @@ ntfy when a job fails and records its result for Grafana
 | 03:00 | `letsencrypt-renew` | renew the `*.ops` and `status` Let's Encrypt certificates, reload nginx |
 | 03:30 | `sbom-scan` | SBOMs of running containers to Dependency-Track (`docs/dependency-track.md`) |
 | 04:20 | `seafile-pull-work` | copy the work-laptop raw dump (kept only in Seafile) to `/data/ai-context/work-laptop` |
-| 05:00 (commented out until set up) | `offsite-backup` | encrypted off-site copy to Cloudflare R2 with restic; waits for `backup` if it is still running (`docs/offsite-backup.md`) |
+| 05:00 | `offsite-backup` | encrypted off-site copy to Cloudflare R2 with restic; waits for `backup` if it is still running (`docs/offsite-backup.md`) |
 | 08:00 / 08:30 | `*-demo-reseed` | restart the Tallied, Tasks and Cookbook public demos (they reseed on start) |
 | 08:15 and 09:15 | `ha-auto-update` | Home Assistant updates at 04:15 US Eastern; the script runs only in the matching hour, so DST needs no edit (`docs/home-assistant-auto-update.md`) |
 | hourly at :07 | `recent-ai-changes` | refresh the "Recently changed by AI" map note through basic-memory |

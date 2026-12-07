@@ -784,8 +784,9 @@ scripts/offsite-backup.sh backup
 OFFSITE_LIMIT_UPLOAD_KIB=5000 scripts/offsite-backup.sh backup   # optional upload cap in KiB/s (restic --limit-upload)
 scripts/offsite-backup.sh restore-test   # restore samples, compare SHA-256, clean up
 scripts/offsite-backup.sh snapshots
+scripts/offsite-backup.sh heartbeat      # send the success heartbeat by hand (after a manual first run)
 scripts/offsite-backup.sh nightly        # what cron runs (log: logs/offsite-backup.log, newest run)
-# cron (mcheli, 05:00 UTC; commented out in infrastructure/cron/crontab until set up):
+# cron (mcheli, 05:00 UTC; active since 2026-12-07):
 #   0 5 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh offsite-backup /home/mcheli/83rr-poweredge/scripts/offsite-backup.sh nightly >/dev/null 2>&1
 ```
 

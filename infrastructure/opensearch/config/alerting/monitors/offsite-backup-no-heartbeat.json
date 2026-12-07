@@ -2,7 +2,7 @@
   "type": "monitor",
   "monitor_type": "query_level_monitor",
   "name": "offsite-backup-no-heartbeat",
-  "enabled": false,
+  "enabled": true,
   "schedule": {
     "period": {
       "interval": 1,
