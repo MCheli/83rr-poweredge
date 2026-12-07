@@ -1,0 +1,56 @@
+# restic exclude patterns for scripts/offsite-backup.sh (container paths).
+# The script mounts the sources read-only under /src:
+#   /src/nas    = /mnt/nas/83rr-backup (the copies scripts/backup.sh makes)
+#   /src/share  = /storage/share       (Samba share, not in the NAS copy)
+#   /src/home/* = small files from /home/mcheli (secrets, ssh, kube)
+# A pattern also excludes everything below a matched directory; the last
+# matching line wins, so a "!" line re-includes. docs/offsite-backup.md
+# explains each choice.
+
+# --- Docker volume copies -----------------------------------------------------
+# Metrics history: large, churns every night, not worth paying to keep.
+/src/nas/latest/docker-volumes/83rr-poweredge_prometheus_data
+# Live Postgres data dirs copied while running (not consistent). The nightly
+# pg_dump files in databases/ are the real copy.
+/src/nas/latest/docker-volumes/83rr-poweredge_*_db_data
+# Re-downloaded on start.
+/src/nas/latest/docker-volumes/83rr-poweredge_house_transcriber_models
+/src/nas/latest/docker-volumes/83rr-poweredge_grafana_data/plugins
+# Knowledge's search index is rebuilt from the vault on start (app.sqlite stays).
+/src/nas/latest/docker-volumes/83rr-poweredge_knowledge_data/index.sqlite*
+
+# ARK: keep only the saves and server config (ShooterGame/Saved), not the
+# ~147 GB game install that steamcmd downloads again.
+/src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/*
+!/src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame
+/src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame/*
+!/src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame/Saved
+/src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame/Saved/Logs
+# ARK's own rolling world copies (TheIsland_WP_06.12.2026_17.29.24.ark and
+# .arkrbf, ~86 MB each, ~24 of them); restic's snapshot history replaces them.
+# TheIsland_WP.ark and TheIsland_WP_AntiCorruptionBackup.bak stay.
+/src/nas/latest/docker-volumes/83rr-poweredge_asa_server_files/ShooterGame/Saved/SavedArks/*/*_??.??.????_??.??.??.ark*
+
+# Plex: keep the databases (Plug-in Support), Preferences.xml, Metadata and
+# Media; drop caches, codecs, logs and crash dumps.
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Cache
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Codecs
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Logs
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Crash Reports
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Diagnostics
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Drivers
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/Library/Application Support/Plex Media Server/Updates
+/src/nas/latest/docker-volumes/83rr-poweredge_plex_config/**/Transcode
+
+# --- Config copy of the repo checkout -----------------------------------------
+# Logs only; the checkout's untracked secret files (.env, certs, openclaw) stay.
+/src/nas/latest/config/83rr-poweredge/logs
+/src/nas/latest/config/83rr-poweredge/infrastructure/nginx/logs
+/src/nas/latest/config/83rr-poweredge/**/__pycache__
+
+# --- Small home-dir files -----------------------------------------------------
+/src/home/kube/cache
+
+# --- Everywhere ---------------------------------------------------------------
+.DS_Store
+._*
