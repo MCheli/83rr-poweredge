@@ -5,6 +5,12 @@ failure, and how to test a restore without touching production. The authoritativ
 script is `scripts/backup.sh`; this doc describes the *intent* and *recovery
 procedure*. If they disagree, read the script.
 
+**Off-site copy**: the NAS sits next to the server. `scripts/offsite-backup.sh`
+copies most of this backup (not Plex media, the ARK install or the hot DB data
+dirs) encrypted to Cloudflare R2 with restic, nightly at 05:00 UTC once enabled.
+What it holds and how to rebuild from only 1Password + R2 when the NAS is gone
+too: [offsite-backup.md](offsite-backup.md).
+
 ---
 
 ## What is backed up

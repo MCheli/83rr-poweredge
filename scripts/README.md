@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 5, 2026 (`one-time/webmin-disable.sh` added: retires Webmin on the host, SECURITY_PLAN P0-5; see `one-time/README.md`)
+**Last Updated:** December 7, 2026 (`offsite-backup.sh` added: encrypted restic copy to Cloudflare R2, see `docs/offsite-backup.md`)
 **Infrastructure Version:** Phase 6 (NGINX + Cloudflare + Docker Compose)
 **Architecture:** Local execution (Docker Compose + Makefile)
 
@@ -754,6 +754,33 @@ python3 -m unittest scripts/test_ha_unifi_bandwidth_guard.py
 - Not needed if the UniFi bandwidth option is turned off again
 
 **Referenced in:** this file (set up 2026-11-27 with the HA "Network" dashboard and alerts)
+
+---
+
+### 25. `offsite-backup.sh` ⭐ OFF-SITE BACKUP
+**Purpose:** Encrypted off-site copy of the NAS backup (plus `/storage/share` and a few home-dir credential files) to a Cloudflare R2 bucket with restic
+**Size:** 15KB (+ `infrastructure/offsite-backup/excludes.txt`)
+**Language:** Bash (restic runs in the digest-pinned `restic/restic` container)
+
+**Description:**
+Backs up the consistent copies `backup.sh` made on the NAS (`latest/{ai-context,ai-context-db,config,seafile,docker-volumes}` and the newest dump of each database), minus Plex media, live/hot DB data dirs, Prometheus, the ARK install and regenerable caches. restic encrypts client-side; credentials come from `~/.config/restic-offsite/env` (mode 600, outside the repo; values in 1Password "R2 offsite backup (restic)"). `nightly` waits for a running `backup.sh` (up to 2 h), backs up, applies retention (7 daily / 4 weekly / 6 monthly, prune on Sundays), on Sundays runs `check --read-data-subset=5%` and a restore test with checksum comparison, then sends the `offsite-backup-heartbeat` doc to OpenSearch. Any failure exits non-zero for `cron-notify.sh`. Full details and disaster recovery: `docs/offsite-backup.md`.
+
+**Usage:**
+```bash
+scripts/offsite-backup.sh measure        # dry run of the selection into a throwaway local repo (no R2, no credentials)
+scripts/offsite-backup.sh init           # once; no-op if the repository exists
+scripts/offsite-backup.sh backup
+scripts/offsite-backup.sh restore-test   # restore samples, compare SHA-256, clean up
+scripts/offsite-backup.sh snapshots
+scripts/offsite-backup.sh nightly        # what cron runs (log: logs/offsite-backup.log, newest run)
+# cron (mcheli, 05:00 UTC; commented out in infrastructure/cron/crontab until set up):
+#   0 5 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh offsite-backup /home/mcheli/83rr-poweredge/scripts/offsite-backup.sh nightly >/dev/null 2>&1
+```
+
+**When to Use:**
+- Runs itself nightly once enabled; run `measure` after changing the selection, `restore-test` whenever you want proof the copy is readable
+
+**Referenced in:** docs/offsite-backup.md, docs/BACKUP_RESTORE.md, infrastructure/cron/
 
 ---
 
