@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 7, 2026 (k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 8, 2026 (`sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -279,16 +279,25 @@ Talks to the Dependency-Track API without nginx: its k3s NodePort
 docker bridge only after a rollback; `DT_URL` overrides), reads
 `DT_API_KEY` / `DT_TRIAGE_API_KEY` / `NTFY_PUBLISH_TOKEN` from `.env`, logs to
 `logs/sbom-scan.log`, sends one ntfy push (topic `homelab`) on failure, one when analyses need review and one listing suppressions carried to a newer build (each also logged).
-No sudo; needs the docker group.
+No sudo and no containerd socket.
 
-k3s (since 2026-12-07): every running pod container in the cluster is scanned
-as well, from the registry by the digest it runs (`syft scan registry:...`;
-k3s keeps images in its own containerd). Project names continue the Compose
-ones: a moved app's container is named after its namespace and the old
-`container_name` (`flask-api`), a CloudNativePG instance takes its cluster name
-(`tasks-demo-db`), other pods are `<namespace>-<container>` (`argocd-server`).
-`--deactivate-missing` counts k3s workloads as present, so a moved app is never
-deactivated. Needs `kubectl` with `~/.kube/config` (the script sets
+k3s (since 2026-12-07): the running pod containers are the list (Docker runs
+nothing, so an empty `docker ps` is normal; only Compose services count there,
+for a rollback, never one-off `docker run` containers). Each is scanned from
+the registry by the digest it runs (`syft scan registry:...`; the local
+registry `localhost:5000` over plain http; k3s keeps images in its own
+containerd, which Syft can't open). An image k3s runs without a registry
+digest (nginx-edge until its first `make k8s-image` build) is read from
+Docker's copy by image ID. Project names continue the Compose ones: a moved
+app's container is named after its namespace and the old `container_name`
+(`flask-api`), or its Deployment when that differs (`server-site-preview`); a
+container named `<namespace>-…` keeps its name (`tallied-scheduler`,
+`seafile-notification`); seafile's `mariadb` is `seafile-db` and the edge's
+`nginx`/`nginx-exporter` keep those names; a CloudNativePG instance takes its
+cluster name (`tasks-demo-db`); other pods are `<namespace>-<container>`
+(`argocd-server`). Terminating pods and the edge's `reloader` sidecar are
+skipped. `--deactivate-missing` counts k3s workloads as present, so a moved app
+is never deactivated. Needs `kubectl` with `~/.kube/config` (the script sets
 `KUBECONFIG` for cron).
 
 **Usage:**
@@ -303,10 +312,10 @@ scripts/sbom-scan.sh --deactivate-missing [--dry-run]            # no scan: deac
 ```
 
 **When to Use:**
-- Runs from mcheli's crontab: `30 3 * * * /home/mcheli/83rr-poweredge/scripts/sbom-scan.sh >/dev/null 2>&1`
+- Runs from mcheli's crontab: `30 3 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh sbom-scan /home/mcheli/83rr-poweredge/scripts/sbom-scan.sh >/dev/null 2>&1`
 - Manually after bumping an image, to see its findings before the next night.
 - `--migrate-stable` once after deploying the stable-version change (dry run first). Idempotent: containers already on `running` are skipped, analyses are never overwritten. Needs a working `DT_TRIAGE_API_KEY`.
-- `--deactivate-missing` once, by hand, after removing a service: sets `active=false` on every version of each `sbom-scan`-tagged project whose name matches no existing container, running or stopped (refuses if `docker ps -a` is empty). If the container returns, the nightly run reactivates its `running` version.
+- `--deactivate-missing` once, by hand, after removing a service: sets `active=false` on every version of each `sbom-scan`-tagged project whose name matches no existing container, running or stopped, in k3s or Docker (refuses if neither lists anything). If the container returns, the nightly run reactivates its `running` version.
 
 **Referenced in:** docs/dependency-track.md
 
