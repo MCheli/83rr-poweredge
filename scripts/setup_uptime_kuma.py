@@ -46,6 +46,8 @@ PUBLIC_MONITORS = [
     ("Home Assistant", "https://home.markcheli.com"),
     ("Tallied", "https://money.markcheli.com"),
     ("Tasks", "https://tasks.markcheli.com"),
+    # Public demo (made-up vault, reseeded nightly by cron); added 2026-12-08.
+    ("Knowledge demo", "https://knowledge-demo.markcheli.com/api/health"),
 ]
 
 # External SaaS dependencies — failing one of these means our alerts may not
