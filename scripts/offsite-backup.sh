@@ -179,9 +179,15 @@ is_sunday() { [[ $(date -u +%u) -eq 7 ]]; }
 # --- waiting for the NAS copy -------------------------------------------------
 # backup.sh takes no lock, so look for its process (cron runs it through
 # cron-notify.sh, whose command line also names scripts/backup.sh).
+# Only a shell actually running backup.sh counts (its command line starts with
+# the interpreter and the script). A bare `pgrep -f scripts/backup.sh` also
+# matched anything that merely mentions the script, e.g. a `while pgrep -f
+# scripts/backup.sh` wait loop left in an ssh session, which matched itself and
+# never ended: on 2026-12-08 that made the 05:00 run wait 2 h and give up.
+BACKUP_PROC_RE='^(/usr)?/bin/(ba)?sh [^ ]*scripts/backup\.sh( |$)'
 wait_for_nas_backup() {
     local waited=0
-    while pgrep -f 'scripts/backup\.sh' >/dev/null; do
+    while pgrep -f "$BACKUP_PROC_RE" >/dev/null; do
         if [[ $waited -eq 0 ]]; then
             log "backup.sh is still running; waiting up to $((WAIT_FOR_BACKUP_S / 60)) min"
         fi
