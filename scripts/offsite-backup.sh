@@ -177,11 +177,15 @@ fi
 is_sunday() { [[ $(date -u +%u) -eq 7 ]]; }
 
 # --- waiting for the NAS copy -------------------------------------------------
-# backup.sh takes no lock, so look for its process (cron runs it through
-# cron-notify.sh, whose command line also names scripts/backup.sh).
+# backup.sh takes no lock, so look for its process: bash running the script
+# itself (cron's and by-hand runs alike). Anchored, because a bare
+# 'scripts/backup\.sh' also matched any shell whose command line merely
+# mentions it: two leftover `while pgrep ...` loops did that on 2026-12-08 and
+# the nightly run waited 2 h for a backup.sh that had finished at 03:28.
+BACKUP_SH_PATTERN='^(/usr)?(/bin/)?bash [^ ]*scripts/backup\.sh( |$)'
 wait_for_nas_backup() {
     local waited=0
-    while pgrep -f 'scripts/backup\.sh' >/dev/null; do
+    while pgrep -f "$BACKUP_SH_PATTERN" >/dev/null; do
         if [[ $waited -eq 0 ]]; then
             log "backup.sh is still running; waiting up to $((WAIT_FOR_BACKUP_S / 60)) min"
         fi
