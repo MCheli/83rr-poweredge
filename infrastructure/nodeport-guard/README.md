@@ -24,7 +24,7 @@ nginx's addresses, to:
   containers reach k3s only through NodePorts.
 
 Not affected: the host itself (cron jobs such as `recent-ai-changes`), pods
-(knowledge and homelab-mcp use the in-cluster name), the LAN (refused by the
+(knowledge uses the in-cluster name; so did homelab-mcp until it was retired), the LAN (refused by the
 NetworkPolicy), other NodePorts (nginx, Prometheus and Uptime Kuma use them).
 
 A dropped connection times out (REJECT isn't allowed in `mangle`).

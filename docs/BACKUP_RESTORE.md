@@ -80,7 +80,7 @@ is a backup failure.
 |---|---|
 | `ntfy/ntfy-data` | ntfy users, access rules, tokens (`user.db`) and the 72 h message cache |
 | `knowledge/knowledge-data` | Knowledge's `app.sqlite` (users, grants, API keys, saved layouts) and `index.sqlite` (regenerable); copied live |
-| `homelab-mcp/homelab-mcp-data` | homelab-mcp's OAuth proxy store (claude.ai client registrations, refresh tokens); restore owned 10001:999 |
+| `session-dispatch/session-dispatch-data` | the Session dispatch connector's OAuth store (`oauth.db`, SQLite: claude.ai client registrations, hashed tokens); restore owned 10001:10001. Losing it only means reconnecting the connector. (homelab-mcp's `homelab-mcp-data` until its retirement; its last mirror stays under `k3s-volumes/`) |
 | `deptrack/deptrack-data` | Dependency-Track's KEK keyset: **restore it together with the `deptrack_*.sql.gz` dump** |
 | `prometheus/prometheus-data` | Prometheus's 30-day TSDB (since phase 6, 2026-12-07; copied live like the Compose volume was); restore owned 65534:65534 |
 | `grafana/grafana-data` | `grafana.db` (users, preferences, alert state, silences, annotations; dashboards and rules come from homelab-k8s provisioning); copied live, WAL files included; restore owned 472:0 |
@@ -116,7 +116,7 @@ function, so the list is what a real run would delete.
 | basic-memory `memory.db` (SQLite, 650 MB) | `latest/ai-context-db/memory.db.gz` (~290 MB) | basic-memory's index of the notes vault (entities, relations, search and vector index). Copied with the SQLite backup API from inside basic-memory (the k3s pod through `kubectl exec` since 2026-12-07, or the Compose container when it runs; no `sqlite3` on the host; neither running is a recorded failure), checked with `PRAGMA quick_check`, gzipped to `.partial` and renamed, so a failed run never replaces the previous good copy. Regenerable from `notes/` (a full reindex takes a while), so it's a convenience, not the only copy of anything |
 
 The AI Context part can be run on its own (mirror, DB copy and the k3s PVCs
-`homelab-mcp-data` and `knowledge-data`; no snapshot, cleanup or heartbeat):
+`knowledge-data`; no snapshot, cleanup or heartbeat):
 `~/83rr-poweredge/scripts/backup.sh --only ai-context` (about 2.5 min). Its
 failures are recorded like every other part, so in the nightly run they
 suppress the success heartbeat.
@@ -143,7 +143,6 @@ kept).
 | `83rr-poweredge_uptime_kuma_data` | 666 M | Uptime Kuma monitors, notifications, status page, heartbeat history (SQLite; copied live, WAL files included) |
 | `83rr-poweredge_ntfy_data` | <1 M | ntfy users, access rules and tokens (`user.db`); message cache. Since 2026-12-07 the rollback copy as of the k3s cutover (live data: `k3s-volumes/ntfy_ntfy-data`); same for `deptrack_data` below |
 | `83rr-poweredge_deptrack_data` | small | Dependency-Track's KEK keyset (`.dependency-track/keys/`). **Restore it together with the `deptrack_*.sql.gz` dump**: without it the secrets stored in the DB (ntfy token, GitHub token) can't be decrypted and must be re-entered (`scripts/deptrack-setup.sh apply`) |
-| `83rr-poweredge_homelab_mcp_data` | <1 M | homelab-mcp's OAuth proxy store (`oauth-proxy/`: registered claude.ai clients, refresh and upstream tokens; JSON files, no SQLite). Without it claude.ai just has to reconnect the connector once. Owned by uid 10001 (`mcp`) in the container. Since 2026-12-07 the rollback copy as of the k3s cutover (live: `k3s-volumes/homelab-mcp_homelab-mcp-data`) |
 
 ---
 
@@ -277,7 +276,7 @@ for vol in 83rr-poweredge_grafana_data 83rr-poweredge_prometheus_data \
            83rr-poweredge_asa_server_files \
            83rr-poweredge_uptime_kuma_data 83rr-poweredge_ntfy_data \
            83rr-poweredge_cookbook_db_data 83rr-poweredge_knowledge_data \
-           83rr-poweredge_deptrack_data 83rr-poweredge_homelab_mcp_data; do
+           83rr-poweredge_deptrack_data; do
   docker volume create "$vol"
   # Docker's data root on this host is /data/docker, not /var/lib/docker; ask Docker for the path.
   sudo rsync -aL "/mnt/nas/83rr-backup/latest/docker-volumes/$vol/" \
@@ -310,10 +309,10 @@ gunzip -c /mnt/nas/83rr-backup/latest/ai-context-db/memory.db.gz \
 Then reinstall the AI Context cron lines (git auto-commit, Seafile backup push,
 recent-ai-changes, work-laptop pull: see `infrastructure/ai-context/README.md`)
 and start the stack: in k3s (since 2026-12-07) Argo CD recreates basic-memory,
-the Obsidian clients, knowledge and homelab-mcp from MCheli/homelab-k8s (their
-pods mount these host folders; put the knowledge and homelab-mcp PVC
-directories back from `latest/k3s-volumes/` before scaling those two up, and
-re-import the two locally built images: homelab-k8s `docs/runbook.md`); or,
+the Obsidian clients and knowledge from MCheli/homelab-k8s (their
+pods mount these host folders; put the knowledge PVC directory back from
+`latest/k3s-volumes/` before scaling it up, and re-import the locally built
+obsidian-headless image: homelab-k8s `docs/runbook.md`); or,
 without k3s, from `infrastructure/ai-context/docker-compose.yml` with
 `--profile legacy-k8s-moved`.
 `git -C /data/ai-context/notes log -1` shows how fresh the restored notes are;

@@ -128,7 +128,7 @@ Auth is deny-all; users and tokens live in `user.db` on the `ntfy-data` PVC:
 |---|---|---|
 | `alerts` | write-only `homelab` | its token is `NTFY_PUBLISH_TOKEN` in `.env`; OpenSearch + Kuma send `Authorization: Bearer <token>` |
 | `mark` | read-only `homelab` | the ntfy app on Mark's phone (server `https://ntfy.markcheli.com`, subscribe to `homelab`) |
-| `claude-reader` | read-only `homelab` | homelab-mcp's `alerts_recent` tool (claude.ai); its token is `NTFY_READ_TOKEN` in `.env` (since 2026-12-05; rotation in `infrastructure/homelab-mcp/README.md`) |
+| `claude-reader` | read-only `homelab` | control-page (its alerts feed and the claude.ai control connector at control.markcheli.com; homelab-mcp's `alerts_recent` until its retirement); its token is `NTFY_READ_TOKEN` in `.env` (since 2026-12-05), copied into control-page's Secret as `CONTROL_NTFY_TOKEN` |
 
 ```bash
 kubectl -n ntfy exec deploy/ntfy -- ntfy user list          # users + access

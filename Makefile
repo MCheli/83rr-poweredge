@@ -26,7 +26,7 @@ help:
 	@echo "  make k8s-restart a=APP   - Rolling restart of its Deployments (demos reseed on start)"
 	@echo "  make k8s-psql a=APP      - psql as postgres in an app's CloudNativePG database"
 	@echo "  make k8s-dump a=APP      - Run the app's nightly pg_dump job now"
-	@echo "  make k8s-image i=NAME    - Build + push a server-built image (homelab-mcp, obsidian-headless, nginx-edge)"
+	@echo "  make k8s-image i=NAME    - Build + push a server-built image (obsidian-headless, nginx-edge)"
 	@echo "  make k8s-rollback a=APP  - Back to the old Compose service (edge first; until Tasks #290)"
 	@echo "  make deploy-tasks / deploy-cookbook - DB backup, newest image now, checks"
 	@echo "  make purge-cache s=NAME  - Purge Cloudflare's cache for a site (cookbook, personal-website, ...)"
@@ -124,7 +124,7 @@ k8s-dump:
 
 # Images built here, pushed to the local registry (homelab-k8s apps/registry).
 k8s-image:
-	@if [ -z "$(i)" ]; then echo "Error: i=homelab-mcp|obsidian-headless|nginx-edge"; exit 1; fi
+	@if [ -z "$(i)" ]; then echo "Error: i=obsidian-headless|nginx-edge"; exit 1; fi
 	scripts/k8s-image.sh $(i)
 
 # Back to the old Compose service (data as of its cutover). Works while the

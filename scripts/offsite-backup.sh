@@ -89,7 +89,7 @@ NAS_TARGETS=(
     latest/seafile
     latest/docker-volumes
     # Every k3s PVC mirror (backup.sh K3S_VOLUMES: ntfy, Dependency-Track's
-    # KEK, knowledge, homelab-mcp, Grafana, Uptime Kuma, the game worlds, Plex's
+    # KEK, knowledge, session-dispatch, Grafana, Uptime Kuma, the game worlds, Plex's
     # config), with the per-volume choices the Compose volumes had (excludes:
     # no Prometheus TSDB, ARK only its saves, Plex no caches; the media
     # library stays out). Whole folder since 2026-12-08 (task #295).
