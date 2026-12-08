@@ -89,6 +89,7 @@ Per-app manifests: homelab-k8s `apps/<namespace>`. The column "notes" keeps what
 | cookbook | 30121, CNPG `cookbook-db` | AI on each user's own Anthropic key (no server key); `scripts/cookbook-deploy.sh` |
 | tallied + scheduler | 30242 (Docker-nginx rollback only), CNPG `tallied-db` | public Postgres on the host's **5432** on purpose: Service `tallied-db-public` (externalIP, eTP Local so clients keep their address; LAN NodePort 30243); `tld_*` household roles hostssl+scram from anywhere, `tallied`/`tallied_app`/`postgres`/`tallied_sql_runner_*` only from pods; fail2ban jail `postgresql-tallied` bans in mangle PREROUTING before kube-proxy's DNAT (`infrastructure/fail2ban/README.md`); Fluent Bit rebuilds the old log line for it |
 | tasks-demo, cookbook-demo, tallied-demo | 30102, 30103, 30104, CNPG `<app>-db` | read-only made-up data (Claudius Banks), each app reaches only its own DB; cron `kubectl rollout restart`s them nightly to reseed |
+| knowledge-demo | 30108, emptyDir | Knowledge in demo mode: a made-up vault (Claudius Banks) generated on every start, visitors may edit it; DNS-only egress, so no route to the real notes; `knowledge-demo-env` Secret (its own JWT secret and pepper); reset by the same nightly restart |
 | seafile (+ MariaDB, Redis, notification) | 30201 web, 30202 notification | `/storage/seafile` hostPath; digests in homelab-k8s `apps/seafile/kustomization.yaml`; upgrades: dump first (`docs/seafile-upgrade-2026-11.md` for the 12/13 changes) |
 | plex | hostNetwork (32400) | config PVC `plex-config`, `/storage/media` read-only; digest-pinned, must stay ≥ 1.43.3.10861; unauthenticated public requests get 401 (the edge's pod address is outside `allowedNetworks`) |
 | minecraft | hostPort 25565 | Paper, world on PVC `minecraft-data`; DNS-only record |
@@ -135,7 +136,7 @@ Root `.env` (gitignored; `.env.example` lists every variable without values): Cl
 
 ## 📊 Service Endpoints
 
-**Public (Cloudflare proxied, A → 173.48.155.66)**: www, flask, cookbook, cookbook-demo, money, money-demo, tasks, tasks-demo, files, videos, home, knowledge, mcp, ntfy, status `.markcheli.com`. **DNS-only**: `minecraft.markcheli.com` (25565). **ARK**: 7777/udp on the public IP.
+**Public (Cloudflare proxied, A → 173.48.155.66)**: www, flask, cookbook, cookbook-demo, money, money-demo, tasks, tasks-demo, files, videos, home, knowledge, knowledge-demo, mcp, ntfy, status `.markcheli.com`. **DNS-only**: `minecraft.markcheli.com` (25565). **ARK**: 7777/udp on the public IP.
 
 **LAN-only (`*.ops.markcheli.com` → 192.168.1.179, DNS-only, Let's Encrypt)**: dashboard (Grafana; admin / `GRAFANA_ADMIN_PASSWORD`), prometheus, logs (OpenSearch Dashboards), opensearch, report, deptrack (own login, 1Password), energy, openclaw, memory (`/mcp`, Mac mini only). The `*.ops` vhosts share the public :443 listener, so every one carries `allow 192.168.1.0/24; deny all;`, and Prometheus/OpenSearch add basic auth ("Ops Services"). Argo CD: https://192.168.1.179:30443 (LAN).
 
