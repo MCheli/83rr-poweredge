@@ -10,7 +10,7 @@ Until December 2026 everything ran in Docker Compose. Over one day (2026-12-07/0
 |---|---|
 | Kubernetes manifests (every app, the edge's vhosts, Grafana dashboards and alert rules, Prometheus scrape config) | **MCheli/homelab-k8s** (private): `apps/<app>/`, one Argo CD Application per app in `argocd/applications/`. What is on its `main` is what runs. |
 | Host config the cluster doesn't own: crontab, backups, UPS shutdown, fail2ban, firewall guards, sysctl, Let's Encrypt renewal, Home Assistant jobs | **this repo**: `infrastructure/` (install scripts with a header each) and `scripts/` |
-| Images built on the server (homelab-mcp, the Obsidian Sync client, the edge nginx) | this repo (`infrastructure/homelab-mcp`, `infrastructure/ai-context`, `infrastructure/nginx/Dockerfile.edge`), pushed to a local registry with `make k8s-image` |
+| Images built on the server (the Obsidian Sync client, the edge nginx) | this repo (`infrastructure/ai-context`, `infrastructure/nginx/Dockerfile.edge`), pushed to a local registry with `make k8s-image` |
 | OpenSearch index template, ingest pipeline, alert monitors and saved dashboards | this repo, `infrastructure/opensearch/` (applied to the cluster by its scripts) |
 | App images (`ghcr.io/mcheli/*`) | each app's own repo; Argo CD Image Updater rolls a new `:latest` within ~2 minutes |
 | Secrets | Kubernetes Secrets made on the server from `.env` (gitignored; `.env.example` lists the names), never in git |
@@ -37,7 +37,7 @@ Until December 2026 everything ran in Docker Compose. Over one day (2026-12-07/0
 | Seafile (file sync) | https://files.markcheli.com | `seafile` |
 | Plex | https://videos.markcheli.com | `plex` (hostNetwork) |
 | Knowledge (AI Context notes reader/editor) | https://knowledge.markcheli.com | `knowledge` |
-| homelab-mcp (claude.ai connector: notes, Mac mini sessions, iMessage) | https://mcp.markcheli.com/mcp | `homelab-mcp` |
+| claude.ai connectors, one per app (directory at https://mcp.markcheli.com): Notes, 83RR control, iMessage, Session dispatch (Mac mini sessions) | https://knowledge.markcheli.com/mcp, https://control.markcheli.com/mcp, https://imessage.markcheli.com/mcp, https://dispatch.markcheli.com/mcp | `knowledge`, `control-page`, `imessage-mcp`, `session-dispatch`, `mcp-directory` |
 | basic-memory (notes MCP) + Obsidian Sync clients | https://memory.ops.markcheli.com/mcp (Mac mini only) | `basic-memory`, `obsidian-sync-*` |
 | house-transcriber (indoor camera speech → notes vault; outbound only) | - | `house-transcriber` |
 | ntfy (alerts to the phone) | https://ntfy.markcheli.com | `ntfy` |
@@ -69,7 +69,7 @@ make k8s-dump a=tasks       # run the nightly dump now
 **Deploying**
 - New app image: push to the app repo; CI publishes `:latest`, Argo CD Image Updater rolls it within ~2 minutes (new pod Ready before the old one stops). `make deploy-tasks` / `make deploy-cookbook` add a DB backup and checks.
 - Config change (env, resources, vhosts, alert rules, a new app): a PR to MCheli/homelab-k8s; Argo CD applies `main` within 3 minutes.
-- Server-built image: `make k8s-image i=homelab-mcp` (or `obsidian-headless`, `nginx-edge`), then bump `newTag` in homelab-k8s.
+- Server-built image: `make k8s-image i=obsidian-headless` (or `nginx-edge`), then bump `newTag` in homelab-k8s.
 - Third-party images are pinned by digest in homelab-k8s and bumped deliberately.
 
 **Backups**: `scripts/backup.sh` runs nightly (02:00 UTC) to the Synology NAS: the CNPG dumps, every PVC that holds state, Seafile's data, the AI Context vaults and the host config; `scripts/offsite-backup.sh` sends an encrypted restic copy to Cloudflare R2 at 05:00 UTC. A failed or missing run alerts through ntfy. What is covered and how to restore: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/offsite-backup.md](docs/offsite-backup.md).
@@ -93,7 +93,7 @@ make k8s-dump a=tasks       # run the nightly dump now
 │   ├── nut/               # UPS shutdown and power restore
 │   ├── nodeport-guard/    # Firewall guard for NodePorts and pod addresses
 │   ├── opensearch/        # Index template, pipeline, ISM, alert monitors, saved objects
-│   ├── homelab-mcp/       # claude.ai connector (source of the server-built image)
+│   ├── homelab-mcp/       # README only: the retired 83RR connector and where its tools went
 │   ├── ai-context/        # Obsidian Sync client image; AI Context vault notes
 │   ├── nginx/             # Edge image (Dockerfile.edge); the Compose nginx rollback copy
 │   ├── asa/ openclaw/     # Read in place by their pods (ARK's config template; OpenClaw's gitignored state)

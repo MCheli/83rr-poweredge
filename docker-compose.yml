@@ -1014,7 +1014,8 @@ services:
       - TASKS_TEST_USER_PASSWORD=${TASKS_TEST_USER_PASSWORD}
       - TASKS_DEMO_URL=https://tasks-demo.markcheli.com
       # MCP connector built into the app (https://tasks.markcheli.com/mcp): PUBLIC_URL is the
-      # OAuth issuer; the sign-in allowlist is the same one homelab-mcp uses. Never on the demo.
+      # OAuth issuer; the sign-in allowlist is HOMELAB_MCP_ALLOWED_EMAILS in .env (the name
+      # outlived retired homelab-mcp; every MCP connector uses this list). Never on the demo.
       - TASKS_PUBLIC_URL=https://tasks.markcheli.com
       - TASKS_MCP_ALLOWED_EMAILS=${HOMELAB_MCP_ALLOWED_EMAILS:-}
     networks:
@@ -1597,70 +1598,13 @@ services:
     networks:
       - infrastructure
 
-  # ═════════════════════════════════════════════════════════════════════════════
-  # homelab-mcp: claude.ai connector (remote MCP server)
-  # Lets Claude list and read the Seafile "AI Context" library from any chat,
-  # search/read the same notes through basic-memory (read-only notes_* tools) and,
-  # when HOMELAB_MCP_BUS_SSH_TARGET is set, start Claude Code sessions on the Mac
-  # mini over the LAN (ssh to its bus-gateway; the mini has no public port).
-  # Sign-in is Google OAuth limited to HOMELAB_MCP_ALLOWED_EMAILS; Seafile access
-  # is a read-only token for that one library (startup fails on an rw token).
-  # Built locally from infrastructure/homelab-mcp (no GHCR image, so watchtower
-  # leaves it alone). HOMELAB_MCP_* use :- (not :?) so a missing value can't
-  # block `up` for every other service; the app itself exits naming what's unset. Edge nginx: mcp.markcheli.com. Docs:
-  # infrastructure/homelab-mcp/README.md
-  # ═════════════════════════════════════════════════════════════════════════════
-  # Moved to k3s 2026-12-07 (MCheli/homelab-k8s apps/homelab-mcp, NodePort 30142,
-  # OAuth store on PVC homelab-mcp-data, image from the local registry).
-  # Kept for rollback only: scripts/k8s-rollback.sh homelab-mcp (pod to 0,
-  # OAuth store copied back, this container, nginx back), or
-  # `make k8s-rollback a=homelab-mcp`. New images: `make k8s-image i=homelab-mcp`
-  # (homelab-k8s docs/runbook.md "Locally built images").
-  homelab-mcp:
-    profiles: ["legacy-k8s-moved"]
-    build:
-      context: ./infrastructure/homelab-mcp
-    image: homelab-mcp:local
-    container_name: homelab-mcp
-    restart: unless-stopped
-    logging: *default-logging
-    depends_on:
-      - seafile
-    environment:
-      - PUBLIC_BASE_URL=https://mcp.markcheli.com
-      - ALLOWED_EMAILS=${HOMELAB_MCP_ALLOWED_EMAILS:-}
-      - GOOGLE_CLIENT_ID=${HOMELAB_MCP_GOOGLE_CLIENT_ID:-}
-      - GOOGLE_CLIENT_SECRET=${HOMELAB_MCP_GOOGLE_CLIENT_SECRET:-}
-      - JWT_SIGNING_KEY=${HOMELAB_MCP_JWT_SIGNING_KEY:-}
-      - SEAFILE_REPO_TOKEN=${HOMELAB_MCP_SEAFILE_TOKEN:-}
-      - SEAFILE_URL=http://seafile
-      - SEAFILE_PUBLIC_URL=https://files.markcheli.com
-      - SEAFILE_HOST_HEADER=files.markcheli.com
-      # Optional Mac mini session bus (empty target = tools not offered)
-      - BUS_SSH_TARGET=${HOMELAB_MCP_BUS_SSH_TARGET:-}
-      - BUS_SSH_KEY_B64=${HOMELAB_MCP_BUS_SSH_KEY_B64:-}
-      - BUS_SSH_HOST_KEY=${HOMELAB_MCP_BUS_SSH_HOST_KEY:-}
-      # notes_* tools forwarded to basic-memory (in k3s since 2026-12-07, NodePort
-      # 30140; rollback: http://basic-memory:8000/mcp). Set HOMELAB_MCP_NOTES_MCP_URL=
-      # (empty) in .env to turn them off; basic-memory being down only disables them.
-      - NOTES_MCP_URL=${HOMELAB_MCP_NOTES_MCP_URL-http://192.168.1.179:30140/mcp}
-      # Read-only alerts_recent tool: polls ntfy topic homelab (k3s NodePort on the
-      # host since 2026-12-07) as ntfy user claude-reader (read-only on homelab only).
-      # Empty = tool not offered.
-      - NTFY_READ_TOKEN=${NTFY_READ_TOKEN:-}
-      - NTFY_URL=http://192.168.1.179:30105
-    volumes:
-      # OAuth client registrations + encrypted upstream tokens (FASTMCP_HOME)
-      - homelab_mcp_data:/data
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    networks:
-      - infrastructure
+  # homelab-mcp (the single "83RR" claude.ai connector at mcp.markcheli.com) was
+  # retired at the per-app MCP split cutover (Tasks #315); its Compose rollback
+  # service is gone with it. Its tools live in MCheli/knowledge (/mcp, notes),
+  # MCheli/83rr-control (control.markcheli.com), MCheli/imessage-mcp and
+  # MCheli/session-dispatch. Code and the old service: infrastructure/homelab-mcp/README.md.
+  # The Docker volume 83rr-poweredge_homelab_mcp_data is left on disk (not
+  # declared any more); delete it with the other rollback volumes (Tasks #290).
 
   # ═════════════════════════════════════════════════════════════════════════════
   # house-transcriber: speech heard by the 5 indoor UniFi cameras → AI Context
@@ -1783,7 +1727,6 @@ volumes:
   uptime_kuma_data:
   ntfy_data:
   seafile_db:
-  homelab_mcp_data:
   house_transcriber_models:
   # ASA — Docker-managed (lives on / since steamcmd is fussy about bind mounts)
   asa_server_files:

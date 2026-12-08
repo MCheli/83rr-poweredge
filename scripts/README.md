@@ -635,7 +635,7 @@ Dumps the Postgres/MariaDB databases, rsyncs the project dir, Seafile data, `/da
 ```bash
 scripts/backup.sh                     # full run (what cron runs at 02:00 UTC, through cron-notify.sh)
 scripts/backup.sh --dry-run           # what would be copied and pruned
-scripts/backup.sh --only ai-context   # AI Context mirror + basic-memory DB + the homelab-mcp-data and knowledge-data PVCs only (no snapshot/cleanup/heartbeat)
+scripts/backup.sh --only ai-context   # AI Context mirror + basic-memory DB + the knowledge-data PVC only (no snapshot/cleanup/heartbeat)
 ```
 
 **When to Use:**
@@ -763,10 +763,10 @@ venv/bin/python scripts/kuma-maintenance.py list
 ### 26. `k8s-rollback.sh` ⚠️ EMERGENCY
 **Purpose:** Roll one app back from k3s to its old Docker Compose service (until Tasks #290)
 **Size:** 12KB
-**Language:** Bash (on the server as mcheli; kubectl, docker compose; homelab-mcp's OAuth-store copy needs sudo)
+**Language:** Bash (on the server as mcheli; kubectl, docker compose)
 
 **Description:**
-The one maintained rollback since the k3s move ended (it replaced the phase 7/8, Uptime Kuma and homelab-mcp move scripts, which are in git history). `edge` starts the Docker nginx (Docker's DNAT for 80/443 wins over the k3s edge's hostPorts at once); it must come first for any app nginx serves, since only it reaches Compose containers by name. `<app>` scales the k3s Deployment(s) to 0 where two writers would clash (the SQLite/single-writer apps, games, Plex, Seafile, Tallied), starts the Compose service from the `legacy-k8s-moved` profile (databases follow through `depends_on`), swaps the app's NodePort back to its Compose upstream in `infrastructure/nginx/conf.d/production.conf` (every use of that NodePort; `nginx -t`, reload, reverted on failure) and prints any extra step (Grafana datasource, Fluent Bit output, Kuma setup). Special cases: `tallied` also removes the 5432 externalIP; `fluent-bit` unlabels the node; `homelab-mcp` copies the pod's OAuth store back into the Compose volume first (sudo). `house-transcriber` refuses until its Deployment is at 0 in git. Data comes back as of each app's cutover (2026-12-07/08). The Docker nginx serves this repo's `production.conf`, a copy as of the edge move. Rolling forward again: the script's header.
+The one maintained rollback since the k3s move ended (it replaced the phase 7/8, Uptime Kuma and homelab-mcp move scripts, which are in git history). `edge` starts the Docker nginx (Docker's DNAT for 80/443 wins over the k3s edge's hostPorts at once); it must come first for any app nginx serves, since only it reaches Compose containers by name. `<app>` scales the k3s Deployment(s) to 0 where two writers would clash (the SQLite/single-writer apps, games, Plex, Seafile, Tallied), starts the Compose service from the `legacy-k8s-moved` profile (databases follow through `depends_on`), swaps the app's NodePort back to its Compose upstream in `infrastructure/nginx/conf.d/production.conf` (every use of that NodePort; `nginx -t`, reload, reverted on failure) and prints any extra step (Grafana datasource, Fluent Bit output, Kuma setup). Special cases: `tallied` also removes the 5432 externalIP; `fluent-bit` unlabels the node. homelab-mcp had a case too until it was retired (per-app MCP split; `infrastructure/homelab-mcp/README.md`). `house-transcriber` refuses until its Deployment is at 0 in git. Data comes back as of each app's cutover (2026-12-07/08). The Docker nginx serves this repo's `production.conf`, a copy as of the edge move. Rolling forward again: the script's header.
 
 **Usage:**
 ```bash
@@ -783,16 +783,16 @@ scripts/k8s-rollback.sh tasks         # or: make k8s-rollback a=tasks
 ---
 
 ### 27. `k8s-image.sh` 🏗️ DEPLOYMENT
-**Purpose:** Build a server-built image (homelab-mcp, obsidian-headless, nginx-edge) and push it to the local registry k3s pulls from
+**Purpose:** Build a server-built image (obsidian-headless, nginx-edge) and push it to the local registry k3s pulls from
 **Size:** 2KB
 **Language:** Bash (on the server as mcheli; docker, no sudo)
 
 **Description:**
-Task #292. The registry is MCheli/homelab-k8s `apps/registry`: a hostNetwork pod on 127.0.0.1:5000 (loopback only; containerd pulls `localhost:5000/...` over plain HTTP by default, Docker pushes to localhost without config). The script builds from `infrastructure/homelab-mcp`, `infrastructure/ai-context/Dockerfile.obsidian-headless` or `infrastructure/nginx/Dockerfile.edge`, tags `localhost:5000/<name>:<first 12 of the image id>` (an unchanged build gives the same tag), pushes, checks the registry lists the tag and prints the `newTag` to set in homelab-k8s. `PULL=1` refreshes the base image first (CVE rebuilds). It replaced `docker save | sudo k3s ctr images import`.
+Task #292. The registry is MCheli/homelab-k8s `apps/registry`: a hostNetwork pod on 127.0.0.1:5000 (loopback only; containerd pulls `localhost:5000/...` over plain HTTP by default, Docker pushes to localhost without config). The script builds from `infrastructure/ai-context/Dockerfile.obsidian-headless` or `infrastructure/nginx/Dockerfile.edge`, tags `localhost:5000/<name>:<first 12 of the image id>` (an unchanged build gives the same tag), pushes, checks the registry lists the tag and prints the `newTag` to set in homelab-k8s. `PULL=1` refreshes the base image first (CVE rebuilds). It replaced `docker save | sudo k3s ctr images import`.
 
 **Usage:**
 ```bash
-make k8s-image i=homelab-mcp            # = scripts/k8s-image.sh homelab-mcp
+make k8s-image i=obsidian-headless      # = scripts/k8s-image.sh obsidian-headless
 PULL=1 scripts/k8s-image.sh obsidian-headless
 ```
 

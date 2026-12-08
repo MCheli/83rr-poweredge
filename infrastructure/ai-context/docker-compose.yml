@@ -28,13 +28,13 @@ services:
   # basic-memory: MCP server (streamable HTTP, /mcp) over the notes vault.
   # Pinned by digest 2026-11-23 (1.0.0, AGPL-3.0). Not watchtower-managed.
   # Since the cut-over it mounts the REAL vault read-write and is the only
-  # path for AI writes to the notes (bm_write/bm_edit; through homelab-mcp's
-  # notes_write/notes_edit for claude.ai). basic-memory rewrites the YAML
+  # path for AI writes to the notes (bm_write/bm_edit; for claude.ai through
+  # the Notes connector in knowledge, homelab-mcp's notes_* until its retirement). basic-memory rewrites the YAML
   # front matter of every note it indexes (adds a `permalink:` line): that
   # happened once for all notes at the cut-over, as one git commit; now only
   # notes that change are touched. templates/ is in .bmignore (never indexed,
   # never rewritten). One project. No published port and no auth of its own:
-  # reached by homelab-mcp over the infrastructure network and by the Mac mini
+  # reached by knowledge over the infrastructure network and by the Mac mini
   # through nginx at memory.ops.markcheli.com (allow 192.168.1.161 only).
   # ───────────────────────────────────────────────────────────────────────────
   basic-memory:

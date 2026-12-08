@@ -108,28 +108,6 @@ fluent_bit() {  # unlabel the node (the DaemonSet's pod goes), docker start flue
     log "  Compose Fluent Bit ships again (its tail positions are as of the cutover: some lines are sent twice)"
 }
 
-homelab_mcp() {  # sudo: the pod's OAuth store goes back into the Compose volume (refresh tokens rotate)
-    local vol=/data/docker/volumes/83rr-poweredge_homelab_mcp_data/_data pv path save code
-    need_docker_nginx
-    scale0 homelab-mcp homelab-mcp
-    pv=$($KUBECTL -n homelab-mcp get pvc homelab-mcp-data -o jsonpath='{.spec.volumeName}' 2>/dev/null)
-    [ -n "$pv" ] && path=$($KUBECTL get pv "$pv" -o jsonpath='{.spec.hostPath.path}{.spec.local.path}')
-    if [ -n "${path:-}" ] && sudo test -d "$path/oauth-proxy"; then
-        save="/data/k8s-move/homelab-mcp-data.before-rollback-$(date -u +%Y%m%dT%H%M%S)"
-        sudo mkdir -p "$save" && sudo rsync -aL --delete "$vol/" "$save/" && sudo rsync -aL --delete "$path/" "$vol/" || die "copy the OAuth store (needs sudo)"
-        log "  OAuth store copied back from the PVC (the volume's previous copy: $save)"
-    else
-        log "  no PVC store found (or no sudo): the volume as it is (claude.ai may need to reconnect)"
-    fi
-    $DC up -d --no-deps homelab-mcp || die "compose up"
-    for _ in $(seq 1 60); do
-        [ "$(docker inspect -f '{{.State.Health.Status}}' homelab-mcp 2>/dev/null)" = healthy ] && break; sleep 2
-    done
-    nginx_swap $(backend homelab_mcp_backend 30142 http://homelab-mcp:8000)
-    code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' https://mcp.markcheli.com/.well-known/oauth-authorization-server)
-    log "  public OAuth metadata: HTTP $code"
-}
-
 seafile() {
     need_docker_nginx
     scale0 seafile seafile-notification seafile seafile-redis seafile-db
@@ -183,7 +161,7 @@ generic() {
     case "$dc" in main) $DC up -d $svcs ;; ai) $DC_AI up -d $svcs ;; oc) $DC_OC up -d $svcs ;; esac || die "compose up"
     [ ${#swaps[@]} -gt 0 ] && { sleep 5; nginx_swap "${swaps[@]}"; }
     case "$app" in
-        basic-memory) log "  also point knowledge/homelab-mcp and the recent-ai-changes cron line back at it (infrastructure/ai-context/README.md)" ;;
+        basic-memory) log "  also point knowledge and the recent-ai-changes cron line back at it (infrastructure/ai-context/README.md)" ;;
         prometheus)   log "  also the Grafana datasource, daily-report's PROM_URL and the Kuma monitor (http://prometheus:9090)" ;;
         opensearch)   log "  also infrastructure/fluent-bit/fluent-bit.conf and the host scripts (http://opensearch:9200)" ;;
         uptime-kuma)  log "  then re-run scripts/setup_uptime_kuma.py (its monitors probe the NodePorts)" ;;
@@ -195,7 +173,6 @@ case "${1:-}" in
     edge|nginx)  edge ;;
     tallied)     tallied ;;
     fluent-bit)  fluent_bit ;;
-    homelab-mcp) homelab_mcp ;;
     seafile)     seafile ;;
     "")          sed -n '2,32p' "$0"; exit 2 ;;
     *)           generic "$1" ;;

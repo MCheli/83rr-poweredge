@@ -3,7 +3,9 @@
 The Markdown notes that make up Mark's **AI Context** live here, as plain
 folders on this server with local git history. AI assistants reach them through
 [basic-memory](https://github.com/basicmachines-co/basic-memory) (AGPL-3.0),
-read **and write**, behind homelab-mcp's Google OAuth (claude.ai) or, for Claude
+read **and write**, behind the Notes connector's Google OAuth (claude.ai,
+https://knowledge.markcheli.com/mcp in MCheli/knowledge; homelab-mcp's `notes_*`
+until the per-app MCP split, Tasks #315) or, for Claude
 Code sessions on the Mac mini, the LAN vhost; Mark reaches them from his Mac and
 iPhone through Obsidian Sync's official headless client. The Seafile library
 "AI Context" is a **backup** that this server pushes to every 30 minutes and
@@ -13,7 +15,7 @@ Cut-over done 2026-11-23 (trial since the same morning, side by side with
 Seafile). Before it, the folders were a mirror pulled from Seafile.
 
 ```
-                 claude.ai ──OAuth──▶ homelab-mcp ──docker net──▶ basic-memory ──rw──▶ $AI_CONTEXT_NOTES_DIR  (MAIN vault, git, auto-commit */15, pushed to MCheli/notes)
+                 claude.ai ──OAuth──▶ knowledge /mcp ──in-cluster─▶ basic-memory ──rw──▶ $AI_CONTEXT_NOTES_DIR  (MAIN vault, git, auto-commit */15, pushed to MCheli/notes)
    Mac mini sessions ──LAN vhost memory.ops (192.168.1.161 only)──▶    │                        ▲
                                                                         │          obsidian-sync-notes (Obsidian Sync, E2E, bidirectional: Mark's devices)
    house-transcriber ──bind mount /output──────────────────────────────────────▶ $AI_CONTEXT_RAW_DIR  (RAW vault, git, auto-commit */15, local only)
@@ -76,8 +78,8 @@ make k8s-rollback a=basic-memory           # pod to 0, then the Compose containe
 make k8s-rollback a=obsidian-sync-notes    # and obsidian-sync-raw
 # then point the clients back at http://basic-memory:8000:
 #   production.conf memory.ops backend, docker-compose.yml KNOWLEDGE_BASIC_MEMORY_URL /
-#   homelab-mcp NOTES_MCP_URL (only if those are back in Compose too; pods can't use the
-#   Docker name), and drop BM_URL from the recent-ai-changes cron line.
+#   (only if knowledge is back in Compose too; pods can't use the Docker name),
+#   and drop BM_URL from the recent-ai-changes cron line.
 ```
 
 The index as of the cutover is kept in
@@ -90,25 +92,27 @@ the container stopped); the live index is the same host folder either way.
   `/notes`; one project (`main`), MCP server started with `--project main`.
   Index/config on the host under `state/basic-memory`.
 - It is the only path for AI writes to the notes (Mark's decision, 2026-11-23):
-  `bm_write`/`bm_edit` from a Mac mini session, or `notes_write`/`notes_edit`
-  through homelab-mcp from claude.ai. No session edits vault files directly.
+  `bm_write`/`bm_edit` from a Mac mini session, or the write tools of the
+  claude.ai Notes connector in knowledge (homelab-mcp's `notes_write`/`notes_edit`
+  until its retirement). No session edits vault files directly.
   For scripted calls without an MCP host there is `scripts/ai-context/bm.py`
   (standard-library MCP client; usage and the `bm_write`/`bm_edit` parameters
   in `scripts/ai-context/BM-CLIENT.md`).
 - Transport: streamable HTTP, path `/mcp`, **no auth of its own**. NodePort
   30140, but its NetworkPolicy refuses LAN devices that go straight to it
-  (only Docker, the node, and the knowledge/homelab-mcp namespaces). Ways in:
-  - homelab-mcp (`infrastructure/homelab-mcp`) in-cluster
-    (`http://basic-memory.basic-memory.svc.cluster.local:8000/mcp`): Google
-    OAuth, email allowlist, a fixed allow-list of 8 tools (6 read, write,
-    edit), project pinned, no delete/move. knowledge uses the same URL.
+  (only Docker, the node, and the knowledge namespace). Ways in:
+  - knowledge in-cluster
+    (`http://basic-memory.basic-memory.svc.cluster.local:8000/mcp`): its web
+    editor and its claude.ai Notes connector (`/mcp`, Google OAuth, email
+    allowlist; tool list and limits in MCheli/knowledge). homelab-mcp used the
+    same URL until it was retired.
   - nginx vhost **https://memory.ops.markcheli.com/mcp**, `allow 192.168.1.161;
     deny all;` (the Mac mini only; it was the whole LAN while basic-memory was
     read-only).
   - host cron (`recent-ai-changes.py`): `http://192.168.1.179:30140/mcp`.
 - `templates/` is in `.bmignore` (`state/basic-memory/config/.bmignore`, lines
   added 2026-11-23): never indexed, never rewritten, so the templates keep their
-  placeholder front matter. homelab-mcp also refuses writes under it.
+  placeholder front matter.
 - Front matter: `ensure_frontmatter_on_sync=false`,
   `update_permalinks_on_move=false`, `kebab_filenames=false`, and still
   basic-memory adds a `permalink:` line and re-serialises the YAML front matter
@@ -170,7 +174,7 @@ Limits (Sync Plus): 200 MB per file; the vaults here are far below that.
 
 | Writer | Path into the vault |
 | --- | --- |
-| claude.ai (diary writer, any chat) | homelab-mcp `notes_write` / `notes_edit` → basic-memory |
+| claude.ai (diary writer, any chat) | the Notes connector (knowledge.markcheli.com/mcp) → basic-memory (homelab-mcp's `notes_write` / `notes_edit` until the MCP split) |
 | Claude Code sessions on the Mac mini | basic-memory `bm_write` / `bm_edit` at memory.ops |
 | house-transcriber | appends files straight into `raw/house-transcripts/YYYY/YYYY-MM-DD.md` (bind mount `/output`, runs as uid 1000; `docs/house-transcriber.md`) |
 | Mark | Obsidian on his devices (Obsidian Sync) |
@@ -316,8 +320,8 @@ loudly.
 Everything needed is still in place; nothing was deleted in Seafile.
 
 1. Stop AI writes: in nginx put `allow 192.168.1.0/24;` back or leave it;
-   redeploy homelab-mcp from a commit before the write tools (or set
-   `HOMELAB_MCP_NOTES_MCP_URL=` empty in `.env` to drop the notes tools).
+   turn off the Notes connector's write tools in knowledge (homelab-mcp,
+   which had them before, is retired).
 2. basic-memory back to the copy: in `infrastructure/ai-context/.env` set the
    notes mount back to `state/basic-memory-copy` (the compose variable is
    `AI_CONTEXT_NOTES_DIR`; point a copy dir at it or restore the old

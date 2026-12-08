@@ -4,25 +4,23 @@
 # 127.0.0.1:5000; task #292). Runs on the server as mcheli: Docker builds and
 # pushes, no sudo, no cost.
 #
-#   scripts/k8s-image.sh homelab-mcp         # infrastructure/homelab-mcp
 #   scripts/k8s-image.sh obsidian-headless   # infrastructure/ai-context/Dockerfile.obsidian-headless
 #   scripts/k8s-image.sh nginx-edge          # infrastructure/nginx/Dockerfile.edge
 #   make k8s-image i=<name>                  # same thing
 #
 # The tag is the first 12 characters of the Docker image id, so an unchanged
 # build gives the same tag. Afterwards set `newTag` for the image in homelab-k8s
-# (apps/homelab-mcp, apps/obsidian-sync or apps/edge kustomization.yaml) by PR;
-# Argo CD rolls the pod. Rebuild after a base-image CVE the same way
-# (PULL=1 refreshes the base image first).
+# (apps/obsidian-sync or apps/edge kustomization.yaml) by PR; Argo CD rolls
+# the pod. Rebuild after a base-image CVE the same way (PULL=1 refreshes the
+# base image first). homelab-mcp was built here until it was retired.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REG=localhost:5000
 
 case "${1:-}" in
-    homelab-mcp)       ctx=infrastructure/homelab-mcp; file=$ctx/Dockerfile; app=apps/homelab-mcp ;;
     obsidian-headless) ctx=infrastructure/ai-context; file=$ctx/Dockerfile.obsidian-headless; app=apps/obsidian-sync ;;
     nginx-edge)        ctx=infrastructure/nginx; file=$ctx/Dockerfile.edge; app=apps/edge ;;
-    *) sed -n '2,17p' "$0"; exit 2 ;;
+    *) sed -n '2,16p' "$0"; exit 2 ;;
 esac
 name=$1
 

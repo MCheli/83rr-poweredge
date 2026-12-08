@@ -110,12 +110,13 @@ class InfrastructureHealthTest:
                 'expected_content': '"status"',
                 'description': 'Knowledge (notes vault reader) API health'
             },
-            'homelab-mcp': {
-                # k3s since 2026-12-07 (NodePort 30142). Every MCP call needs an
-                # OAuth token; the public OAuth metadata shows the app answers.
-                'url': 'https://mcp.markcheli.com/.well-known/oauth-authorization-server',
+            'session-dispatch': {
+                # k3s since 2026-12-08 (NodePort 30144), the claude.ai Session dispatch
+                # connector (replaced homelab-mcp's bus_* tools). Every MCP call needs a
+                # token; the public OAuth metadata shows the app answers.
+                'url': 'https://dispatch.markcheli.com/.well-known/oauth-authorization-server',
                 'expected_content': '"issuer"',
-                'description': 'homelab-mcp (claude.ai connector) OAuth metadata'
+                'description': 'session-dispatch (claude.ai connector) OAuth metadata'
             },
             'ntfy': {
                 # k3s since 2026-12-07 (NodePort 30105); the alert path to the phone.
@@ -243,7 +244,8 @@ class InfrastructureHealthTest:
             'obsidian-sync-notes': {'deployment': 'obsidian-sync-notes', 'cnpg': None},
             'obsidian-sync-raw': {'deployment': 'obsidian-sync-raw', 'cnpg': None},
             'knowledge': {'deployment': 'knowledge', 'cnpg': None},
-            'homelab-mcp': {'deployment': 'homelab-mcp', 'cnpg': None},
+            # claude.ai connectors of the per-app MCP split (homelab-mcp retired)
+            'session-dispatch': {'deployment': 'session-dispatch', 'cnpg': None},
             # Observability (phase 6, 2026-12-07; Uptime Kuma since that evening, #288).
             'uptime-kuma': {'deployment': 'uptime-kuma', 'cnpg': None},
             'prometheus': {'deployment': 'prometheus', 'cnpg': None},

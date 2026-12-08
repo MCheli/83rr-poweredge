@@ -27,7 +27,7 @@ How to operate the 83RR PowerEdge homelab (Dell PowerEdge R630, Ubuntu 24.04, `8
 - **Logs**: `make k8s-logs a=APP` or OpenSearch (`scripts/logq.sh errors 6`); Fluent Bit (a DaemonSet) ships every pod's log with `container_name` = the old Compose name.
 - **Databases**: CloudNativePG, one cluster per app (`<app>-db`, Postgres 16; Dependency-Track on 17). `make k8s-psql a=APP`; nightly dump CronJob `<app>-db-dump` (01:30 UTC) → `/data/k3s-pg-dumps/<app>/`; `make k8s-dump a=APP` runs it now. Seafile's MariaDB is a Deployment on PVC `seafile-db-data`: `kubectl -n seafile exec -it deploy/seafile-db -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'`.
 - **Storage**: local-path PVCs under `/data/k3s/storage/pvc-<uid>_<ns>_<pvc>` (`kubectl get pv`); hostPath in place for `/storage/seafile`, `/storage/media` (Plex, read-only), `/data/ai-context/{notes,raw}`, OpenClaw's state in the server checkout (`infrastructure/openclaw/openclaw-home`, gitignored) and ARK's config template (`infrastructure/asa/config`).
-- **Server-built images** (homelab-mcp, obsidian-headless, nginx-edge): `make k8s-image i=<name>` builds here and pushes to the local registry (homelab-k8s `apps/registry`, **127.0.0.1:5000**, loopback only, no cost, no root); then bump `newTag` in homelab-k8s. nginx-edge still runs the image imported before the registry existed; its next rebuild switches it to the registry (homelab-k8s `docs/runbook.md` "Locally built images").
+- **Server-built images** (obsidian-headless, nginx-edge): `make k8s-image i=<name>` builds here and pushes to the local registry (homelab-k8s `apps/registry`, **127.0.0.1:5000**, loopback only, no cost, no root); then bump `newTag` in homelab-k8s. nginx-edge still runs the image imported before the registry existed; its next rebuild switches it to the registry (homelab-k8s `docs/runbook.md` "Locally built images").
 - **Ports**: NodePorts 30000-32000 (Plex owns 32400); the full list is homelab-k8s `docs/ports.md`. Host ports: 80/443 (edge hostPorts), 25565 (Minecraft hostPort), 7777/udp (ARK hostPort), 32400/32469/1900 (Plex hostNetwork), 5432 (Tallied's Postgres: Service `tallied-db-public` externalIP), 127.0.0.1:5000 (registry). hostPorts are portmap DNAT rules, not sockets (`sudo iptables -t nat -S CNI-HOSTPORT-DNAT`); ufw's INPUT policy is DROP.
 - **Reaching services from the host or a pod**: host scripts use the NodePorts (ntfy `http://192.168.1.179:30105`, Prometheus `:30160`, Grafana `:30161`, OpenSearch `:30162`, basic-memory `:30140/mcp`); pods use `<svc>.<ns>.svc.cluster.local`; people use the public or `*.ops` URLs. The observability NodePorts answer the host and pods, never a LAN device (the `*.ops` vhosts add basic auth). Never the old Docker names (`http://ntfy`, `http://basic-memory:8000`, `opensearch:9200`).
 - **The node's own requests** reach `*.ops` as 192.168.1.179 (allowed); pods' requests to the node's 443 arrive as 10.42.0.1 (refused by the `*.ops` allow lists), by design.
@@ -63,7 +63,7 @@ make nginx-test / nginx-reload   # in the edge pod (the reloader does this by it
 Pull requests are merged with the approved helper on the Mac mini: `~/.local/bin/gh-safe-merge MCheli/83rr-poweredge <PR> --squash` (refuses failing checks, and pending ones unless `--auto`; merge once CodeQL has passed; a raw `gh pr merge` is refused there). homelab-k8s has no CI: `gh-safe-merge MCheli/homelab-k8s <PR> --squash`. Then `git pull --ff-only` in the server checkout (`~/83rr-poweredge`) and check `git status` is clean. The server checkout is shared: never `git checkout --`/reset a file another session may have edited live; `git diff` first.
 
 ### Rollback to Compose (until #290)
-`make k8s-rollback a=edge` first for any app nginx serves (`docker start nginx`: Docker's DNAT for 80/443 wins over the edge's hostPorts at once; the Docker nginx serves this repo's `infrastructure/nginx/conf.d/production.conf`, a copy as of 2026-12-07 that is not kept in step), then `make k8s-rollback a=APP` (= `scripts/k8s-rollback.sh APP`: pods to 0 where two writers would clash, the Compose service from the `legacy-k8s-moved` profile, the app's nginx backend swapped back, `nginx -t`, reload). Data comes back **as of the app's cutover**. homelab-mcp's rollback copies the OAuth store and needs sudo. Rolling forward again is described in the script's header. A rollback is a deliberate decision with data loss for stateful apps: ask Mark first.
+`make k8s-rollback a=edge` first for any app nginx serves (`docker start nginx`: Docker's DNAT for 80/443 wins over the edge's hostPorts at once; the Docker nginx serves this repo's `infrastructure/nginx/conf.d/production.conf`, a copy as of 2026-12-07 that is not kept in step), then `make k8s-rollback a=APP` (= `scripts/k8s-rollback.sh APP`: pods to 0 where two writers would clash, the Compose service from the `legacy-k8s-moved` profile, the app's nginx backend swapped back, `nginx -t`, reload). Data comes back **as of the app's cutover**. Rolling forward again is described in the script's header. A rollback is a deliberate decision with data loss for stateful apps: ask Mark first.
 
 ### Troubleshoot a service
 ```bash
@@ -85,7 +85,7 @@ Per-app manifests: homelab-k8s `apps/<namespace>`. The column "notes" keeps what
 |---|---|---|
 | edge nginx | `edge`, hostPorts 80/443 | every public and `*.ops` vhost; `nginx.conf`, `00-tls.conf` (TLS 1.2/1.3, Mozilla intermediate) and vhosts as ConfigMaps; Secrets `wildcard-markcheli`, `letsencrypt-ops-markcheli`, `letsencrypt-status`, `edge-htpasswd`; exporter Service `nginx-metrics.edge:9113` |
 | personal-website, flask-api | 30100, 30101 | Nuxt site + Flask API (`flask-api-env` Secret) |
-| tasks (+ Tasks MCP connector `/mcp`) | 30120, CNPG `tasks-db` | Google SSO; the connector's sign-in allowlist is `HOMELAB_MCP_ALLOWED_EMAILS`; `scripts/tasks-deploy.sh` |
+| tasks (+ Tasks MCP connector `/mcp`) | 30120, CNPG `tasks-db` | Google SSO; the connector's sign-in allowlist is `HOMELAB_MCP_ALLOWED_EMAILS` (name kept from retired homelab-mcp); `scripts/tasks-deploy.sh` |
 | cookbook | 30121, CNPG `cookbook-db` | AI on each user's own Anthropic key (no server key); `scripts/cookbook-deploy.sh` |
 | tallied + scheduler | 30242 (Docker-nginx rollback only), CNPG `tallied-db` | public Postgres on the host's **5432** on purpose: Service `tallied-db-public` (externalIP, eTP Local so clients keep their address; LAN NodePort 30243); `tld_*` household roles hostssl+scram from anywhere, `tallied`/`tallied_app`/`postgres`/`tallied_sql_runner_*` only from pods; fail2ban jail `postgresql-tallied` bans in mangle PREROUTING before kube-proxy's DNAT (`infrastructure/fail2ban/README.md`); Fluent Bit rebuilds the old log line for it |
 | tasks-demo, cookbook-demo, tallied-demo | 30102, 30103, 30104, CNPG `<app>-db` | read-only made-up data (Claudius Banks), each app reaches only its own DB; cron `kubectl rollout restart`s them nightly to reseed |
@@ -107,7 +107,9 @@ Per-app manifests: homelab-k8s `apps/<namespace>`. The column "notes" keeps what
 | basic-memory | 30140 | AI Context notes MCP (the main copy of the notes since 2026-11-23): `/data/ai-context/notes` read-write; nginx admits only the Mac mini (192.168.1.161); single writer |
 | obsidian-sync-notes, obsidian-sync-raw | - | official Obsidian Sync headless client per vault (server-built image) |
 | knowledge | 30141 | notes reader/editor; vault mounted read-only, edits go through basic-memory; `/ambient` frameable only by the Mac mini kiosk |
-| homelab-mcp | 30142 | claude.ai connector (server-built image; OAuth store on PVC `homelab-mcp-data`): read-only Seafile backup library, `notes_*` through basic-memory (no delete/move, nothing under `templates/`), Mac mini `bus_*` sessions and iMessage tools over ssh, `alerts_recent` from ntfy. Details and limits: `infrastructure/homelab-mcp/README.md` |
+| session-dispatch | 30144 | claude.ai "Session dispatch" connector (https://dispatch.markcheli.com/mcp, MCheli/session-dispatch, GHCR image): `bus_*` Claude Code sessions on the Mac mini over ssh (bus-gateway); OAuth store on PVC `session-dispatch-data` |
+| imessage-mcp | 30143 | claude.ai "iMessage" connector (https://imessage.markcheli.com/mcp, MCheli/imessage-mcp): `imessage_*` over the same ssh link |
+| mcp-directory | 30145 | static page at https://mcp.markcheli.com listing the connectors (the old 83RR connector paths answer 410). homelab-mcp, the single connector before the per-app split (Tasks #315), is retired: `infrastructure/homelab-mcp/README.md` |
 | house-transcriber | - | indoor UniFi cameras only (never Driveway or the doorbell) → `/data/ai-context/raw/house-transcripts/`; gated by HA `input_boolean.house_transcription`; logs counts only (`docs/house-transcriber.md`) |
 | control-page | 30220 | read-only LAN status page (ServiceAccount with read-only RBAC) |
 | registry | 127.0.0.1:5000 | local image registry for the server-built images |
@@ -123,7 +125,7 @@ Plain files with an install header, installed by hand with root (Mark):
 - **sysctl** - `infrastructure/sysctl/`: `fs.inotify.max_user_instances=1024` (k3s + Fluent Bit ran out at 128).
 - **sudoers** - `infrastructure/sudoers/`: `no-mail` (no sendmail on refused `sudo -n`).
 - **crontab** - `infrastructure/cron/crontab` is the source of truth for the `mcheli` crontab (UTC; every line through `scripts/cron-notify.sh`, which pushes failures to ntfy). `infrastructure/cron/README.md`.
-- **Backups** - `scripts/backup.sh`, nightly 02:00 UTC to the NAS (`/mnt/nas/83rr-backup`): the CNPG dumps (fails if one is 26 h old), a dump of Seafile's MariaDB (through `kubectl exec`), every stateful PVC (`K3S_VOLUMES`: ntfy, deptrack, knowledge, homelab-mcp, prometheus, grafana, minecraft, asa, plex, energy-monitor, uptime-kuma; not OpenSearch's logs), Seafile's data, `/data/ai-context` and the host config. Add every new PVC that holds state. Alerts three ways (cron wrapper, OpenSearch `backup-no-heartbeat`, Grafana `hl-backup-stale`). `docs/BACKUP_RESTORE.md`.
+- **Backups** - `scripts/backup.sh`, nightly 02:00 UTC to the NAS (`/mnt/nas/83rr-backup`): the CNPG dumps (fails if one is 26 h old), a dump of Seafile's MariaDB (through `kubectl exec`), every stateful PVC (`K3S_VOLUMES`: ntfy, deptrack, knowledge, session-dispatch, prometheus, grafana, minecraft, asa, plex, energy-monitor, uptime-kuma; not OpenSearch's logs), Seafile's data, `/data/ai-context` and the host config. Add every new PVC that holds state. Alerts three ways (cron wrapper, OpenSearch `backup-no-heartbeat`, Grafana `hl-backup-stale`). `docs/BACKUP_RESTORE.md`.
 - **Off-site backup** - `scripts/offsite-backup.sh`, 05:00 UTC: restic (digest-pinned container) → Cloudflare R2, encrypted; credentials in `~/.config/restic-offsite/env` (1Password "R2 offsite backup (restic)"). `docs/offsite-backup.md`.
 - **Let's Encrypt** - `scripts/renew-letsencrypt-certs.sh`, 03:00 UTC: certbot with Cloudflare DNS-01 for `*.ops` and `status`, then refreshes the edge's TLS Secrets (the reloader picks them up). A failure pages (OpenSearch `letsencrypt-renew-failed`). `docs/LETSENCRYPT_LOCAL_SSL.md`.
 - **Home Assistant auto-update** - `scripts/ha-auto-update.py`, daily 04:15 US Eastern, 3-day soak, never a Core X.Y.0. `docs/home-assistant-auto-update.md`.
@@ -211,7 +213,8 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 ├── infrastructure/
 │   ├── cron/ fail2ban/ nut/ nodeport-guard/ sysctl/ sudoers/ systemd/ logrotate/   # host config
 │   ├── opensearch/                # template, pipeline, ISM, alert monitors, saved objects
-│   ├── homelab-mcp/ ai-context/ nginx/   # sources of the server-built images (+ Compose rollback bits)
+│   ├── ai-context/ nginx/         # sources of the server-built images (+ Compose rollback bits)
+│   ├── homelab-mcp/               # README only: the retired 83RR connector and where its tools went
 │   ├── asa/ openclaw/             # read in place by their pods
 │   ├── offsite-backup/ dependency-track/ ntfy/   # restic excludes, DT notification template, Kuma ntfy helper
 │   └── monitoring/ fluent-bit/ minecraft/        # Compose-era config: rollback copies (live config is in homelab-k8s)
@@ -249,7 +252,7 @@ Maintain `scripts/README.md` whenever a script is added, significantly changed, 
 - **docs/OBSERVABILITY.md** - logs, metrics, dashboards, alert routes
 - **docs/SECURITY_PLAN.md** - security backlog
 - **docs/POST_REBOOT_CHECKLIST.md** - after a reboot or power cut
-- **infrastructure/cron/README.md**, **infrastructure/nut/README.md**, **infrastructure/fail2ban/README.md**, **infrastructure/homelab-mcp/README.md**, **infrastructure/ai-context/README.md**
+- **infrastructure/cron/README.md**, **infrastructure/nut/README.md**, **infrastructure/fail2ban/README.md**, **infrastructure/homelab-mcp/README.md** (retired; where its tools went), **infrastructure/ai-context/README.md**
 - **scripts/README.md** - every script
 
 ---

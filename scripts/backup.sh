@@ -366,7 +366,8 @@ K3S_VOLUMES=(
     "ntfy/ntfy-data"                 # ntfy users, access rules, tokens (user.db), message cache
     "deptrack/deptrack-data"         # Dependency-Track KEK keyset (decrypts the secrets in its DB)
     "knowledge/knowledge-data"       # Knowledge app.sqlite (users, grants, API keys, layouts); index.sqlite regenerable
-    "homelab-mcp/homelab-mcp-data"   # homelab-mcp OAuth proxy store (clients, refresh tokens; JSON files)
+    # homelab-mcp/homelab-mcp-data left with homelab-mcp's retirement (MCP split,
+    # Tasks #315); its last mirror stays in k3s-volumes/ until Tasks #290.
     # Observability (phase 6, 2026-12-07), mirrored live as the Compose volumes were:
     "prometheus/prometheus-data"     # 30-day TSDB
     "grafana/grafana-data"           # grafana.db (users, alert state, silences, annotations)
@@ -422,7 +423,7 @@ backup_docker_volumes() {
     local volumes_dir="${BACKUP_ROOT}/latest/docker-volumes"
 
     # List of important volumes to backup (arguments, if given, replace it:
-    # used by --only ai-context for the homelab-mcp volume)
+    # for a by-hand run of selected volumes)
     local volumes=(
         # Grafana and Prometheus run in k3s since 2026-12-07 (live data:
         # backup_k3s_volumes); these are the rollback copies as of the cutover.
@@ -445,7 +446,6 @@ backup_docker_volumes() {
         # as of the cutover.
         "83rr-poweredge_ntfy_data"              # ntfy users, access rules, tokens (user.db)
         "83rr-poweredge_deptrack_data"          # Dependency-Track KEK keyset (decrypts DB secrets) + file storage
-        "83rr-poweredge_homelab_mcp_data"       # homelab-mcp rollback copy as of its 2026-12-07 k3s cutover (live: homelab-mcp/homelab-mcp-data)
     )
     if [[ $# -gt 0 ]]; then
         volumes=("$@")
@@ -850,7 +850,7 @@ main() {
     # heartbeat (the nightly run does those).
     if [[ "$ONLY" == "ai-context" ]]; then
         backup_ai_context
-        K3S_VOLUMES=("homelab-mcp/homelab-mcp-data" "knowledge/knowledge-data")
+        K3S_VOLUMES=("knowledge/knowledge-data")
         backup_k3s_volumes
         if [[ ${BACKUP_FAILURES} -gt 0 ]]; then
             error "AI Context backup FAILED (${BACKUP_FAILURES}):${FAILED_ITEMS}"

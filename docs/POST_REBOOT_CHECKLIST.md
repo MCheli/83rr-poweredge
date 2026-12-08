@@ -28,7 +28,7 @@ Give k3s 5-10 minutes after boot: the CloudNativePG clusters, OpenSearch and the
 - [ ] `kubectl -n argocd get applications` → every app `Synced` / `Healthy`
 - [ ] `kubectl get clusters.postgresql.cnpg.io -A` → every cluster "Cluster in healthy state"
 - [ ] `kubectl get pods -A | grep -vE 'Running|Completed'` → only the header
-- [ ] Local registry: `curl -s localhost:5000/v2/_catalog` lists homelab-mcp, nginx-edge, obsidian-headless (the pods start from containerd's copy anyway; the registry matters when an image was lost)
+- [ ] Local registry: `curl -s localhost:5000/v2/_catalog` lists nginx-edge, obsidian-headless (and the retired homelab-mcp's old tags) (the pods start from containerd's copy anyway; the registry matters when an image was lost)
 
 ## 3. Edge and sites
 

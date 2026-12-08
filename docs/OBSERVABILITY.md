@@ -222,19 +222,20 @@ NodePort 30105; its `server.yml` is a ConfigMap there, `user.db`/`cache.db` on t
 `ntfy-data` PVC). Publishers post to its NodePort `http://192.168.1.179:30105`
 (no internet hop): the OpenSearch channel `ntfy-homelab` (OpenSearch is a pod
 too, the NodePort works from there), Uptime Kuma's notification, Watchtower,
-homelab-mcp, and the host scripts (`cron-notify.sh`, `sbom-scan.sh`,
+and the host scripts (`cron-notify.sh`, `sbom-scan.sh`,
 `ha-auto-update.py`, with `https://ntfy.markcheli.com` as their fallback). The
 Grafana contact points and Dependency-Track use
 `http://ntfy.ntfy.svc.cluster.local/`; NUT and flask-api use the public URL. The old
 Docker name `http://ntfy` no longer resolves. User and ACL admin:
 `kubectl -n ntfy exec deploy/ntfy -- ntfy user|access|token ...`.
 
-**Claude reads the same alerts** (since 2026-12-05): homelab-mcp's read-only
-`alerts_recent` tool polls `http://192.168.1.179:30105/homelab/json?poll=1` (ntfy's NodePort)
-as the ntfy user `claude-reader` (read-only on `homelab` only; token `NTFY_READ_TOKEN`
-in `.env`, copy in 1Password Agents / "ntfy claude-reader token"), so a claude.ai chat
-can list the last 72 hours of pushes, filtered by priority, text or `deploy-noise`.
-Details: `infrastructure/homelab-mcp/README.md`.
+**Claude reads the same alerts** (since 2026-12-05): the claude.ai control
+connector (control-page, https://control.markcheli.com/mcp; MCheli/83rr-control)
+reads ntfy in-cluster as the ntfy user `claude-reader` (read-only on `homelab`
+only; token `NTFY_READ_TOKEN` in `.env`, copy in 1Password Agents / "ntfy
+claude-reader token"), so a claude.ai chat can list the last 72 hours of pushes.
+Until the per-app MCP split (Tasks #315) this was homelab-mcp's `alerts_recent`
+(retired; `infrastructure/homelab-mcp/README.md`).
 
 **Priorities:** 4–5 (high/urgent) buzz the phone; 3 makes a normal sound; 1–2 are
 silent and only show in the ntfy app. Only things that need action soon use 4+.
