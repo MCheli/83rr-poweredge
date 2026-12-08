@@ -1,226 +1,138 @@
 # Homelab Infrastructure Context
 
+Short orientation for agents. `CLAUDE.md` at the repo root is authoritative (commands, services,
+rules); `README.md` is the overview. This file follows them as of 2026-12-07 (k3s move, phase 9).
+
 ## System Architecture
 
 ### Server Details
-- **OS**: Ubuntu Server 24.04.3 LTS
-- **Hostname**: 83rr-poweredge
-- **Local IP**: 192.168.1.179
-- **Public IP**: 173.48.155.66
-- **User**: mcheli
-- **Docker**: Latest with Docker Compose
-- **Management**: Native Docker Compose (no web UI)
+- **Host**: Dell PowerEdge R630, Ubuntu Server 24.04 LTS, hostname `83rr-poweredge`, clock in UTC
+- **Local IP**: 192.168.1.179 (ssh alias `83rr-poweredge`, user `mcheli`)
+- **Public IP**: 173.48.155.66 (Cloudflare proxies the public sites)
+- **Platform**: single-node **k3s** v1.37 (own containerd, data in `/data/k3s`), deployed by **Argo CD**
+- **Docker**: installed but runs **no containers**; it builds the server-built images and holds the
+  stopped Compose rollback copies until Mark deletes their volumes (Tasks #290)
+- **sudo**: no passwordless sudo for agents since 2026-12-07; only narrow NOPASSWD rules (backup,
+  apt-get update/upgrade, ufw status, fail2ban status). Steps that need root go to Mark.
+
+### Where things live
+- **Kubernetes manifests**: private GitOps repo **MCheli/homelab-k8s** (`apps/<app>/`, one Argo CD
+  Application per app in `argocd/applications/`, app-of-apps `root`). What is on its `main` runs.
+- **This repo**: host config (cron, backups, UPS, fail2ban, firewall guards, sysctl, sudoers, Let's
+  Encrypt renewal, Home Assistant jobs), OpenSearch config, sources of the server-built images, tests,
+  and the Compose rollback copies.
+- **Secrets**: Kubernetes Secrets created on the server from this repo's `.env` (gitignored).
 
 ### Network Setup
-- **Primary Domain**: markcheli.com
-- **Public Services**: *.markcheli.com (Cloudflare Origin Certificates)
-- **LAN Services**: *.ops.markcheli.com (Let's Encrypt DNS-01)
-- **DNS Management**: Cloudflare
-- **SSL Public**: Cloudflare Origin Certificates (15-year validity, expires 2040)
-- **SSL Local**: Let's Encrypt wildcard (90-day validity, auto-renewal via cron)
+- **Primary Domain**: markcheli.com, DNS at Cloudflare
+- **Public Services**: `*.markcheli.com`, Cloudflare proxied ("Full (Strict)"), Cloudflare Origin
+  certificate (valid to 2040)
+- **LAN Services**: `*.ops.markcheli.com` → 192.168.1.179 (DNS-only), Let's Encrypt via DNS-01,
+  renewed daily; every `*.ops` vhost carries `allow 192.168.1.0/24; deny all;`
+- **Argo CD UI**: https://192.168.1.179:30443 (LAN only, self-signed)
 
-## Current Services Stack
+## Cluster Building Blocks
 
-### 1. NGINX (Reverse Proxy)
-- **Version**: Latest
-- **Container Name**: nginx
-- **Ports**: 80 (HTTP), 443 (HTTPS), 25565 (Minecraft passthrough)
-- **Config**: `/home/mcheli/83rr-poweredge/infrastructure/nginx/conf.d/production.conf`
-- **Certificates**:
-  - `/etc/nginx/certs/wildcard-markcheli.{crt,key}` (Cloudflare Origin)
-  - `/etc/nginx/certs/letsencrypt-ops-markcheli.{crt,key}` (Let's Encrypt)
-- **Networks**: infrastructure
-
-### 2. Flask API (Backend Service)
-- **URL**: https://flask.markcheli.com (public), https://flask-dev.ops.markcheli.com (LAN)
-- **Container Name**: flask-api
-- **Port**: 5000
-- **Health Endpoint**: `/health`
-- **Networks**: infrastructure
-- **SSL**: Cloudflare Origin Certificate (public), Let's Encrypt (LAN)
-
-### 3. Personal Website (Nuxt.js Frontend)
-- **URL**: https://www.markcheli.com, https://markcheli.com
-- **Container Name**: personal-website
-- **Port**: 3000
-- **Status**: ✅ RUNNING
-- **Networks**: infrastructure
-
-### 4. Marimo (Reactive Python Notebooks)
-- **URL**: https://data.markcheli.com
-- **Container Name**: marimo
-- **Port**: 8080
-- **Mode**: Password-protected
-- **Volume**: marimo_data:/data
-- **Networks**: infrastructure
-- **SSL**: Cloudflare Origin Certificate
-
-### 5. OpenSearch Logging Stack
-- **Components**:
-  - OpenSearch (opensearch) - Search and analytics engine
-  - OpenSearch Dashboards (opensearch-dashboards) - Web interface
-- **OpenSearch Dashboards**: https://logs-local.ops.markcheli.com (LAN-only)
-- **Security**: Disabled for simplicity
-- **Networks**: infrastructure
-- **SSL**: Let's Encrypt
-
-### 6. Monitoring Stack
-- **Grafana**: https://grafana-local.ops.markcheli.com (LAN-only)
-  - Container: grafana
-  - Port: 3000
-  - Login: admin / `GRAFANA_ADMIN_PASSWORD` in `.env`
-  - Version: 12.3.1
-- **Prometheus**: https://prometheus-local.ops.markcheli.com (LAN-only)
-  - Container: prometheus
-  - Port: 9090
-  - Retention: 30 days
-- **cAdvisor**: https://cadvisor-local.ops.markcheli.com (LAN-only)
-  - Container: cadvisor
-  - Port: 8080
-  - Purpose: Container metrics collection
-- **Networks**: infrastructure
-- **SSL**: Let's Encrypt
-
-### 7. Minecraft Server
-- **Game Server**: minecraft.markcheli.com:25565
-- **Container Name**: minecraft
-- **Ports**: 25565 (TCP)
-- **Volume**: minecraft_data
-- **Networks**: infrastructure
-
-## Docker Networks
-- **infrastructure**: Bridge network for all services (created by docker-compose.yml)
+- **Edge**: nginx as Deployment `edge/nginx` on hostPorts 80/443, containers `nginx`, `reloader`
+  (runs `nginx -t` and reloads on ConfigMap/Secret changes, logs `RELOAD REFUSED` on a bad config)
+  and `nginx-exporter`. Vhosts live in homelab-k8s `apps/edge/conf.d/production.conf`; certificates
+  are TLS Secrets `wildcard-markcheli`, `letsencrypt-ops-markcheli`, `letsencrypt-status`.
+- **Databases**: CloudNativePG, one Postgres cluster per app (`<app>-db`, Postgres 16; Dependency-Track
+  17); nightly dump CronJob `<app>-db-dump` at 01:30 UTC → `/data/k3s-pg-dumps/<app>/`. Seafile keeps
+  MariaDB as a Deployment on PVC `seafile-db-data`.
+- **Storage**: local-path PVCs under `/data/k3s/storage/pvc-<uid>_<ns>_<pvc>`; hostPath in place for
+  `/storage/seafile`, `/storage/media` (Plex, read-only), `/data/ai-context/{notes,raw}`, OpenClaw's
+  state and ARK's config template.
+- **Images**: `ghcr.io/mcheli/*` apps are rolled by **Argo CD Image Updater** (follows the digest
+  behind `:latest`; Watchtower is retired). Third-party images are pinned by digest in homelab-k8s.
+  Server-built images (homelab-mcp, obsidian-headless, nginx-edge) go to the local registry on
+  127.0.0.1:5000 via `make k8s-image i=<name>`.
+- **Namespaces**: one per app, named after the old Compose container (`tasks`, `cookbook`, `seafile`,
+  `edge`, ...); NodePorts 30000-32000 (list: homelab-k8s `docs/ports.md`).
+- **Observability**: Prometheus (NodePort 30160), Grafana (30161), OpenSearch (30162) + Dashboards,
+  Fluent Bit DaemonSet, kube-state-metrics, node-exporter; alerts go to ntfy (topic `homelab`).
 
 ## Important Paths
 
 ### On Server (83rr-poweredge)
 ```
-/home/mcheli/83rr-poweredge/          # Main project directory
-├── docker-compose.yml                 # Base service definitions
-├── docker-compose.prod.yml            # Production overrides
-├── infrastructure/
-│   ├── nginx/
-│   │   ├── conf.d/production.conf    # NGINX routing configuration
-│   │   └── certs/                    # SSL certificates
-│   ├── flask-api/                    # (source at github.com/mcheli/PersonalWebsite)
-│   ├── personal-website/             # (source at github.com/mcheli/PersonalWebsite)
-│   ├── opensearch/                   # Logging stack
-│   └── monitoring/                   # Prometheus/Grafana configs
-├── scripts/                          # Management scripts
-└── .env                              # Environment variables
+/home/mcheli/83rr-poweredge/            # this repo (shared checkout: never reset files others edit)
+├── CLAUDE.md, README.md, Makefile      # source of truth for operating the cluster
+├── docker-compose.yml, docker-compose.prod.yml   # rollback definitions only (profile legacy-k8s-moved)
+├── infrastructure/                     # host config, OpenSearch config, image sources, rollback copies
+├── scripts/                            # backups, cron jobs, deploy helpers, rollback, tests
+├── logs/                               # backup.log, offsite-backup.log, textfile/ (cron metrics)
+└── .env                                # secrets (gitignored), source of the k8s Secrets
 
-/home/mcheli/letsencrypt/             # Let's Encrypt certificates
-├── config/live/ops.markcheli.com/    # Local services certificates
-├── work/                             # certbot working directory
-└── logs/                             # certbot logs
-
-/data/docker/volumes/                  # Docker volumes
-├── 83rr-poweredge_grafana_data/
-├── 83rr-poweredge_prometheus_data/
-├── 83rr-poweredge_opensearch_data/
-└── 83rr-poweredge_minecraft_data/
+/home/mcheli/.kube/config               # kubectl for mcheli (cluster-admin; cert expires 2027-12-07)
+/home/mcheli/letsencrypt/               # certbot config, work and logs (renewal.log)
+/data/k3s/                              # k3s data: storage/ (PVCs), agent/ (containerd images)
+/data/k3s-pg-dumps/<app>/               # nightly CNPG dumps
+/data/ai-context/{notes,raw}            # AI Context vaults (basic-memory, Obsidian Sync)
+/storage/                               # RAID 5: Seafile data, Plex media
+/mnt/nas/83rr-backup/                   # nightly backup target (Synology)
 ```
 
 ## Deployment Method
-- **Primary**: Native Docker Compose on server
-- **Commands**: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`
-- **No SSH Required**: Claude runs directly on server
-- **No Portainer**: All management via Docker Compose CLI
-- **Images**: App services pull pre-built images from ghcr.io (built via GitHub Actions)
-- **Auto-deploy**: Watchtower monitors labeled containers for new images
+- **App code**: merge in the app repo; CI pushes `:latest`; Image Updater rolls it within ~2 minutes.
+- **Config** (env, resources, vhosts, alert rules, a new app): a PR to MCheli/homelab-k8s; Argo CD
+  applies `main` within 3 minutes. Never `kubectl apply/edit/patch` what Argo CD manages (self-heal
+  reverts it).
+- **Host config**: edit here, merge with `~/.local/bin/gh-safe-merge MCheli/83rr-poweredge <PR> --squash`,
+  `git pull --ff-only` in the server checkout, then the component's install script (root: Mark) or
+  `crontab` (diff with `crontab -l` first).
+- **Compose**: rollback only, until the old Docker volumes are deleted (Tasks #290):
+  `make k8s-rollback a=edge` first, then `make k8s-rollback a=<app>`; data comes back as of the app's
+  cutover, so it is Mark's decision.
 
-## Security Considerations
-1. **Public Services**: Protected by Cloudflare proxy and Origin Certificates
-2. **LAN Services**: Protected by IP-based access control in NGINX
-3. **SSL**: All services use HTTPS (Cloudflare or Let's Encrypt)
-4. **IP Allowlist**: Local services restricted to 192.168.1.0/24
-5. **HTTP→HTTPS**: Automatic redirect for all services
+## Common Tasks (on the server, in ~/83rr-poweredge)
 
-## Common Tasks
-
-### Deploying All Services
 ```bash
-cd ~/83rr-poweredge
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+make status                  # Argo CD apps not Synced/Healthy, pods not Running, disk, memory
+make health                  # public URLs, workloads, Prometheus/Grafana/OpenSearch, targets
+make test                    # scripts/test_infrastructure.py
+make k8s-status              # Argo CD apps, Deployments, Postgres clusters
+make k8s-logs a=APP [d=DEP]  # follow logs (also in OpenSearch: scripts/logq.sh errors 6)
+make k8s-restart a=APP       # rolling restart of the namespace's Deployments
+make k8s-psql a=APP          # psql in the app's CNPG database
+make k8s-dump a=APP          # run the nightly pg_dump job now
+make nginx-test / nginx-reload   # in the edge pod (the reloader does this by itself)
 ```
-
-### Deploying Individual Service
-```bash
-cd ~/83rr-poweredge
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d <service_name>
-```
-
-### Checking Service Health
-```bash
-docker ps
-docker compose logs -f <service_name>
-```
-
-### Updating Existing Service
-1. Edit docker-compose.yml or service configuration
-2. Rebuild and deploy: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build <service_name>`
-3. Check logs: `docker compose logs -f <service_name>`
-4. Verify health: Test service endpoints
-
-### Viewing Logs
-```bash
-# All services
-docker compose logs -f
-
-# Specific service
-docker compose logs -f <service_name>
-
-# Last 100 lines
-docker compose logs --tail 100 <service_name>
-```
+From the Mac mini: `ssh 83rr-poweredge 'kubectl ...'` (the k3s API is not reachable from the LAN).
 
 ## SSL Certificate Management
 
-### Cloudflare Origin Certificates (Public Services)
-- **Domains**: *.markcheli.com, markcheli.com
-- **Validity**: 15 years (expires 2040-12-29)
-- **Location**: `~/83rr-poweredge/infrastructure/nginx/certs/wildcard-markcheli.{crt,key}`
-- **Renewal**: Not required until 2040
-- **SSL Mode**: Full (Strict) ✅ ENABLED
+| Certificate | Used by | Issuer | Renewal |
+|---|---|---|---|
+| `wildcard-markcheli` | every public vhost | Cloudflare Origin CA, to 2040 | by hand: new cert, replace files in `infrastructure/nginx/certs/`, recreate the TLS Secret (`CLAUDE.md`) |
+| `letsencrypt-ops-markcheli` | every `*.ops` vhost | Let's Encrypt, 90 days | `scripts/renew-letsencrypt-certs.sh`, cron 03:00 UTC; also refreshes the edge's TLS Secrets |
+| `letsencrypt-status` | status.markcheli.com | Let's Encrypt, 90 days | same job |
 
-### Let's Encrypt Certificates (LAN Services)
-- **Domains**: *.ops.markcheli.com
-- **Validity**: 90 days (auto-renewal via cron)
-- **Location**: `~/83rr-poweredge/infrastructure/nginx/certs/letsencrypt-ops-markcheli.{crt,key}`
-- **Source**: `~/letsencrypt/config/live/ops.markcheli.com/`
-- **Renewal**: Automatic via cron job (daily at 3:00 AM)
-- **Renewal Script**: `~/83rr-poweredge/scripts/renew-letsencrypt-certs.sh`
-- **Method**: Cloudflare DNS-01 challenge
+Grafana rule `hl-cert-expiry` alerts under 14 days.
 
-## Known Issues & Status
-
-### Current Status
-- **Infrastructure**: ✅ All services operational
-- **SSL Configuration**: ✅ Cloudflare Full (Strict) mode enabled
-- **Certificates**: ✅ All certificates valid and auto-renewing
-- **Auto-deploy**: ✅ Watchtower monitoring ghcr.io images
+## Backups
+- `scripts/backup.sh`, 02:00 UTC → NAS: CNPG dumps (fails if one is 26 h old), Seafile's MariaDB,
+  every stateful PVC (`K3S_VOLUMES`), Seafile data, `/data/ai-context`, host config.
+- `scripts/offsite-backup.sh`, 05:00 UTC → restic, encrypted, Cloudflare R2.
+- A failed or missing run alerts through ntfy. Details: `docs/BACKUP_RESTORE.md`, `docs/offsite-backup.md`.
 
 ## Emergency Procedures
 
-### Service Down
-1. Check logs: `docker compose logs <service_name>`
-2. Restart: `docker compose restart <service_name>`
-3. Full restart: `docker compose down && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`
+### App down
+1. `kubectl -n APP get pods -o wide` and `kubectl -n APP describe pod POD` (events: image pull, probes, OOMKilled)
+2. `make k8s-logs a=APP` (or `kubectl -n APP logs deploy/APP --previous`)
+3. `kubectl -n argocd get application APP` (Synced/Healthy?) and the app's NodePort directly
+4. `make k8s-restart a=APP` (open a Kuma maintenance window first for a planned stop)
 
-### NGINX Not Routing
-1. Check configuration: `docker compose exec nginx nginx -t`
-2. Check logs: `docker compose logs nginx`
-3. Reload config: `docker compose exec nginx nginx -s reload`
-4. Restart NGINX: `docker compose restart nginx`
+### Edge not routing
+1. `make nginx-test`; `make k8s-logs a=edge d=nginx` (container `reloader`: `RELOAD REFUSED`)
+2. The vhost in homelab-k8s `apps/edge/conf.d/production.conf`, fixed by PR
+3. An edge pod restart is a few seconds without any site (hostPorts allow one pod at a time)
 
-### SSL Certificate Problems
-1. **Public Services**: Check Cloudflare Origin Certificates are in place
-2. **Local Services**: Check Let's Encrypt renewal logs: `cat ~/letsencrypt/logs/renewal.log`
-3. **Test renewal**: `bash ~/83rr-poweredge/scripts/renew-letsencrypt-certs.sh`
-4. **Reload NGINX**: After certificate update, reload NGINX configuration
+### SSL certificate problems
+1. `tail ~/letsencrypt/logs/renewal.log`; rerun `scripts/renew-letsencrypt-certs.sh`
+2. `kubectl -n edge get secret letsencrypt-ops-markcheli` (existence only; never print Secret data)
 
-### Cannot Connect
-1. Verify server is up: `ping 192.168.1.179`
-2. Check Docker: `docker ps`
-3. Check NGINX: `docker compose logs nginx`
-4. Test endpoints: `curl http://localhost/health`
+### Cannot connect
+1. `ping 192.168.1.179`; `ssh 83rr-poweredge 'kubectl get nodes'`
+2. `make status`; after a power cut: `docs/POST_REBOOT_CHECKLIST.md`
