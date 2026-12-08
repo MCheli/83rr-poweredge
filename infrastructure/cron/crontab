@@ -11,6 +11,7 @@
 30 8 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh tasks-demo-reseed /usr/local/bin/kubectl --kubeconfig /home/mcheli/.kube/config -n tasks-demo rollout restart deployment/tasks-demo >> /home/mcheli/83rr-poweredge/logs/tasks-demo-reseed.log 2>&1  # Tasks public demo (k3s): a new pod reseeds Claudius
 30 3 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh sbom-scan /home/mcheli/83rr-poweredge/scripts/sbom-scan.sh >/dev/null 2>&1
 30 8 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh cookbook-demo-reseed /usr/local/bin/kubectl --kubeconfig /home/mcheli/.kube/config -n cookbook-demo rollout restart deployment/cookbook-demo >> /home/mcheli/83rr-poweredge/logs/cookbook-demo-reseed.log 2>&1  # Cookbook public demo (k3s): a new pod reseeds demo data
+30 8 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh knowledge-demo-reseed /usr/local/bin/kubectl --kubeconfig /home/mcheli/.kube/config -n knowledge-demo rollout restart deployment/knowledge-demo >> /home/mcheli/83rr-poweredge/logs/knowledge-demo-reseed.log 2>&1  # Knowledge public demo (k3s): a new pod regenerates the made-up vault and drops visitors' edits
 
 # AI Context trial (infrastructure/ai-context/README.md): mirror Seafile -> /data/ai-context, local git history
 # disabled 2026-11-23 (AI Context cut-over: the server is the main copy; Seafile receives pushes instead)
