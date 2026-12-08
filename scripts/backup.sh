@@ -379,6 +379,8 @@ K3S_VOLUMES=(
     # Phase 4 (2026-12-08):
     "energy-monitor/energy-monitor-data"  # panel.log + UI snapshots (was the energy_monitor_data volume)
     "uptime-kuma/uptime-kuma-data"   # kuma.db: monitors, notifications, status page (SQLite)
+    # Per-app MCP split (2026-12-08, Tasks #315):
+    "session-dispatch/session-dispatch-data"  # Session dispatch connector OAuth store (oauth.db, SQLite; hashed tokens)
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."
