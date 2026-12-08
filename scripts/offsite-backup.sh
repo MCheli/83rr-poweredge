@@ -184,7 +184,7 @@ is_sunday() { [[ $(date -u +%u) -eq 7 ]]; }
 # matched anything that merely mentions the script, e.g. a `while pgrep -f
 # scripts/backup.sh` wait loop left in an ssh session, which matched itself and
 # never ended: on 2026-12-08 that made the 05:00 run wait 2 h and give up.
-BACKUP_PROC_RE='^(/usr)?/bin/(ba)?sh [^ ]*scripts/backup\.sh( |$)'
+BACKUP_PROC_RE='^((/usr)?/bin/)?(ba)?sh [^ ]*scripts/backup\.sh( |$)'
 wait_for_nas_backup() {
     local waited=0
     while pgrep -f "$BACKUP_PROC_RE" >/dev/null; do
