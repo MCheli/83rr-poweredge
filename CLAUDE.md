@@ -1,6 +1,6 @@
 # Claude Code Infrastructure Management Guide
 
-How to operate the 83RR PowerEdge homelab (Dell PowerEdge R630, Ubuntu 24.04, `83rr-poweredge`, 192.168.1.179, clock in UTC). This file is authoritative. `.claude/project-context.md` and `.claude/requirements.md` are **out of date** (they predate the k3s move); ignore them until they are rewritten (agent sessions here can't edit files under `.claude/`).
+How to operate the 83RR PowerEdge homelab (Dell PowerEdge R630, Ubuntu 24.04, `83rr-poweredge`, 192.168.1.179, clock in UTC). This file is authoritative.
 
 ## 🎯 Current Architecture (k3s, since December 2026)
 
