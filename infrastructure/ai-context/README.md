@@ -6,23 +6,28 @@ folders on this server with local git history. AI assistants reach them through
 read **and write**, behind the Notes connector's Google OAuth (claude.ai,
 https://knowledge.markcheli.com/mcp in MCheli/knowledge; homelab-mcp's `notes_*`
 until the per-app MCP split, Tasks #315) or, for Claude
-Code sessions on the Mac mini, the LAN vhost; Mark reaches them from his Mac and
-iPhone through Obsidian Sync's official headless client. The Seafile library
-"AI Context" is a **backup** that this server pushes to every 30 minutes and
-that nothing writes to any more.
+Code sessions on the Mac mini, the LAN vhost; Mark reads them at
+https://knowledge.markcheli.com. The Seafile library "AI Context" is a
+**backup** that this server pushes to every 30 minutes and that nothing writes
+to any more; the other copies are the nightly NAS mirror, the R2 off-site
+backup and the vaults' git history.
+
+**Obsidian Sync was retired on 2026-12-09** (Mark's decision): its headless
+clients (k3s `obsidian-sync-notes` / `obsidian-sync-raw`, image
+`obsidian-headless`) were unused, having brought in 3 files ever, all on
+2026-11-23. Its Compose definitions, Dockerfile and rollback case are gone; the
+old login state under `state/obsidian-*` and the vaults' `.obsidian/` folders
+are inert leftovers.
 
 Cut-over done 2026-11-23 (trial since the same morning, side by side with
 Seafile). Before it, the folders were a mirror pulled from Seafile.
 
 ```
                  claude.ai ──OAuth──▶ knowledge /mcp ──in-cluster─▶ basic-memory ──rw──▶ $AI_CONTEXT_NOTES_DIR  (MAIN vault, git, auto-commit */15, pushed to MCheli/notes)
-   Mac mini sessions ──LAN vhost memory.ops (192.168.1.161 only)──▶    │                        ▲
-                                                                        │          obsidian-sync-notes (Obsidian Sync, E2E, bidirectional: Mark's devices)
+   Mac mini sessions ──LAN vhost memory.ops (192.168.1.161 only)──▶    │
    house-transcriber ──bind mount /output──────────────────────────────────────▶ $AI_CONTEXT_RAW_DIR  (RAW vault, git, auto-commit */15, local only)
-                                                                                   ▲
-                                                                     obsidian-sync-raw (Obsidian Sync, E2E)
    both vaults ──seafile-backup-push.py (rw library token, */30, never deletes)──▶ Seafile "AI Context" (backup; 04-work and 05-raw/work-laptop are never pushed)
-   Seafile 05-raw/work-laptop ──seafile-pull.py (read-only token, daily 04:20)──▶ /data/ai-context/work-laptop  (no git, no Obsidian Sync; knowledge /raw-work:ro)
+   Seafile 05-raw/work-laptop ──seafile-pull.py (read-only token, daily 04:20)──▶ /data/ai-context/work-laptop  (no git; knowledge /raw-work:ro)
 ```
 
 Everything personal (the notes, the tokens, the compose `.env`) lives outside
@@ -35,12 +40,12 @@ the repo checkout. This directory only holds the generic service definitions;
 | --- | --- |
 | `/data/ai-context/notes` | MAIN vault: `README.md`, `01-about-me/`, `02-systems/`, `03-diary/`, `templates/` |
 | `/data/ai-context/raw` | RAW vault: what used to be `05-raw/` (`house-transcripts/`, `iphone-health/`, `mac-mini/`, `whole-foods/`; work-laptop excluded) |
-| `/data/ai-context/work-laptop` | server copy of Seafile `05-raw/work-laptop` (since 2026-11-24, Mark's decision): read only by the knowledge app's owner-only Raw area; outside both vaults, so no git, no Obsidian Sync, no backup push |
+| `/data/ai-context/work-laptop` | server copy of Seafile `05-raw/work-laptop` (since 2026-11-24, Mark's decision): read only by the knowledge app's owner-only Raw area; outside both vaults, so no git, no backup push |
 | `/data/ai-context/state/seafile-push/` | backup push state (`notes.json`, `raw.json`: size/mtime/sha256 per file as last uploaded) |
 | `/data/ai-context/state/seafile-pull/` | the old pull's state (kept for a roll-back) |
 | `/data/ai-context/state/seafile-pull-work/` | the work-laptop pull's state and lock (mode 700) |
 | `/data/ai-context/state/basic-memory/` | basic-memory `config/config.json`, `.bmignore`, SQLite index, log |
-| `/data/ai-context/state/obsidian-notes/`, `obsidian-raw/` | headless client login/session state |
+| `/data/ai-context/state/obsidian-notes/`, `obsidian-raw/` | login state of the retired Obsidian Sync clients (inert since 2026-12-09) |
 | `/data/ai-context/.secrets/seafile-rw-token` | read-write library token for the backup push (mode 600; the same token house-transcriber used for its Seafile writes) |
 | `/data/ai-context/.secrets/seafile-token` | the read-only library token: the old pull (kept for a roll-back) and the daily work-laptop pull |
 | `/data/ai-context/push-config.json`, `pull-config.json`, `pull-work-config.json` | which folders go where (see each script's docstring) |
@@ -49,33 +54,27 @@ the repo checkout. This directory only holds the generic service definitions;
 
 ## Services (k3s since 2026-12-07; `docker-compose.yml` here is the rollback)
 
-basic-memory and both Obsidian Sync clients run in k3s (MCheli/homelab-k8s
-`apps/basic-memory`, NodePort 30140, and `apps/obsidian-sync`, namespaces
-`obsidian-sync-notes` / `obsidian-sync-raw`), mounting the same host folders
-with `hostPath`; nothing was copied. Each is a single writer (`Recreate`; the
-Argo CD Applications ignore `replicas`, so a `kubectl scale` sticks). Details,
-NetworkPolicy and the cutover log: homelab-k8s `docs/runbook.md` "AI Context
-notes stack".
+basic-memory runs in k3s (MCheli/homelab-k8s `apps/basic-memory`, NodePort
+30140), mounting the same host folders with `hostPath`; nothing was copied. It
+is a single writer (`Recreate`; the Argo CD Application ignores `replicas`, so
+a `kubectl scale` sticks). Details, NetworkPolicy and the cutover log:
+homelab-k8s `docs/runbook.md` "AI Context notes stack".
 
 ```bash
-make k8s-status                                   # Deployments incl. basic-memory, obsidian-sync-*
-make k8s-logs a=basic-memory                      # or a=obsidian-sync-notes / obsidian-sync-raw
+make k8s-status                                   # Deployments incl. basic-memory
+make k8s-logs a=basic-memory
 make k8s-restart a=basic-memory
 ssh 83rr-poweredge 'kubectl -n basic-memory exec deploy/basic-memory -- basic-memory status'
 ```
 
-The compose file keeps all three services under profile `legacy-k8s-moved`
-(never alongside their pods). It is still where the one-off Obsidian setup
-commands run (below; they write the login into the host folder the pods
-mount) and where the obsidian-headless image is built (then imported into
-k3s: homelab-k8s `docs/runbook.md` "Locally built images").
+The compose file keeps basic-memory under profile `legacy-k8s-moved` (never
+alongside its pod), for rollback only.
 
 ### Roll-back to Compose
 
 ```bash
 cd ~/83rr-poweredge
 make k8s-rollback a=basic-memory           # pod to 0, then the Compose container
-make k8s-rollback a=obsidian-sync-notes    # and obsidian-sync-raw
 # then point the clients back at http://basic-memory:8000:
 #   production.conf memory.ops backend, docker-compose.yml KNOWLEDGE_BASIC_MEMORY_URL /
 #   (only if knowledge is back in Compose too; pods can't use the Docker name),
@@ -133,42 +132,16 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://memory.ops.markcheli.co
 ssh 83rr-poweredge 'kubectl -n basic-memory exec deploy/basic-memory -- basic-memory status'
 ```
 
-### Obsidian Sync headless (one pod per vault)
+### Obsidian Sync (retired 2026-12-09)
 
-Built locally from `Dockerfile.obsidian-headless` (`obsidian-headless` npm
-package, open beta, Node 22) and imported into k3s; the pods run
-`ob sync --continuous`. The Compose services (profile `legacy-k8s-moved`) stay
-for the one-off setup below and for rollback. State: login under
-`state/obsidian-<vault>/`, sync settings in `<vault>/.obsidian/` (git-ignored).
-Bidirectional: what basic-memory or the transcriber writes goes to Mark's
-devices, and his edits come back into the vault (then git, basic-memory's
-index and the Seafile backup see them). Conflict strategy "conflict" keeps both
-copies as `*conflict*` files; `find /data/ai-context -iname '*conflict*'`
-should stay empty (it did through the cut-over's 2336-file rewrite).
-
-One-off setup, run as the deploy user (credentials come from 1Password; never
-put them on a command line that lands in shell history):
-
-```bash
-C="docker compose -f infrastructure/ai-context/docker-compose.yml"
-# 1. login (same account for both containers; prompts for email/password/MFA)
-$C run --rm obsidian-sync-notes login
-$C run --rm obsidian-sync-raw   login
-$C run --rm obsidian-sync-notes sync-list-remote
-# 2. remote vaults (end-to-end encrypted; the password is prompted, keep it in 1Password)
-$C run --rm obsidian-sync-notes sync-create-remote --name "AI Context"     --encryption end-to-end
-$C run --rm obsidian-sync-raw   sync-create-remote --name "AI Context Raw" --encryption end-to-end
-# 3. connect the folders, keep both copies on conflict, bidirectional
-$C run --rm obsidian-sync-notes sync-setup  --vault "AI Context"     --path /vault --device-name 83rr-poweredge
-$C run --rm obsidian-sync-notes sync-config --path /vault --mode bidirectional --conflict-strategy conflict --file-types image,audio,video,pdf,unsupported
-$C run --rm obsidian-sync-raw   sync-setup  --vault "AI Context Raw" --path /vault --device-name 83rr-poweredge
-$C run --rm obsidian-sync-raw   sync-config --path /vault --mode bidirectional --conflict-strategy conflict --file-types image,audio,video,pdf,unsupported
-# 4. long-running sync: the k3s pods (scale them to 0 while running setup commands here)
-ssh 83rr-poweredge 'kubectl -n obsidian-sync-notes logs deploy/obsidian-sync-notes --tail 5'
-$C run --rm obsidian-sync-notes sync-status --path /vault
-```
-
-Limits (Sync Plus): 200 MB per file; the vaults here are far below that.
+From 2026-11-23 to 2026-12-09 one Obsidian Sync headless client per vault
+(`obsidian-headless` npm package, built here, pods `obsidian-sync-notes` /
+`obsidian-sync-raw`) synced the vaults bidirectionally with Obsidian on Mark's
+devices. It brought in 3 files in all (on 2026-11-23) and was removed as
+unused. Mark reads the notes at https://knowledge.markcheli.com, AI writes go
+through basic-memory, and the copies are the Seafile backup push, the NAS
+mirror, the R2 off-site backup and git. The setup commands are in this file's
+git history if it is ever wanted back.
 
 ### Writers
 
@@ -177,7 +150,7 @@ Limits (Sync Plus): 200 MB per file; the vaults here are far below that.
 | claude.ai (diary writer, any chat) | the Notes connector (knowledge.markcheli.com/mcp) → basic-memory (homelab-mcp's `notes_write` / `notes_edit` until the MCP split) |
 | Claude Code sessions on the Mac mini | basic-memory `bm_write` / `bm_edit` at memory.ops |
 | house-transcriber | appends files straight into `raw/house-transcripts/YYYY/YYYY-MM-DD.md` (bind mount `/output`, runs as uid 1000; `docs/house-transcriber.md`) |
-| Mark | Obsidian on his devices (Obsidian Sync) |
+| Mark | the knowledge app's editor (knowledge.markcheli.com; edits go through basic-memory). Obsidian Sync until 2026-12-09 |
 | Mac mini collector | still Seafile `05-raw/mac-mini` at the time of writing; the pull is off, so its dumps reach the RAW vault only once it writes here (ssh/rsync into `raw/mac-mini`) |
 
 ## Cron (deploy user)
@@ -193,12 +166,12 @@ Limits (Sync Plus): 200 MB per file; the vaults here are far below that.
 ### Work-laptop copy (since 2026-11-24)
 
 Mark wants the work-laptop raw files in the knowledge app's owner-only Raw
-area, as a separate server copy kept off Obsidian Sync and out of git. The
+area, as a separate server copy kept outside the vaults and out of git. The
 daily `seafile-pull.py` run with `pull-work-config.json` mirrors Seafile
 `/05-raw/work-laptop` into `/data/ai-context/work-laptop` (owner `mcheli`,
 directories 775), and the knowledge container mounts that folder read-only at
 `/raw-work` (`KNOWLEDGE_RAW_WORK_DIR`). Nothing else reads it: it sits outside
-`raw/` and `notes/`, so obsidian-sync, basic-memory, the git auto-commit and the
+`raw/` and `notes/`, so basic-memory, the git auto-commit and the
 backup push never see it, and no agent reads its files (Mark's standing rule:
 check it by file count and total size only).
 

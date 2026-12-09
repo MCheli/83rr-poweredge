@@ -3,8 +3,8 @@
 Transcribes speech heard by the five **indoor** UniFi cameras (Basement, Bedroom, Kitchen,
 Living room, Office) into the AI Context RAW vault on this server at
 `/data/ai-context/raw/house-transcripts/YYYY/YYYY-MM-DD.md` (bind-mounted as `/output`;
-since the 2026-11-23 cut-over the vault is the main copy, and git history, Obsidian Sync and
-the Seafile backup push follow it: `infrastructure/ai-context/README.md`). Until the cut-over
+since the 2026-11-23 cut-over the vault is the main copy, and git history and
+the Seafile backup push follow it (Obsidian Sync did too until its retirement on 2026-12-09): `infrastructure/ai-context/README.md`). Until the cut-over
 it wrote the same files into the Seafile library through its web API; that path is kept in the
 image as the roll-back. Code, model choice and cleanup rules:
 `github.com/MCheli/house-transcriber` (private), README.
