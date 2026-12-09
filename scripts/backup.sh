@@ -382,6 +382,10 @@ K3S_VOLUMES=(
     "uptime-kuma/uptime-kuma-data"   # kuma.db: monitors, notifications, status page (SQLite)
     # Per-app MCP split (2026-12-08, Tasks #315):
     "session-dispatch/session-dispatch-data"  # Session dispatch connector OAuth store (oauth.db, SQLite; hashed tokens)
+    "imessage-mcp/imessage-mcp-data"          # iMessage connector OAuth store (oauth.db, SQLite; hashed tokens)
+    # 83rr control (2026-12-07):
+    "control-page/control-actions-data"       # control-actions audit log (audit.db, SQLite) + replay-guard nonces
+    "control-page/control-page-history"       # control page history: alerts, deploys, restarts beyond ntfy's 72 h (SQLite)
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."
