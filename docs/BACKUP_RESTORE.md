@@ -81,6 +81,9 @@ is a backup failure.
 | `ntfy/ntfy-data` | ntfy users, access rules, tokens (`user.db`) and the 72 h message cache |
 | `knowledge/knowledge-data` | Knowledge's `app.sqlite` (users, grants, API keys, saved layouts) and `index.sqlite` (regenerable); copied live |
 | `session-dispatch/session-dispatch-data` | the Session dispatch connector's OAuth store (`oauth.db`, SQLite: claude.ai client registrations, hashed tokens); restore owned 10001:10001. Losing it only means reconnecting the connector. (homelab-mcp's `homelab-mcp-data` until its retirement; its last mirror stays under `k3s-volumes/`) |
+| `imessage-mcp/imessage-mcp-data` | the iMessage connector's OAuth store (`oauth.db`, SQLite, hashed tokens; since 2026-12-09). Losing it only means reconnecting the connector |
+| `control-page/control-actions-data` | control-actions' audit log of every write action (`audit.db`, SQLite) and its replay-guard nonces (since 2026-12-09) |
+| `control-page/control-page-history` | the control page's history (alerts, deploys, restarts beyond ntfy's 72 h and Argo CD's last 10 syncs; SQLite; since 2026-12-09) |
 | `deptrack/deptrack-data` | Dependency-Track's KEK keyset: **restore it together with the `deptrack_*.sql.gz` dump** |
 | `prometheus/prometheus-data` | Prometheus's 30-day TSDB (since phase 6, 2026-12-07; copied live like the Compose volume was); restore owned 65534:65534 |
 | `grafana/grafana-data` | `grafana.db` (users, preferences, alert state, silences, annotations; dashboards and rules come from homelab-k8s provisioning); copied live, WAL files included; restore owned 472:0 |
