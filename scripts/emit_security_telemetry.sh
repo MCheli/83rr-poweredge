@@ -38,7 +38,7 @@ set -uo pipefail
 # 10010 containerd streams, 10248/10249/10256/10257/10258/10259 health and
 # metrics of kubelet, kube-proxy and the controllers (loopback, except 10256).
 # NodePorts hold no socket and never show up here.
-ALLOWED_PORTS=" 22 53 80 139 443 445 1900 3000 3493 5001 5353 5432 6443 6444 7777 9113 9180 9200 9300 9600 9650 10000 10010 10248 10249 10250 10256 10257 10258 10259 11520 25565 32400 32410 32412 32413 32414 32469 32919 137 138 "
+ALLOWED_PORTS=" 22 53 80 139 443 445 1900 3000 3493 5353 5432 6443 6444 7777 9113 9180 9200 9300 9600 9650 10000 10010 10248 10249 10250 10256 10257 10258 10259 11520 25565 32400 32410 32412 32413 32414 32469 32919 137 138 "
 
 SENSITIVE_PORTS="9200 9300 5432 3000"
 
@@ -61,8 +61,10 @@ emit() {
 # without sudo.
 # The same holds for 5000: the local image registry (MCheli/homelab-k8s
 # apps/registry, hostNetwork, bound to 127.0.0.1 only, process `registry`,
-# uid 1000) that scripts/k8s-image.sh pushes to (2026-12-07). Port 5000 is not
-# in ALLOWED_PORTS, so a socket on any other address still alerts.
+# uid 1000) that scripts/k8s-image.sh pushes to (2026-12-07), and for 5001, its
+# debug server (loopback since 2026-12-09; 5001 was in ALLOWED_PORTS for the
+# Compose flask-api dev port until then). Neither port is in ALLOWED_PORTS, so
+# a socket on any other address still alerts.
 k3s_loopback() {  # port process-name-regex; every socket must match
   local lines line pid
   lines=$(ss -tlnpH "( sport = :$1 )" 2>/dev/null)
@@ -82,7 +84,7 @@ k3s_loopback() {  # port process-name-regex; every socket must match
 ss -tlnH 2>/dev/null | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | while read -r port; do
   [ -z "$port" ] && continue
   k3s_loopback "$port" 'Plex[^"]*' && continue
-  [ "$port" = 5000 ] && k3s_loopback 5000 registry && continue
+  case "$port" in 5000|5001) k3s_loopback "$port" registry && continue ;; esac
   case "$ALLOWED_PORTS" in
     *" $port "*) : ;;  # known good
     *)
