@@ -3,7 +3,7 @@
 `crontab` in this directory is the **source of truth** for the user crontab of
 `mcheli` on the server (`crontab -l`). It holds no secret values: jobs read their
 credentials from `.env` or files outside the repo. Times are UTC (the server's
-clock); the Home Assistant job converts to US Eastern itself (`--at-hour`).
+clock); the Home Assistant jobs convert to US Eastern themselves (`--at-hour`).
 
 Every job runs through `scripts/cron-notify.sh NAME COMMAND...`, which pushes to
 ntfy when a job fails and records its result for Grafana
@@ -12,6 +12,7 @@ ntfy when a job fails and records its result for Grafana
 | When (UTC) | Job | What |
 |---|---|---|
 | 02:00 | `backup` | nightly backup to the NAS (`docs/BACKUP_RESTORE.md`) |
+| 02:40 and 03:40 | `ha-printer-jobs` | the 3D printer's jobs per day into `/data/ai-context/raw/3d-printer/` at 22:40 US Eastern (before the Mac mini collector and the diary); runs only in the matching hour (`scripts/README.md`) |
 | 03:00 | `letsencrypt-renew` | renew the `*.ops` and `status` Let's Encrypt certificates, reload nginx |
 | 03:30 | `sbom-scan` | SBOMs of running containers to Dependency-Track (`docs/dependency-track.md`) |
 | 04:20 | `seafile-pull-work` | copy the work-laptop raw dump (kept only in Seafile) to `/data/ai-context/work-laptop` |
