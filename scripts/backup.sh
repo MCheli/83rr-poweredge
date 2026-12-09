@@ -136,10 +136,19 @@ record_failure() {
 # symlink) builds its in-memory file list until it OOM-kills the host.
 # With this cap it hits ENOMEM and dies in seconds instead. 8 GiB, in KiB.
 # sudo does not reset RLIMIT_AS, so the rsync child inherits this limit.
+# Idle I/O class too (inherited through sudo the same way, so the sudoers
+# rule still sees the bare rsync command): the PVCs and Docker volumes share
+# /data (sdg) with k3s's SQLite datastore, and a full-speed ARK mirror once
+# stalled it for a minute (2026-12-09 02:25 UTC: leader-election restarts).
+# mq-deadline honours the class and ages idle requests after 10 s, so the
+# backup is slowed under load, never starved.
 RSYNC_VMEM_CAP_KB=8388608
 safe_rsync() {
-    ( ulimit -v "${RSYNC_VMEM_CAP_KB}"; "$@" )
+    ( ulimit -v "${RSYNC_VMEM_CAP_KB}"; ionice -c3 "$@" )
 }
+# Cap for the k3s volume mirrors (KiB/s, about half of sdg's sequential
+# read), so the big ones (ARK, Plex, Prometheus) leave the disk room.
+K3S_VOLUME_BWLIMIT=60000
 
 # Check if NAS is mounted
 check_nas_mount() {
@@ -411,6 +420,7 @@ backup_k3s_volumes() {
         # see backup_docker_volumes).
         rc=0
         safe_rsync sudo rsync -aL --delete --safe-links --exclude 'steamapps/compatdata' \
+            --bwlimit="${K3S_VOLUME_BWLIMIT}" \
             "${path}/" "${dest_root}/${ns}_${pvc}/" 2>&1 || rc=$?
         if [[ $rc -ne 0 && $rc -ne 24 ]]; then
             record_failure "k3s volume ${ns}/${pvc} (rsync exit ${rc})"
