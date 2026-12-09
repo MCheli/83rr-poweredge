@@ -179,8 +179,8 @@ the edge nginx's sidecar, `nginx-metrics.edge:9113`), `node-exporter` (a k3s
 DaemonSet) and `kube-state-metrics` (k3s object state: pods, Deployments,
 restarts, readiness). Every job keeps the `instance` label it had under Compose
 (`cadvisor:8080`, `node-exporter:9100`, ...), so series continue across the move,
-and the `cadvisor` job relabels `name` the way the dashboards and
-`hl-restart-loop` expect: the k8s container name (= the old Compose name for
+and the `cadvisor` job relabels `name` the way the dashboards
+expect: the k8s container name (= the old Compose name for
 moved apps), `<namespace>-postgres` / `edge-reloader` for generic names, and the
 namespace for the pod's network counters. From the host:
 `curl http://192.168.1.179:30160/api/v1/query?query=up`; from the LAN, the UI.
@@ -265,8 +265,8 @@ to the same contact point.
 | Disk above 85% (`hl-disk-85`) | `/`, `/data`, `/storage`, `/mnt/nas` used > 85% | 15 m | warning |
 | Disk above 95% (`hl-disk-95`) | same mounts > 95% | 5 m | critical |
 | Host memory pressure (`hl-memory-low`) | `MemAvailable/MemTotal < 10%` | 15 m | critical |
-| Container restarting repeatedly (`hl-restart-loop`) | > 5 starts of one container name in 30 min (cAdvisor `container_start_time_seconds`; Docker only) | 1 m | critical |
 | k3s pod restarting repeatedly (`hl-pod-restarting`) | more than 1 container restart in 15 min (`increase(kube_pod_container_status_restarts_total[15m])`), per namespace/pod/container | 5 m | critical |
+| *(retired 2026-12-09, homelab-k8s #70)* `hl-restart-loop` | counted new container starts per cAdvisor name, so every k3s rollout looked like a restart; `hl-pod-restarting` covers real restarts | | |
 | k3s pod not Ready (`hl-pod-not-ready`) | a Running/Pending/Unknown pod with `kube_pod_status_ready{condition="false"}` (finished Job pods excluded) | 5 m | critical |
 | Backup not succeeded in 26 h (`hl-backup-stale`) | `homelab_cron_last_success_timestamp_seconds{exported_job="backup"}` older than 26 h (the file's `job` label is scraped as `exported_job`; until 2026-12-04 the rule matched `job` and so never had data) | 10 m | warning (backstop to the OpenSearch heartbeat monitor) |
 | Certificate expires in under 14 days (`hl-cert-expiry`) | any `ssl_certificate` in `production.conf` | 1 h | warning (LE renews at 30 days; renewal failures already alert) |
