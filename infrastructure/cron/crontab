@@ -29,3 +29,5 @@
 * * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh kuma-push-ark /home/mcheli/83rr-poweredge/scripts/kuma-push-ark.sh >> /home/mcheli/83rr-poweredge/logs/kuma-push-ark.log 2>&1
 */10 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-unifi-bandwidth-guard /home/mcheli/83rr-poweredge/scripts/ha-unifi-bandwidth-guard.py >/dev/null 2>&1  # HA UniFi RX/TX sensors: keep only the allowlist
 */5 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-nws-wind-alert /home/mcheli/83rr-poweredge/scripts/ha-nws-wind-alert.py >/dev/null 2>&1  # NWS wind alert for home -> HA helpers (inflatables wind hold)
+# 3D printer jobs -> AI Context raw folder for the diary (scripts/README.md): 22:40 America/New_York; --at-hour keeps the right firing
+40 2,3 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-printer-jobs /home/mcheli/83rr-poweredge/scripts/ha-printer-jobs.py --at-hour 22 >/dev/null 2>&1

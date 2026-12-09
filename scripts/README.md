@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 9, 2026 (Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -809,6 +809,33 @@ PULL=1 scripts/k8s-image.sh nginx-edge
 
 ---
 
+### 28. `ha-printer-jobs.py` 🚀 3D PRINTER JOBS → DIARY RAW DUMP
+**Purpose:** Record what printed on the Bambu Lab X1 Carbon each day, for the nightly daily diary
+**Size:** 31KB (+ `test_ha_printer_jobs.py`: finish, failure, cancel, pause/resume, a job over midnight, a start before recording began, no prints, file shape)
+**Language:** Python 3 (standard library only; runs on the server from cron)
+
+**Description:**
+Reads the printer's history from Home Assistant over the LAN REST API (`HA_URL`, default `http://192.168.1.121:8123`; **GET only**: `/api/states` and `/api/history/period`, never a service call). The entities come from the ha-bambulab integration and are found by their `sensor.*_print_status` suffix (`PRINTER_PREFIX` overrides). For each local day (America/New_York) it writes `/data/ai-context/raw/3d-printer/YYYY/YYYY-MM-DD/printer.json` (a plain-English `summary` and a `jobs` list: name, start, end, duration, outcome finished/failed/cancelled/in progress, filament weight and length, layers, AMS filament type/name/colour, pauses, print and HMS errors) and then `manifest.json` (machine `3d-printer`, generator `83rr-poweredge ha-printer-jobs/<version>`, `sources.printer` ok/empty/unavailable/error; today is `complete: false, partial: true`), plus `3d-printer/README.md`. A job belongs to the day it ended; one still printing at the end of a day is listed there as "in progress". History is read from 48 h before the day, so overnight jobs are whole; a job already printing when HA first recorded the printer gets start "unknown, before recording began". Each run rewrites today and the three days before (late finishes, outages); days ending before HA's first printer record are skipped. Bambu reports a user cancel as "failed": it is called "cancelled" only when the print error code says so or the printer went straight back to idle. If HA can't be reached nothing already written is touched (only a missing today gets an `unavailable` manifest) and the run exits 1, so `cron-notify.sh` pushes. Files are 0644, folders 0775, owner mcheli, like the other raw writers; the Knowledge notes connector's `raw_*` tools see them at `3d-printer/...`. Uses `HA_AUTO_UPDATE_TOKEN` from `.env` (`RAW_DIR` overrides the output root). Log: `logs/ha-printer-jobs.log` (no secrets).
+
+**Usage:**
+```bash
+scripts/ha-printer-jobs.py --dry-run               # print each day's printer.json, write nothing
+scripts/ha-printer-jobs.py                         # today + the three days before (what cron runs)
+scripts/ha-printer-jobs.py --date 2026-12-09       # one day
+scripts/ha-printer-jobs.py --backfill              # every day HA still has history for (~10 days)
+python3 -m unittest scripts/test_ha_printer_jobs.py
+# cron (mcheli; 22:40 America/New_York, before the Mac mini collector at 22:45 and the diary at 23:19):
+#   40 2,3 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-printer-jobs /home/mcheli/83rr-poweredge/scripts/ha-printer-jobs.py --at-hour 22 >/dev/null 2>&1
+```
+
+**When to Use:**
+- Runs itself nightly; `--dry-run` shows what HA has for the printer right now
+- `--backfill` after an outage of more than a few days
+
+**Referenced in:** this file, `infrastructure/cron/crontab`, `infrastructure/cron/README.md`, `/data/ai-context/raw/3d-printer/README.md` (set up 2026-12-09)
+
+---
+
 ## 📁 Directory Structure
 
 ```
@@ -827,7 +854,7 @@ scripts/
 ├── renew-letsencrypt-certs.sh        # 🔐 Let's Encrypt renewal + edge Secrets (cron)
 ├── sbom-scan.sh, install-syft.sh, deptrack-setup.sh   # 🔐 SBOMs → Dependency-Track
 ├── cloudflare_dns_manager.py, cloudflare_cache_purge.py, cloudflare_security_*.sh   # 🌐 Cloudflare
-├── ha-auto-update.py, ha-unifi-bandwidth-guard.py, ha-nws-wind-alert.py (+ test_*.py)   # Home Assistant jobs (cron)
+├── ha-auto-update.py, ha-unifi-bandwidth-guard.py, ha-nws-wind-alert.py, ha-printer-jobs.py (+ test_*.py)   # Home Assistant jobs (cron)
 ├── backup-sudoers                    # the narrow sudoers rule backup.sh needs (installed by hand)
 ├── ai-context/                       # 🔄 Notes vault: bm.py (basic-memory client) + BM-CLIENT.md, recent-ai-changes.py, git-autocommit.sh, seafile-backup-push.py, seafile-pull.py (retired)
 └── one-time/                         # One-off scripts (root): seafile_conf_migrate.py, webmin-disable.sh
