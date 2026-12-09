@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier, December 8: `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -792,17 +792,17 @@ scripts/k8s-rollback.sh tasks         # or: make k8s-rollback a=tasks
 ---
 
 ### 27. `k8s-image.sh` 🏗️ DEPLOYMENT
-**Purpose:** Build a server-built image (obsidian-headless, nginx-edge) and push it to the local registry k3s pulls from
+**Purpose:** Build a server-built image (nginx-edge) and push it to the local registry k3s pulls from
 **Size:** 2KB
 **Language:** Bash (on the server as mcheli; docker, no sudo)
 
 **Description:**
-Task #292. The registry is MCheli/homelab-k8s `apps/registry`: a hostNetwork pod on 127.0.0.1:5000 (loopback only; containerd pulls `localhost:5000/...` over plain HTTP by default, Docker pushes to localhost without config). The script builds from `infrastructure/ai-context/Dockerfile.obsidian-headless` or `infrastructure/nginx/Dockerfile.edge`, tags `localhost:5000/<name>:<first 12 of the image id>` (an unchanged build gives the same tag), pushes, checks the registry lists the tag and prints the `newTag` to set in homelab-k8s. `PULL=1` refreshes the base image first (CVE rebuilds). It replaced `docker save | sudo k3s ctr images import`.
+Task #292. The registry is MCheli/homelab-k8s `apps/registry`: a hostNetwork pod on 127.0.0.1:5000 (loopback only; containerd pulls `localhost:5000/...` over plain HTTP by default, Docker pushes to localhost without config). The script builds from `infrastructure/nginx/Dockerfile.edge` (it also built `obsidian-headless` until Obsidian Sync was retired on 2026-12-09: unused, 3 inbound files ever; Mark reads the notes at knowledge.markcheli.com, AI writes go through basic-memory, backups are the Seafile push, the NAS mirror, R2 off-site and git), tags `localhost:5000/<name>:<first 12 of the image id>` (an unchanged build gives the same tag), pushes, checks the registry lists the tag and prints the `newTag` to set in homelab-k8s. `PULL=1` refreshes the base image first (CVE rebuilds). It replaced `docker save | sudo k3s ctr images import`.
 
 **Usage:**
 ```bash
-make k8s-image i=obsidian-headless      # = scripts/k8s-image.sh obsidian-headless
-PULL=1 scripts/k8s-image.sh obsidian-headless
+make k8s-image i=nginx-edge             # = scripts/k8s-image.sh nginx-edge
+PULL=1 scripts/k8s-image.sh nginx-edge
 ```
 
 **Referenced in:** Makefile (k8s-image), CLAUDE.md, MCheli/homelab-k8s docs/runbook.md "Locally built images"

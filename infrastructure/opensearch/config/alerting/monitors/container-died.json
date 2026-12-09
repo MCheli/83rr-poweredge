@@ -64,8 +64,6 @@
                       "deptrack-frontend",
                       "deptrack-db",
                       "basic-memory",
-                      "obsidian-sync-notes",
-                      "obsidian-sync-raw",
                       "knowledge",
                       "prometheus",
                       "node-exporter",
