@@ -137,7 +137,6 @@ generic() {
         energy-monitor)   dc=main; svcs=energy-monitor; swaps=($(backend energy_monitor_backend 30122 http://energy-monitor:8000)) ;;
         knowledge)        dc=main; svcs=knowledge; scale=knowledge; swaps=($(backend knowledge_backend 30141 http://knowledge:8000)) ;;
         basic-memory)     dc=ai; svcs=basic-memory; scale=basic-memory; swaps=($(backend basic_memory_backend 30140 http://basic-memory:8000)) ;;
-        obsidian-sync-notes|obsidian-sync-raw) dc=ai; svcs=$app; scale=$app ;;
         prometheus)       dc=main; svcs=prometheus; scale=prometheus; swaps=($(backend prometheus_backend 30160 http://prometheus:9090)) ;;
         grafana)          dc=main; svcs=grafana; scale=grafana; swaps=($(backend grafana_backend 30161 http://grafana:3000)) ;;
         opensearch)       dc=main; svcs=opensearch; scale=opensearch; swaps=($(backend opensearch_backend 30162 http://opensearch:9200)) ;;

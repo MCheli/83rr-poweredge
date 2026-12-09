@@ -241,8 +241,6 @@ class InfrastructureHealthTest:
             'deptrack': {'deployment': ['deptrack-apiserver', 'deptrack-frontend'], 'cnpg': 'deptrack-db'},
             # AI Context notes stack (phase 5b, 2026-12-07)
             'basic-memory': {'deployment': 'basic-memory', 'cnpg': None},
-            'obsidian-sync-notes': {'deployment': 'obsidian-sync-notes', 'cnpg': None},
-            'obsidian-sync-raw': {'deployment': 'obsidian-sync-raw', 'cnpg': None},
             'knowledge': {'deployment': 'knowledge', 'cnpg': None},
             # claude.ai connectors of the per-app MCP split (homelab-mcp retired)
             'session-dispatch': {'deployment': 'session-dispatch', 'cnpg': None},

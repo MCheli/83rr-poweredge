@@ -115,7 +115,7 @@ function, so the list is what a real run would delete.
 | `/home/mcheli/letsencrypt/` | `latest/config/letsencrypt/` | LE certs for `*.ops.markcheli.com` |
 | `/root/.nas-credentials` | `latest/config/nas-credentials` | Required to mount the NAS during recovery |
 | `/storage/seafile/` | `latest/seafile/` | Seafile blob storage (~3 GB) |
-| `/data/ai-context/` | `latest/ai-context/` | AI Context, the main copy since 2026-11-23 (~180 MB on the NAS): `notes/` and `raw/` vaults **with their local `.git` history** (house transcripts, iPhone health, Mac mini dumps: the RAW vault has no other off-box copy), `work-laptop/`, `bin/`, the pull/push configs, `.secrets/` (Seafile library tokens), `logs/`, and `state/` (Obsidian Sync client state, seafile push/pull state, basic-memory config). Excluded: basic-memory's live `memory.db*` (copied separately, next row) and its downloaded embedding model `state/basic-memory/config/fastembed_cache/` (65 MB, re-downloaded on start) |
+| `/data/ai-context/` | `latest/ai-context/` | AI Context, the main copy since 2026-11-23 (~180 MB on the NAS): `notes/` and `raw/` vaults **with their local `.git` history** (house transcripts, iPhone health, Mac mini dumps: the RAW vault has no other off-box copy), `work-laptop/`, `bin/`, the pull/push configs, `.secrets/` (Seafile library tokens), `logs/`, and `state/` (the retired Obsidian Sync clients' old state, seafile push/pull state, basic-memory config). Excluded: basic-memory's live `memory.db*` (copied separately, next row) and its downloaded embedding model `state/basic-memory/config/fastembed_cache/` (65 MB, re-downloaded on start) |
 | basic-memory `memory.db` (SQLite, 650 MB) | `latest/ai-context-db/memory.db.gz` (~290 MB) | basic-memory's index of the notes vault (entities, relations, search and vector index). Copied with the SQLite backup API from inside basic-memory (the k3s pod through `kubectl exec` since 2026-12-07, or the Compose container when it runs; no `sqlite3` on the host; neither running is a recorded failure), checked with `PRAGMA quick_check`, gzipped to `.partial` and renamed, so a failed run never replaces the previous good copy. Regenerable from `notes/` (a full reindex takes a while), so it's a convenience, not the only copy of anything |
 
 The AI Context part can be run on its own (mirror, DB copy and the k3s PVCs
@@ -296,9 +296,10 @@ Deployment to 1. ARK's Proton prefix isn't in the backup; the image recreates it
 
 ### Step 6b — Restore AI Context
 
-Restore the folder before starting `basic-memory`, the Obsidian Sync clients or
-house-transcriber, so none of them starts on an empty vault (Obsidian Sync would
-then sync the emptiness to Mark's devices):
+Restore the folder before starting `basic-memory`, knowledge or
+house-transcriber, so none of them starts on an empty vault (until its
+retirement on 2026-12-09, Obsidian Sync would also have synced the emptiness to
+Mark's devices):
 
 ```bash
 sudo mkdir -p /data/ai-context && sudo chown mcheli:mcheli /data/ai-context
@@ -311,11 +312,10 @@ gunzip -c /mnt/nas/83rr-backup/latest/ai-context-db/memory.db.gz \
 
 Then reinstall the AI Context cron lines (git auto-commit, Seafile backup push,
 recent-ai-changes, work-laptop pull: see `infrastructure/ai-context/README.md`)
-and start the stack: in k3s (since 2026-12-07) Argo CD recreates basic-memory,
-the Obsidian clients and knowledge from MCheli/homelab-k8s (their
+and start the stack: in k3s (since 2026-12-07) Argo CD recreates basic-memory
+and knowledge from MCheli/homelab-k8s (their
 pods mount these host folders; put the knowledge PVC directory back from
-`latest/k3s-volumes/` before scaling it up, and re-import the locally built
-obsidian-headless image: homelab-k8s `docs/runbook.md`); or,
+`latest/k3s-volumes/` before scaling it up); or,
 without k3s, from `infrastructure/ai-context/docker-compose.yml` with
 `--profile legacy-k8s-moved`.
 `git -C /data/ai-context/notes log -1` shows how fresh the restored notes are;
