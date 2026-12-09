@@ -188,6 +188,10 @@ also goes to syslog, wall and ntfy topic `homelab`:
 | back on mains, battery needs replacing | default |
 | connection (re)established (COMMOK) | low |
 
+COMMBAD waits 30 s (upssched timer `commbad`) before it pushes, so the ~5 s
+blip when a package upgrade restarts the NUT services stays quiet; COMMOK
+pushes only when that "connection lost" push went out.
+
 Pushes go first to the local nginx (`--resolve ntfy.markcheli.com:443:127.0.0.1`, pinned to
 the Cloudflare origin cert), so they get into ntfy even when the internet is down
 (phones fetch them once it's back). If that fails it tries the public URL. A failed push
