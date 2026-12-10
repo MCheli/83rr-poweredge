@@ -3,7 +3,7 @@
 # These targets observe, restart, roll back and build; config changes are PRs
 # to homelab-k8s. Run them on the server (~/83rr-poweredge) as mcheli.
 
-.PHONY: help status health test venv deps \
+.PHONY: help status health test venv deps setup lock check-lock test-unit \
         k8s-status k8s-logs k8s-restart k8s-psql k8s-dump k8s-rollback k8s-image \
         deploy-tasks deploy-cookbook purge-cache \
         nginx-test nginx-reload prometheus-reload grafana-reload \
@@ -35,7 +35,8 @@ help:
 	@echo "  make nginx-test / nginx-reload        - nginx -t / reload in the edge pod"
 	@echo "  make prometheus-reload / grafana-reload"
 	@echo ""
-	@echo "Python: make venv, make deps"
+	@echo "Python (venv at ./venv): make setup (uv sync, or pip from requirements.txt without uv),"
+	@echo "  make test-unit (host scripts' unit tests), make lock (after editing pyproject.toml)"
 
 # =============================================================================
 # Health
@@ -172,12 +173,40 @@ grafana-reload:
 # Python
 # =============================================================================
 
-venv:
-	python3 -m venv venv
-	@echo "Virtual environment created. Activate with: source venv/bin/activate"
+# Dependencies: pyproject.toml, locked in uv.lock. requirements.txt is generated
+# from the lock (make lock) for hosts without uv, like the server. Both paths
+# keep the venv at ./venv, which cron and the scripts run (venv/bin/python).
+UV := $(shell command -v uv 2>/dev/null)
+REQ_HEADER := \# generated from uv.lock by `make lock`; edit pyproject.toml instead
+UV_EXPORT := uv export --frozen --no-dev --no-hashes --no-emit-project --no-header
+UNIT_TESTS := scripts/test_ha_*.py scripts/ai-context/test_*.py
+export UV_PROJECT_ENVIRONMENT := venv
 
-deps:
-	. venv/bin/activate && pip install -r requirements.txt
+setup:
+ifneq ($(UV),)
+	uv sync --frozen
+else
+	test -x venv/bin/python || python3 -m venv venv
+	venv/bin/pip install -r requirements.txt
+endif
+
+lock:
+	uv lock
+	{ echo '$(REQ_HEADER)'; $(UV_EXPORT); } > requirements.txt
+
+check-lock:
+	uv lock --check
+	@{ echo '$(REQ_HEADER)'; $(UV_EXPORT); } | diff -u requirements.txt - && echo "requirements.txt matches uv.lock"
+
+test-unit:
+ifneq ($(UV),)
+	uv run --frozen pytest -q $(UNIT_TESTS)
+else
+	venv/bin/python -m unittest $(UNIT_TESTS)
+endif
+
+# Older names for the same steps.
+venv deps: setup
 
 # =============================================================================
 # Browser shortcuts (macOS, on the LAN)

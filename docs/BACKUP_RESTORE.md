@@ -403,8 +403,7 @@ crontab -e
   from `.env`'s `ENERGY_MONITOR_SECRET_KEY`). Verify connectivity to ESPHome.
 - **Cloudflare**: verify DNS still points to your new server's public IP. If the
   IP changed, update via `python scripts/cloudflare_dns_manager.py` (script is in
-  the restored project dir; venv requires `python3 -m venv venv && pip install -r
-  requirements.txt`).
+  the restored project dir; venv: `make setup` in the restored project dir).
 
 ### Step 11 — Smoke test
 

@@ -10,8 +10,7 @@ Reads creds from ~/83rr-poweredge/.env. Talks to Kuma over Socket.IO via
 the uptime-kuma-api package.
 
 Run after `docker compose up -d uptime-kuma`. Requires:
-    source venv/bin/activate
-    pip install uptime-kuma-api  # already installed in the project venv
+    source venv/bin/activate     # uptime-kuma-api comes with the repo venv (make setup)
 """
 import os
 import sys

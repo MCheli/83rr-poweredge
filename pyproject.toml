@@ -1,0 +1,25 @@
+[project]
+name = "83rr-poweredge"
+version = "0.0.0"  # unused: host config and ops scripts, not a package
+description = "Host config and ops scripts for the 83RR PowerEdge homelab"
+# The server's Ubuntu 24.04 system python3 (the venv's interpreter).
+requires-python = ">=3.12"
+dependencies = [
+    "requests==2.34.2",
+    "python-dotenv==1.2.4",
+    "urllib3==2.8.0",
+    "pyyaml==6.0.4",
+    # scripts/setup_uptime_kuma.py and scripts/kuma-maintenance.py
+    "uptime-kuma-api==1.2.1",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+# Transitive deps of requests, floored at versions with security fixes.
+constraint-dependencies = [
+    "certifi>=2026.10.18",
+    "idna>=3.15",
+]

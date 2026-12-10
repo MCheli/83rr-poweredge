@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 10, 2026 (`git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 10, 2026 (Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -870,7 +870,7 @@ scripts/
 make status && make health
 make test                              # scripts/test_infrastructure.py
 # Host scripts in this repo: unit tests first
-venv/bin/python -m pytest scripts/test_ha_*.py scripts/ai-context/test_*.py
+make test-unit                         # uv run pytest, or venv/bin/python -m unittest without uv
 ```
 
 ### Troubleshooting
@@ -893,7 +893,7 @@ python scripts/opensearch_diagnostic.py errors --hours 24
 
 ## ⚙️ Environment Setup
 
-Python scripts use the repo venv: `make venv && make deps` (or `python3 -m venv venv && venv/bin/pip install -r requirements.txt`). Scripts read the root `.env` (Cloudflare token and zone, app secrets, `OPS_BASIC_AUTH_*`, `LOCAL_IP`); never print its values.
+Python scripts use the repo venv at `./venv`: `make setup` (with uv: `uv sync --frozen` into `./venv` from `uv.lock`; without uv, as on the server: `python3 -m venv venv` and `venv/bin/pip install -r requirements.txt`, which `make lock` generates from `uv.lock`). Dependencies go in `pyproject.toml`; `make lock` updates `uv.lock` and `requirements.txt`. Scripts read the root `.env` (Cloudflare token and zone, app secrets, `OPS_BASIC_AUTH_*`, `LOCAL_IP`); never print its values.
 
 ---
 
