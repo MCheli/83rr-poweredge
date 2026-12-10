@@ -311,8 +311,9 @@ gunzip -c /mnt/nas/83rr-backup/latest/ai-context-db/memory.db.gz \
 ```
 
 Then reinstall the AI Context cron lines (git auto-commit, Seafile backup push,
-recent-ai-changes, work-laptop pull: see `infrastructure/ai-context/README.md`)
-and start the stack: in k3s (since 2026-12-07) Argo CD recreates basic-memory
+recent-ai-changes, work-laptop pull: see `infrastructure/ai-context/README.md`;
+the notes push needs the MCheli/notes deploy key and the vault's
+`core.sshCommand`, same README) and start the stack: in k3s (since 2026-12-07) Argo CD recreates basic-memory
 and knowledge from MCheli/homelab-k8s (their
 pods mount these host folders; put the knowledge PVC directory back from
 `latest/k3s-volumes/` before scaling it up); or,

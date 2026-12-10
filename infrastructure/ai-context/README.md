@@ -211,7 +211,32 @@ container's IP with `docker inspect` when `BM_URL` is unset.
 attempt per run, failures logged). The MAIN vault pushes to a **private**
 GitHub repo as an offsite copy of its history (remote added by hand once;
 gitleaks clean in file and git mode before the first push). The RAW vault has
-no remote and is never pushed. Each vault's `.gitignore` starts from
+no remote and is never pushed.
+
+The push authenticates with a **deploy key that can write to MCheli/notes
+only** (since 2026-12-10), never with an account-wide SSH key. Key
+`/home/mcheli/.ssh/github_notes_deploy` (ed25519, no passphrase, mode 600,
+comment "83rr notes autocommit deploy key"), registered on MCheli/notes →
+Settings → Deploy keys as "83rr-poweredge notes autocommit" with write access,
+and selected for this one repo by its git config. On a rebuild (or to rotate
+the key):
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "83rr notes autocommit deploy key" -f ~/.ssh/github_notes_deploy
+gh api repos/MCheli/notes/keys -f title="83rr-poweredge notes autocommit" \
+  -f key="$(cat ~/.ssh/github_notes_deploy.pub)" -F read_only=false   # from a machine with gh; public key only
+git -C /data/ai-context/notes config core.sshCommand \
+  "ssh -i /home/mcheli/.ssh/github_notes_deploy -o IdentitiesOnly=yes"
+ssh -i ~/.ssh/github_notes_deploy -o IdentitiesOnly=yes -T git@github.com   # "Hi MCheli/notes! ..."
+git -C /data/ai-context/notes push --dry-run origin HEAD
+```
+
+Then check the next quarter-hour run: `tail -3 /data/ai-context/logs/git-autocommit.log`
+shows `pushed N commit(s)`, and `git -C /data/ai-context/notes rev-parse HEAD`
+matches `gh api repos/MCheli/notes/commits?per_page=1 --jq '.[0].sha'`. Remove
+the old key from the repo's deploy keys when rotating. The server holds no
+account-wide GitHub key: its 83rr-poweredge checkouts fetch over HTTPS (public
+repo, pull only). Each vault's `.gitignore` starts from
 `vault.gitignore` (Obsidian workspace files, trash, tool state, files flagged
 by the secret scan).
 
