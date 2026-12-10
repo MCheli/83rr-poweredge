@@ -22,7 +22,7 @@ How to operate the 83RR PowerEdge homelab (Dell PowerEdge R630, Ubuntu 24.04, `8
 ## ☸️ Working with the cluster
 
 - **kubectl** works only on the server as `mcheli` (`KUBECONFIG=~/.kube/config` exported in `~/.zshenv`/`~/.bashrc`; cron and the Makefile pass `--kubeconfig`). From the Mac mini: `ssh 83rr-poweredge 'kubectl ...'`. The k3s API (6443) is not reachable from the LAN (ufw). `~/.kube/config` is a copy of `/etc/rancher/k3s/k3s.yaml` (cluster-admin); its client certificate expires **2027-12-07** and refreshing the copy needs root (Tasks #301).
-- **Argo CD**: UI https://192.168.1.179:30443 (LAN, self-signed); app-of-apps `root` over `argocd/applications/` in homelab-k8s. `kubectl -n argocd get applications`.
+- **Argo CD**: UI `argocd.ops.markcheli.com` (LAN; fallback https://192.168.1.179:30443, self-signed); app-of-apps `root` over `argocd/applications/` in homelab-k8s. `kubectl -n argocd get applications`.
 - **Namespaces**: one per app, named after the old Compose container (`tasks`, `cookbook`, `seafile`, `edge`, ...); Deployment = namespace in most apps (`edge` has `nginx`; `deptrack` has `deptrack-apiserver`/`-frontend`; `seafile` has `seafile`, `seafile-db`, `seafile-redis`, `seafile-notification`; `tallied` has `tallied`, `tallied-scheduler`).
 - **Logs**: `make k8s-logs a=APP` or OpenSearch (`scripts/logq.sh errors 6`); Fluent Bit (a DaemonSet) ships every pod's log with `container_name` = the old Compose name.
 - **Databases**: CloudNativePG, one cluster per app (`<app>-db`, Postgres 16; Dependency-Track on 17). `make k8s-psql a=APP`; nightly dump CronJob `<app>-db-dump` (01:30 UTC) → `/data/k3s-pg-dumps/<app>/`; `make k8s-dump a=APP` runs it now. Seafile's MariaDB is a Deployment on PVC `seafile-db-data`: `kubectl -n seafile exec -it deploy/seafile-db -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'`.
@@ -110,7 +110,8 @@ Per-app manifests: homelab-k8s `apps/<namespace>`. The column "notes" keeps what
 | imessage-mcp | 30143 | claude.ai "iMessage" connector (https://imessage.markcheli.com/mcp, MCheli/imessage-mcp): `imessage_*` over the same ssh link |
 | mcp-directory | 30145 | static page at https://mcp.markcheli.com listing the connectors (the old 83RR connector paths answer 410). homelab-mcp, the single connector before the per-app split (Tasks #315), is retired: `infrastructure/homelab-mcp/README.md` |
 | house-transcriber | - | indoor UniFi cameras only (never Driveway or the doorbell) → `/data/ai-context/raw/house-transcripts/`; gated by HA `input_boolean.house_transcription`; logs counts only (`docs/house-transcriber.md`) |
-| control-page | 30220 | read-only LAN status page (ServiceAccount with read-only RBAC) |
+| control-page (+ control-actions) | 30220 | 83rr control (MCheli/83rr-control): UI at `server.ops.markcheli.com` (LAN only, viewing needs no sign-in), MCP connector at https://control.markcheli.com/mcp. The page's ServiceAccount is read-only; Sync/Restart/Roll back/Resume auto-sync (Mark's Google sign-in, allowlisted apps) go to the ClusterIP-only `control-actions` Deployment in the same namespace, which holds the write rights and the audit log (PVCs `control-actions-data`, `control-page-history`) |
+| server-site | 30221 | static architecture page https://server.markcheli.com (MCheli/server-site; NetworkPolicy: no egress); `server-site-preview` (30222) is a LAN-only preview with no vhost or DNS |
 | registry | 127.0.0.1:5000 | local image registry for the server-built images |
 | Home Assistant | (own box) | https://home.markcheli.com through the edge; `scripts/ha-auto-update.py` and the other `ha-*` jobs |
 
@@ -137,9 +138,9 @@ Root `.env` (gitignored; `.env.example` lists every variable without values): Cl
 
 ## 📊 Service Endpoints
 
-**Public (Cloudflare proxied, A → 173.48.155.66)**: www, flask, cookbook, cookbook-demo, money, money-demo, tasks, tasks-demo, files, videos, home, knowledge, knowledge-demo, mcp, ntfy, status `.markcheli.com`. **DNS-only**: `minecraft.markcheli.com` (25565). **ARK**: 7777/udp on the public IP.
+**Public (Cloudflare proxied, A → 173.48.155.66)**: www, flask, cookbook, cookbook-demo, money, money-demo, tasks, tasks-demo, files, videos, home, knowledge, knowledge-demo, mcp, control, imessage, dispatch, server, ntfy, status `.markcheli.com` (control, imessage and dispatch expose only their MCP/OAuth paths: homelab-k8s `apps/edge/conf.d/public-mcp-connectors.conf`). **DNS-only**: `minecraft.markcheli.com` (25565). **ARK**: 7777/udp on the public IP.
 
-**LAN-only (`*.ops.markcheli.com` → 192.168.1.179, DNS-only, Let's Encrypt)**: dashboard (Grafana; admin / `GRAFANA_ADMIN_PASSWORD`), prometheus, logs (OpenSearch Dashboards), opensearch, report, deptrack (own login, 1Password), energy, openclaw, memory (`/mcp`, Mac mini only). The `*.ops` vhosts share the public :443 listener, so every one carries `allow 192.168.1.0/24; deny all;`, and Prometheus/OpenSearch add basic auth ("Ops Services"). Argo CD: https://192.168.1.179:30443 (LAN).
+**LAN-only (`*.ops.markcheli.com` → 192.168.1.179, DNS-only, Let's Encrypt)**: dashboard (Grafana; admin / `GRAFANA_ADMIN_PASSWORD`), prometheus, logs (OpenSearch Dashboards), opensearch, report, deptrack (own login, 1Password), energy, openclaw, server (83rr control), argocd (own login), memory (`/mcp`, Mac mini only). The `*.ops` vhosts share the public :443 listener, so every one carries `allow 192.168.1.0/24; deny all;`, and Prometheus/OpenSearch add basic auth ("Ops Services"). Argo CD: https://192.168.1.179:30443 (LAN).
 
 > ⚠️ "LAN-only" is DNS + nginx allow lists, not isolation. Reachability depends on the router's NAT and the host firewall (ufw INPUT DROP; NodePorts are not opened to the internet). Security backlog: `docs/SECURITY_PLAN.md`.
 
@@ -256,5 +257,5 @@ Maintain `scripts/README.md` whenever a script is added, significantly changed, 
 
 ---
 
-**Last Updated**: December 7, 2026 (k3s move phase 9: pruned for k3s)
+**Last Updated**: December 10, 2026 (control page, server-site and public names checked against homelab-k8s; homelab-mcp and Obsidian Sync retired)
 **Architecture**: k3s + Argo CD, NGINX edge in k3s, Cloudflare in front; Docker Compose kept only as the rollback until Tasks #290

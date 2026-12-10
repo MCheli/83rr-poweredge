@@ -19,7 +19,7 @@ Until December 2026 everything ran in Docker Compose. Over one day (2026-12-07/0
 ## The cluster
 
 - **k3s** v1.37, single node, data in `/data/k3s`; Traefik and ServiceLB off; NodePorts limited to 30000-32000 (Plex owns 32400).
-- **Argo CD** (app-of-apps `root`) syncs MCheli/homelab-k8s; UI at https://192.168.1.179:30443 (LAN only, self-signed). Never `kubectl apply/edit` an object Argo CD manages: self-heal reverts it.
+- **Argo CD** (app-of-apps `root`) syncs MCheli/homelab-k8s; UI at `argocd.ops.markcheli.com` (LAN only; NodePort 30443 as a fallback). Never `kubectl apply/edit` an object Argo CD manages: self-heal reverts it.
 - **Edge**: the same nginx and vhosts as before, as a k3s Deployment on hostPorts 80/443 (namespace `edge`); a reloader sidecar runs `nginx -t` and reloads when its ConfigMaps or TLS Secrets change.
 - **Databases**: CloudNativePG, one Postgres cluster per app (`<app>-db`), dumped nightly to `/data/k3s-pg-dumps/<app>/`. Seafile keeps MariaDB (a Deployment on a PVC).
 - **Storage**: local-path PVCs under `/data/k3s/storage`; big host folders (Seafile's data, Plex media, the AI Context vaults, OpenClaw's state) are mounted in place as hostPath volumes.
@@ -37,17 +37,19 @@ Until December 2026 everything ran in Docker Compose. Over one day (2026-12-07/0
 | Seafile (file sync) | https://files.markcheli.com | `seafile` |
 | Plex | https://videos.markcheli.com | `plex` (hostNetwork) |
 | Knowledge (AI Context notes reader/editor) | https://knowledge.markcheli.com | `knowledge` |
+| Knowledge demo (a made-up vault visitors may edit, reset nightly) | https://knowledge-demo.markcheli.com | `knowledge-demo` |
+| Architecture page: how this server is built, deployed, backed up, watched and secured | https://server.markcheli.com | `server-site` |
 | claude.ai connectors, one per app (directory at https://mcp.markcheli.com): Notes, 83RR control, iMessage, Session dispatch (Mac mini sessions) | https://knowledge.markcheli.com/mcp, https://control.markcheli.com/mcp, https://imessage.markcheli.com/mcp, https://dispatch.markcheli.com/mcp | `knowledge`, `control-page`, `imessage-mcp`, `session-dispatch`, `mcp-directory` |
-| basic-memory (notes MCP) | https://memory.ops.markcheli.com/mcp (Mac mini only) | `basic-memory` |
+| basic-memory (notes MCP) | `memory.ops.markcheli.com/mcp` (LAN, Mac mini only) | `basic-memory` |
 | house-transcriber (indoor camera speech → notes vault; outbound only) | - | `house-transcriber` |
 | ntfy (alerts to the phone) | https://ntfy.markcheli.com | `ntfy` |
 | Uptime Kuma (status page) | https://status.markcheli.com | `uptime-kuma` |
 | Minecraft, ARK: Survival Ascended | minecraft.markcheli.com:25565, 7777/udp | `minecraft`, `asa` |
 | Home Assistant (own box; the edge proxies it) | https://home.markcheli.com | - |
-| Grafana, Prometheus, OpenSearch + Dashboards | https://dashboard.ops, https://prometheus.ops, https://opensearch.ops, https://logs.ops.markcheli.com (LAN) | `grafana`, `prometheus`, `opensearch`, `opensearch-dashboards` |
-| Dependency-Track (CVE tracking of every running image) | https://deptrack.ops.markcheli.com (LAN) | `deptrack` |
-| daily-report, energy-monitor panel tool, OpenClaw | https://report.ops, https://energy.ops, https://openclaw.ops.markcheli.com (LAN) | `daily-report`, `energy-monitor`, `openclaw` |
-| Control page (read-only status) | LAN, NodePort 30220 | `control-page` |
+| Grafana, Prometheus, OpenSearch + Dashboards | `dashboard.ops`, `prometheus.ops`, `opensearch.ops`, `logs.ops.markcheli.com` (LAN) | `grafana`, `prometheus`, `opensearch`, `opensearch-dashboards` |
+| Dependency-Track (CVE tracking of every running image) | `deptrack.ops.markcheli.com` (LAN) | `deptrack` |
+| daily-report, energy-monitor panel tool, OpenClaw | `report.ops`, `energy.ops`, `openclaw.ops.markcheli.com` (LAN) | `daily-report`, `energy-monitor`, `openclaw` |
+| 83rr control: status page for the cluster, with audited Sync/Restart/Roll back for Mark (a separate action service holds the write rights) | UI `server.ops.markcheli.com` (LAN); MCP connector https://control.markcheli.com/mcp | `control-page` |
 
 `*.ops.markcheli.com` names resolve to the LAN address and every `*.ops` vhost allows only 192.168.1.0/24. NodePorts and port numbers per app: `docs/ports.md` in homelab-k8s.
 
@@ -110,6 +112,14 @@ make k8s-dump a=tasks       # run the nightly dump now
 
 Python scripts use a virtual environment: `make venv && make deps`, then `source venv/bin/activate`. Changes go through pull requests; CodeQL must pass before merging. Agent instructions: [CLAUDE.md](CLAUDE.md).
 
+## Related
+
+- **MCheli/homelab-k8s** (private): the Kubernetes manifests Argo CD deploys; this repo holds what runs on the host around them.
+- [MCheli/server-site](https://github.com/MCheli/server-site): the public write-up of this server at https://server.markcheli.com.
+- [MCheli/83rr-control](https://github.com/MCheli/83rr-control): the control page and its claude.ai connector (`control-page` above).
+- [MCheli/knowledge](https://github.com/MCheli/knowledge): the notes reader/editor and its demo; every edit is saved through the basic-memory service on this server.
+- [MCheli/energy-monitor](https://github.com/MCheli/energy-monitor): the panel tool behind `energy.ops` (image `panel-tool`).
+
 ---
 
-Built by Mark Cheli. Powered by k3s, Argo CD, NGINX and Cloudflare.
+Built by [Mark Cheli](https://www.markcheli.com/projects#homelab).
