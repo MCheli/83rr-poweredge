@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 10, 2026 (`git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -472,7 +472,7 @@ python3 scripts/ai-context/seafile-pull.py --config /data/ai-context/pull-work-c
 **Language:** Bash (runs on the server from cron)
 
 **Description:**
-For each folder given, `git add -A` and commit as `auto: <timestamp>` when the index differs. Repos listed in `AUTOCOMMIT_PUSH_REPOS` (space-separated paths) are also pushed with `git push -q origin HEAD` whenever the remote is behind: one attempt per run, failures logged, no retries; an `origin` remote and upstream must exist (set up by hand once). Repos not listed are never pushed. Never resets or deletes. The repos are created once by hand (`git init`, author `ai-context-autocommit <noreply@localhost>`, `.gitignore` from `infrastructure/ai-context/vault.gitignore`).
+For each folder given, `git add -A` and commit as `auto: <timestamp>` when the index differs. Repos listed in `AUTOCOMMIT_PUSH_REPOS` (space-separated paths) are also pushed with `git push -q origin HEAD` whenever the remote is behind: one attempt per run, failures logged, no retries; an `origin` remote and upstream must exist (set up by hand once). The notes vault pushes with its own MCheli/notes deploy key (`~/.ssh/github_notes_deploy`, picked by the vault's `core.sshCommand`; setup in infrastructure/ai-context/README.md). Repos not listed are never pushed. Never resets or deletes. The repos are created once by hand (`git init`, author `ai-context-autocommit <noreply@localhost>`, `.gitignore` from `infrastructure/ai-context/vault.gitignore`).
 
 **Usage:**
 ```bash

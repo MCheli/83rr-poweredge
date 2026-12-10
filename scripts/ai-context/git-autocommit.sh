@@ -14,7 +14,9 @@
 # that also get `git push -q origin HEAD` whenever they have commits the
 # remote lacks (a remote "origin" and an upstream branch must exist, set up by
 # hand once). One attempt per run, failures are logged, no retries. Repos not
-# in the list are never pushed.
+# in the list are never pushed. Authentication is the repo's own business: the
+# notes vault sets core.sshCommand to its MCheli/notes deploy key
+# (~/.ssh/github_notes_deploy, see infrastructure/ai-context/README.md).
 #   AUTOCOMMIT_PUSH_REPOS=/data/ai-context/notes git-autocommit.sh /data/ai-context/notes /data/ai-context/raw
 set -u
 
