@@ -1,7 +1,37 @@
-requests==2.34.2
+# generated from uv.lock by `make lock`; edit pyproject.toml instead
+bidict==0.24.1
+    # via python-socketio
+certifi==2026.11.20
+    # via requests
+charset-normalizer==3.5.3
+    # via requests
+h11==0.16.0
+    # via wsproto
+idna==3.21
+    # via requests
+packaging==26.4
+    # via uptime-kuma-api
 python-dotenv==1.2.4
+    # via 83rr-poweredge
+python-engineio==4.15.2
+    # via python-socketio
+python-socketio==5.19.0
+    # via uptime-kuma-api
+pyyaml==6.0.4
+    # via 83rr-poweredge
+requests==2.34.2
+    # via
+    #   83rr-poweredge
+    #   python-socketio
+simple-websocket==1.1.0
+    # via python-engineio
+uptime-kuma-api==1.2.1
+    # via 83rr-poweredge
 urllib3==2.8.0
-pyyaml>=6.0.3
-# Transitive deps of requests, floored at versions with security fixes
-certifi>=2026.10.18
-idna>=3.15
+    # via
+    #   83rr-poweredge
+    #   requests
+websocket-client==1.9.2
+    # via python-socketio
+wsproto==1.3.2
+    # via simple-websocket

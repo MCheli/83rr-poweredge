@@ -178,7 +178,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 ## 🚨 Critical Rules for Claude Code
 
 ### NEVER
-1. Commit without running the tests (`make test` on the server; unit tests under `scripts/test_*.py`).
+1. Commit without running the tests (`make test` on the server; unit tests under `scripts/test_*.py`: `make test-unit`).
 2. Ignore or dismiss 4XX/5XX responses as "expected".
 3. Delete Docker volumes (Tasks #290 is Mark's), PVCs, or CNPG clusters without a verified backup and Mark's yes.
 4. `kubectl apply/edit` objects Argo CD manages, or change production config outside a PR.
@@ -232,7 +232,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 
 ## 📜 Script Management Protocol
 
-Maintain `scripts/README.md` whenever a script is added, significantly changed, removed or its usage changes: purpose, language, usage with real commands, when to use, what it integrates with; update its "Last Updated" line and keep the emoji tags (⭐ PRIMARY, 🚀 QUICK, 🏗️ DEPLOYMENT, 🌐 DNS, 📊 DIAGNOSTICS, 🔐 SECURITY, ⚠️ EMERGENCY). Python scripts run from the venv (`make venv && make deps`, then `source venv/bin/activate`).
+Maintain `scripts/README.md` whenever a script is added, significantly changed, removed or its usage changes: purpose, language, usage with real commands, when to use, what it integrates with; update its "Last Updated" line and keep the emoji tags (⭐ PRIMARY, 🚀 QUICK, 🏗️ DEPLOYMENT, 🌐 DNS, 📊 DIAGNOSTICS, 🔐 SECURITY, ⚠️ EMERGENCY). Python scripts run from the venv at `./venv` (`make setup`: uv when installed, else pip from `requirements.txt`; then `source venv/bin/activate`). Dependencies go in `pyproject.toml`; `make lock` re-locks `uv.lock` and regenerates `requirements.txt` (never edit it by hand); commit both.
 
 ## 🎯 Success Criteria
 
