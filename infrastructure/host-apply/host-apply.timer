@@ -1,0 +1,12 @@
+# Installed by infrastructure/host-apply/install.sh (83rr-poweredge).
+# Every 5 minutes; a run missed while the server was off happens at boot.
+[Unit]
+Description=Apply root-level host config from 83rr-poweredge main every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,20 @@
+# Installed by infrastructure/host-apply/install.sh (83rr-poweredge); later
+# versions by host-apply itself from a verified main. See README.md there.
+# Runs the runner through a root-owned copy of scripts/cron-notify.sh: one ntfy
+# push (topic homelab) per failure streak, one "recovered" push after it.
+[Unit]
+Description=Apply root-level host config from 83rr-poweredge main (infrastructure/host-apply)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The publish token is read (grep, never sourced) from the server checkout's .env.
+Environment=CRON_NOTIFY_ENV_FILE=/home/mcheli/83rr-poweredge/.env
+Environment=CRON_NOTIFY_STATE_DIR=/var/lib/host-apply/notify
+# No textfile metrics: cron-notify writes them only if this directory exists.
+Environment=CRON_NOTIFY_TEXTFILE_DIR=/var/lib/host-apply/no-textfile-metrics
+Environment="CRON_NOTIFY_LOG_HINT=journalctl -u host-apply and /var/log/host-apply.log"
+ExecStart=/usr/local/lib/host-apply/cron-notify.sh host-apply /usr/local/sbin/host-apply
+# apt-get install can take a while; nothing else should.
+TimeoutStartSec=30min

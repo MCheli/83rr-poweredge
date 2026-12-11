@@ -22,6 +22,9 @@
 #   never on a command line or in a log. A failed push never changes the exit
 #   code. CRON_NOTIFY_STATE_DIR / CRON_NOTIFY_TEXTFILE_DIR override the dirs
 #   (used by the route test, so it leaves no state behind).
+# - CRON_NOTIFY_ENV_FILE (default: the repo's .env) and CRON_NOTIFY_LOG_HINT
+#   (where the failure push says the log is) let a systemd timer reuse this
+#   wrapper: infrastructure/host-apply runs a root-owned copy of it.
 
 set -u
 
@@ -36,7 +39,8 @@ if [[ ! "$JOB" =~ ^[A-Za-z0-9._-]+$ ]]; then
 fi
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-ENV_FILE="${PROJECT_DIR}/.env"
+ENV_FILE="${CRON_NOTIFY_ENV_FILE:-${PROJECT_DIR}/.env}"
+LOG_HINT="${CRON_NOTIFY_LOG_HINT:-the file its crontab line appends to (crontab -l)}"
 STATE_DIR="${CRON_NOTIFY_STATE_DIR:-${PROJECT_DIR}/logs/cron-notify}"
 TEXTFILE_DIR="${CRON_NOTIFY_TEXTFILE_DIR:-${PROJECT_DIR}/logs/textfile}"
 NTFY_TOPIC="${NTFY_TOPIC:-homelab}"
@@ -125,7 +129,7 @@ if [[ $rc -ne 0 ]]; then
         echo "rc=${rc} since=${finished}" > "$state"
         log "exit ${rc} after $((finished - started))s; sending the failure push"
         ntfy_push 4 warning "cron job failed: ${JOB}" \
-            "${JOB} exited ${rc} on ${HOST} after $((finished - started))s ($(date '+%Y-%m-%d %H:%M %Z')). Its log is the file its crontab line appends to (crontab -l). One push per failure streak; a success sends \"recovered\"."
+            "${JOB} exited ${rc} on ${HOST} after $((finished - started))s ($(date '+%Y-%m-%d %H:%M %Z')). Its log is ${LOG_HINT}. One push per failure streak; a success sends \"recovered\"."
     else
         log "exit ${rc}; still failing (already reported), no push"
     fi

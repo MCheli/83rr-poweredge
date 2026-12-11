@@ -118,6 +118,8 @@ Per-app manifests: homelab-k8s `apps/<namespace>`. The column "notes" keeps what
 The AI Context notes: every AI note write goes through basic-memory (claude.ai via `notes_write`/`notes_edit`, Mac mini sessions via `bm_write`/`bm_edit`); `templates/` is never rewritten; the vaults auto-commit to local git every 15 min and the Seafile "AI Context" library is a 30-minute backup (`scripts/ai-context/seafile-backup-push.py`). `infrastructure/ai-context/README.md`.
 
 ### Host-level config (not containers)
+- **host-apply (root changes by PR)** - `infrastructure/host-apply/`: sudoers drop-ins, systemd units and apt packages under `managed/` are applied by the server itself (timer every 5 minutes, root) from a verified `main`, touching only files it installed (manifest). New root-level host changes go there as a PR instead of a hand-run script. Log `/var/log/host-apply.log`; `sudo host-apply --dry-run`. README there.
+
 Plain files with an install header, installed by hand with root (Mark):
 - **NUT (UPS shutdown)** - `infrastructure/nut/`: CyberPower CP1500PFCRM2U on USB (UPS `ups`), upsd on localhost and the LAN for the Synology NAS. After 5 minutes on battery (or low battery) `pre-shutdown.sh` unmounts `/mnt/nas` and saves the ARK and Minecraft worlds over RCON (`k3s kubectl exec`), then forced shutdown takes the NAS and the R630 down; HA wakes both with Wake-on-LAN when mains is back. The real test cuts mains and needs Mark's yes. `sudo infrastructure/nut/install.sh --check`.
 - **fail2ban** - `infrastructure/fail2ban/`: `sshd` and `postgresql-tallied` (mangle PREROUTING, ports 5432 and 30243). Bans go to OpenSearch and ntfy.
@@ -212,6 +214,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 ├── docs/                          # BACKUP_RESTORE, OBSERVABILITY, SECURITY_PLAN, offsite-backup, upgrades, ...
 ├── infrastructure/
 │   ├── cron/ fail2ban/ nut/ nodeport-guard/ sysctl/ sudoers/ systemd/ logrotate/ samba/   # host config
+│   ├── host-apply/                # root host changes by PR: managed/ applied by a timer on the server
 │   ├── opensearch/                # template, pipeline, ISM, alert monitors, saved objects
 │   ├── ai-context/ nginx/         # sources of the server-built images (+ Compose rollback bits)
 │   ├── homelab-mcp/               # README only: the retired 83RR connector and where its tools went
