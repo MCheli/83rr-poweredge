@@ -1,0 +1,3 @@
+# Units from managed/systemd/ that host-apply enables and starts
+# (systemctl enable --now), one per line; "#" starts a comment. Removing a
+# line disables and stops the unit. Only units host-apply installed qualify.

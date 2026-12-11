@@ -1,0 +1,3 @@
+# apt packages host-apply makes sure are installed on 83rr-poweredge, one or
+# more per line; "#" starts a comment. Install only: removing a line here never
+# removes the package from the host.

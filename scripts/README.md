@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 11, 2026 (#403: `test_infrastructure.py` and `setup_uptime_kuma.py` cover the December apps: imessage-mcp, control (+ control-actions), mcp-directory, server-site, knowledge-demo, dispatch and ntfy monitors; earlier the same day, new `one-time/mark-sudo-batch-2026-12-11.sh`: Mark's root batch: fwupd/linux-firmware, Webmin purge, smartctl in the claude-weekly-sweep sudo rule, Samba mDNS off; earlier the same day, `offsite-backup.sh`: named restic containers (#289), textfile metrics for snapshot count, repo size and the restore test, new `metrics` subcommand (#309)). December 10, 2026 (`sbom-scan.sh` sends the urgent exploitable-findings alert itself after the triage replays, via the new `deptrack-exploitable.py`; DT's push rule stays off; earlier the same day, new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 11, 2026 (new host apply job `infrastructure/host-apply/apply.sh`: root host changes by PR, applied by a timer on the server; `cron-notify.sh` takes `CRON_NOTIFY_ENV_FILE` and `CRON_NOTIFY_LOG_HINT` so it can wrap it; earlier the same day, #403: `test_infrastructure.py` and `setup_uptime_kuma.py` cover the December apps: imessage-mcp, control (+ control-actions), mcp-directory, server-site, knowledge-demo, dispatch and ntfy monitors; earlier the same day, new `one-time/mark-sudo-batch-2026-12-11.sh`: Mark's root batch: fwupd/linux-firmware, Webmin purge, smartctl in the claude-weekly-sweep sudo rule, Samba mDNS off; earlier the same day, `offsite-backup.sh`: named restic containers (#289), textfile metrics for snapshot count, repo size and the restore test, new `metrics` subcommand (#309)). December 10, 2026 (`sbom-scan.sh` sends the urgent exploitable-findings alert itself after the triage replays, via the new `deptrack-exploitable.py`; DT's push rule stays off; earlier the same day, new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -618,6 +618,8 @@ Every line of the server's crontab runs through it. Runs the command directly (n
 CRON_NOTIFY_STATE_DIR=$(mktemp -d) CRON_NOTIFY_TEXTFILE_DIR=/nonexistent scripts/cron-notify.sh TEST-cron-route false
 ```
 
+`CRON_NOTIFY_ENV_FILE` (where to read the token; default the repo's `.env`) and `CRON_NOTIFY_LOG_HINT` (where the failure push says the log is) let the root-owned copy wrap `host-apply` (`infrastructure/host-apply/host-apply.service`).
+
 **When to Use:**
 - For every cron job, including new ones (docs/OBSERVABILITY.md#cron-wrapper)
 
@@ -872,6 +874,27 @@ scripts/ai-context/notes-secret-scan.sh /path/to/repo      # any local git repo
 - A real finding: rotate the credential, then remove it from the note (history keeps it; the vault is private)
 
 **Referenced in:** this file, `infrastructure/cron/crontab`, MCheli/.github `README.md` (set up 2026-12-10)
+
+---
+
+### 30. `infrastructure/host-apply/apply.sh` (`host-apply`) 🔐 HOST APPLY JOB
+**Purpose:** Apply root-level host config (sudoers drop-ins, systemd units, apt packages) from `infrastructure/host-apply/managed/` on a verified `main`, so root changes are PRs, not hand-run scripts
+**Language:** Bash (git, jq, curl)
+
+**Description:**
+Installed as `/usr/local/sbin/host-apply` by `infrastructure/host-apply/install.sh` (once, root). After that, `host-apply.timer` runs it every 5 minutes through a root-owned copy of `cron-notify.sh`. It fetches `main` into `/opt/host-apply`. A SHA it hasn't applied yet must descend from the last applied one, and the public GitHub API must report it `verification.verified`. It then installs or removes only files it installed itself (manifest in `/var/lib/host-apply/`). Sudoers files pass `visudo -cf` and then `visudo -c`. It refreshes its own files from the same SHA. Log: `/var/log/host-apply.log` and `journalctl -u host-apply`. Details and safety checks: `infrastructure/host-apply/README.md`. Unit test: `scripts/test_host_apply.py` (fakes for curl, visudo, systemctl, apt; part of `make test-unit`).
+
+**Usage:**
+```bash
+sudo host-apply --dry-run                 # what origin/main would change
+sudo systemctl start host-apply.service   # apply now instead of waiting for the timer
+sudo tail -n 20 /var/log/host-apply.log
+```
+
+**When to Use:**
+- Any sudoers, systemd unit or apt package change on the R630: a PR touching `infrastructure/host-apply/managed/`
+
+**Referenced in:** `infrastructure/host-apply/README.md`, `CLAUDE.md` (host-level config), knowledge note "02-systems/server-platform/Host apply job" (set up 2026-12-11)
 
 ---
 
