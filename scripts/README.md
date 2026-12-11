@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 10, 2026 (Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 10, 2026 (new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -833,6 +833,29 @@ python3 -m unittest scripts/test_ha_printer_jobs.py
 - `--backfill` after an outage of more than a few days
 
 **Referenced in:** this file, `infrastructure/cron/crontab`, `infrastructure/cron/README.md`, `/data/ai-context/raw/3d-printer/README.md` (set up 2026-12-09)
+
+---
+
+### 29. `ai-context/notes-secret-scan.sh` 🔐 NOTES SECRET SCAN
+**Purpose:** Weekly gitleaks scan of the AI Context notes vault's whole git history (the MCheli/notes repo)
+**Language:** Bash (+ a few lines of Python 3 to print the report without values)
+
+**Description:**
+Every other MCheli repo runs the shared `security / secrets` check on GitHub (MCheli/.github `security.yml`). `notes` can't: `git-autocommit.sh` pushes it with a plain `git push`, so any commit added on GitHub would make every later push fail, and a scan in the public MCheli/.github repo would put note file names into public logs. So the server scans `/data/ai-context/notes` itself, read-only, with the same pinned gitleaks (8.30.1, installed on first run into `~/.local/share/gitleaks/8.30.1/` from the release tarball, sha256-checked, no root) and the shared config (`.gitleaks.toml` fetched from MCheli/.github main, last good copy cached). It prints counts and rule / file / line / commit / fingerprint only, never a value, and exits 1 when anything is found, so `cron-notify.sh` sends one ntfy push ("cron job failed: notes-secret-scan"). False positives: add the fingerprint to `/data/ai-context/notes-gitleaksignore` (outside the vault, never committed) with a `#` comment above it. Log: `/data/ai-context/logs/notes-secret-scan.log`.
+
+**Usage:**
+```bash
+scripts/ai-context/notes-secret-scan.sh                    # /data/ai-context/notes
+scripts/ai-context/notes-secret-scan.sh /path/to/repo      # any local git repo
+# cron (mcheli; Saturdays 05:40 UTC, before the weekly security sweep):
+#   40 5 * * 6 /home/mcheli/83rr-poweredge/scripts/cron-notify.sh notes-secret-scan /home/mcheli/83rr-poweredge/scripts/ai-context/notes-secret-scan.sh >> /data/ai-context/logs/notes-secret-scan.log 2>&1
+```
+
+**When to Use:**
+- Runs itself weekly; by hand after pasting anything credential-like into a note
+- A real finding: rotate the credential, then remove it from the note (history keeps it; the vault is private)
+
+**Referenced in:** this file, `infrastructure/cron/crontab`, MCheli/.github `README.md` (set up 2026-12-10)
 
 ---
 
