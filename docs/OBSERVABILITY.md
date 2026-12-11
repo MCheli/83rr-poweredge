@@ -286,6 +286,14 @@ pending period. No Alertmanager: Grafana's built-in one does routing and groupin
 - `scripts/cron-notify.sh` → `cron-<job>.prom`: `homelab_cron_last_run_timestamp_seconds`,
   `homelab_cron_last_exit_code`, `homelab_cron_last_success_timestamp_seconds` (label `job`).
 - `scripts/sbom-scan.sh` → `deptrack.prom` (Dependency-Track portfolio gauges).
+- `scripts/offsite-backup.sh` → `offsite-backup.prom`: `homelab_offsite_snapshots`,
+  `homelab_offsite_repo_bytes`, `homelab_offsite_metrics_timestamp_seconds` (nightly, or
+  `offsite-backup.sh metrics`); `offsite-restore-test.prom`:
+  `homelab_offsite_restore_test_success` (1/0), `homelab_offsite_restore_test_timestamp_seconds`
+  (Sunday restore tests).
+- A job removed from the crontab leaves its `cron-<job>.prom` behind with its last values:
+  delete that file when the line goes (the stale `cron-host-metrics.prom`, exit 127 from
+  2026-12-04, was removed on 2026-12-11).
 
 ### Cron wrapper
 
