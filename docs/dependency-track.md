@@ -3,8 +3,9 @@
 OWASP Dependency-Track **v5** holds a CycloneDX SBOM of every running
 container and matches it against mirrored vulnerability data (OSV, NVD,
 CISA KEV). Known-exploited (KEV) findings, and HIGH/CRITICAL ones with
-EPSS >= 0.1 in an internet-exposed service, are pushed to ntfy the same day;
-everything else lands in a weekly digest.
+EPSS >= 0.1 in an internet-exposed service, are pushed to ntfy by the nightly
+scan once it has re-applied the saved analyses; everything else lands in a
+weekly digest.
 Dependabot and CodeQL only see the code in our repos; this covers the
 runtimes and third-party images (Uptime Kuma's Node, openclaw, nginx,
 distro packages such as libbrotli, ...).
@@ -19,7 +20,7 @@ distro packages such as libbrotli, ...).
 | Compose | `deptrack-apiserver`, `deptrack-frontend`, `deptrack-db` under profile `legacy-k8s-moved`: rollback only |
 | Nightly scan | `scripts/sbom-scan.sh` (cron 03:30, user `mcheli`), log `logs/sbom-scan.log` |
 | Setup / config | `scripts/deptrack-setup.sh` |
-| Alerts | ntfy topic `homelab`: policy "alert: KEV, or HIGH/CRITICAL with EPSS >= 0.1 on internet-exposed" + rule "ntfy: KEV or high-EPSS on internet-exposed" (push), rule "ntfy: weekly vulnerability digest" (Saturdays) |
+| Alerts | ntfy topic `homelab`: the urgent push comes from `sbom-scan.sh` (`scripts/deptrack-exploitable.py`, after the triage replays; since 2026-12-10); DT's rule "ntfy: KEV or high-EPSS on internet-exposed" is **off on purpose** (its policy stays for the UI); rule "ntfy: weekly vulnerability digest" (Saturdays) |
 | Credentials | admin password in 1Password ("Dependency-Track admin"); `DEPTRACK_DB_PASSWORD`, `DT_API_KEY` (scanner), `DT_TRIAGE_API_KEY` (weekly sweep) in `.env` |
 
 ## How it fits together
@@ -27,10 +28,11 @@ distro packages such as libbrotli, ...).
 ```
 cron 03:30 ─▶ sbom-scan.sh ─┬─ docker ps / kubectl      (container or pod → image, tag, digest)
                             ├─ syft                     (CycloneDX SBOM of exactly what runs)
-                            └─ POST /api/v1/bom ───────▶ :30107 deptrack-apiserver (k3s) ──▶ deptrack-db (CNPG)
-                                                          │  mirrors OSV / NVD / KEV daily
-                                                          ├─ alert policy violation ─▶ http://ntfy.ntfy.svc.cluster.local/ ─▶ phone
-                                                          └─ Saturday digest ─────────▶ http://ntfy.ntfy.svc.cluster.local/ ─▶ phone
+                            ├─ POST /api/v1/bom ───────▶ :30107 deptrack-apiserver (k3s) ──▶ deptrack-db (CNPG)
+                            │                             │  mirrors OSV / NVD / KEV daily
+                            │                             └─ Saturday digest ─────────▶ http://ntfy.ntfy.svc.cluster.local/ ─▶ phone
+                            ├─ replay saved analyses (PUT /api/v1/analysis)
+                            └─ exploitable-findings check ─▶ ntfy :30105 (priority 5) ─▶ phone
 LAN browser ─▶ nginx (deptrack.ops) ─┬─ /     ─▶ :30106 deptrack-frontend
                                      └─ /api  ─▶ :30107 deptrack-apiserver
 ```
@@ -311,7 +313,8 @@ and the default compiled into `kev-data-source-builtin-<version>.jar`
    after at most 366 days and would silently break the nightly scan.)
 4. Wait for the OSV and NVD mirrors to finish (`deptrack-setup.sh status`).
 5. `scripts/install-syft.sh`, then the first `scripts/sbom-scan.sh`.
-6. `scripts/deptrack-setup.sh alerts on` and `test-alert`.
+6. `scripts/deptrack-setup.sh test-alert` (the push rule stays **off**: the
+   urgent alert comes from `sbom-scan.sh`).
 7. Install the cron line.
 
 Order matters for steps 4–6: with alerts on during the first scan, every
@@ -336,21 +339,31 @@ Alerts arrive in the ntfy app on topic `homelab`, tagged `dependency-track`:
 
 | Push | Meaning | Priority |
 |---|---|---|
-| `Exploitable: <component> in <container>` | A component now violates the alert policy: it has a KEV finding (any project), or a HIGH/CRITICAL finding with EPSS >= 0.1 in an internet-exposed project. Body: component PURL, policy, project. | 5 |
+| `Exploitable: N new finding(s) in internet-facing apps` | Sent by the nightly `sbom-scan.sh` after it has re-applied the saved analyses: open findings (not suppressed, not *Not affected* / *False positive* / *Resolved*) in an internet-facing project that are KEV, or HIGH/CRITICAL with EPSS >= 0.1. Only findings not alerted on before; one line each (`project: component@version ID (severity, KEV or EPSS)`); tapping opens the project's findings (or the project list when several). | 5 |
+| `SBOM scan: exploitable-findings check FAILED, …` | That check could not read DT (key, API error): tonight's internet-facing findings were not checked. | 4 |
 | `Dependency-Track weekly: N new finding(s) in M project(s)` | Saturday 13:00 UTC digest of everything new that week, by severity (`NEW_VULNERABILITIES_SUMMARY`; skipped when nothing is new). | 2 |
 
-**Why a policy, not a rule filter:** DT 5.2's notification schema has
-`is_kev` but no EPSS, so a rule filter can't test EPSS. The CEL policy engine
-can (`vulns`, `project`, `v.epss_score`), and it re-evaluates on every BOM
-upload: a CVE that is added to KEV, or whose EPSS rises, later still alerts.
-Suppressed findings are excluded, so a *Not affected* + suppress analysis
-silences a false positive for good. "Internet-exposed" is the
-`INTERNET_PROJECTS` list in `scripts/deptrack-setup.sh` (container names with
-a public vhost or a forwarded port); re-run `apply` after changing it.
-Violations belong to a component in a project version. Since the stable
-`running` version, a violation on a component that stays in the image is not
-new after an upgrade; a changed component (new package version) is, so it can
-alert again.
+**Why the scan sends it, not DT (since 2026-12-10):** DT evaluates its alert
+policy the moment it reads a new BOM. A component whose version changed is new
+to DT and has no analysis yet; `sbom-scan.sh` replays the saved *Not affected*
+decisions onto it a few seconds later, but by then DT had already pushed, so
+findings Mark had triaged paged as urgent. The DT rule is now off for good
+(`deptrack-setup.sh status` should say `push rule enabled: False`; `alerts on`
+warns), and `check_exploitable` runs at the end of the scan, after every
+upload and replay: `scripts/deptrack-exploitable.py` reads the open findings
+of every current internet-facing project (with `DT_TRIAGE_API_KEY`, which can
+read findings) and applies the same policy (finding fields `isKev`,
+`epssScore`, `severity`). Each finding alerts once: the record is
+`~/.cache/sbom-scan/exploitable-alerted.json`, saved only after the push went
+out (an unsent one is retried the next night). A finding that stops matching
+(fixed, suppressed) leaves the record, so it alerts again if it comes back; a
+new package version is a new finding. A project whose analysis snapshot is
+still pending is skipped that night. A CVE added to KEV, or whose EPSS rises,
+alerts the next night. "Internet-exposed" is
+`infrastructure/dependency-track/internet-projects.txt` (container names with
+a public vhost or a forwarded port), read by both scripts; re-run `apply`
+after changing it so the DT policy follows. The DT policy (CEL, `v.is_kev`,
+`v.epss_score`) stays for the violations view in the UI.
 
 Tapping opens the project in the DT UI. What to do:
 
@@ -366,8 +379,9 @@ Tapping opens the project in the DT UI. What to do:
    build (comment "re-verify"). Anything else that can't follow arrives as an
    `SBOM scan: … need review` push: re-triage those findings.
 
-Silence for a while: `scripts/deptrack-setup.sh alerts off` (and `on` again);
-this leaves the weekly digest running.
+Silence the urgent push for a night: `scripts/sbom-scan.sh --no-notify` (what
+it would have sent is not recorded, so the next run sends it). The DT push
+rule stays off (`alerts off` is its normal state).
 Sanity check: `scripts/deptrack-setup.sh test-alert` (sends both rules' test
 notifications and expects two in ntfy's cache).
 
@@ -596,9 +610,11 @@ for images that haven't been bumped yet.
 ### 8. Alerts
 
 ```bash
-scripts/deptrack-setup.sh alerts on
 scripts/deptrack-setup.sh test-alert      # expect "ntfy received: [...]"; Mark's phone shows the push
 ```
+
+Leave the push rule off (since 2026-12-10): the nightly scan sends the
+urgent alert after re-applying the saved analyses.
 
 If `test-alert` reports NOTHING: `$DC logs --since 5m deptrack-apiserver | grep -i notif`.
 Common causes: the filter expression dropping the synthetic test subject (then

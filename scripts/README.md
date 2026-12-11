@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 10, 2026 (new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 10, 2026 (`sbom-scan.sh` sends the urgent exploitable-findings alert itself after the triage replays, via the new `deptrack-exploitable.py`; DT's push rule stays off; earlier the same day, new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); Docker Compose only as the rollback until Tasks #290
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -281,6 +281,19 @@ docker bridge only after a rollback; `DT_URL` overrides), reads
 `logs/sbom-scan.log`, sends one ntfy push (topic `homelab`) on failure, one when analyses need review and one listing suppressions carried to a newer build (each also logged).
 No sudo and no containerd socket.
 
+**Urgent alert (since 2026-12-10):** after every upload and analysis replay,
+`check_exploitable` runs `scripts/deptrack-exploitable.py` (Python, unit tests
+in `scripts/test_deptrack_exploitable.py`): the open findings (not suppressed,
+not Not affected / False positive / Resolved) of every current project in
+`infrastructure/dependency-track/internet-projects.txt` that are KEV, or
+HIGH/CRITICAL with EPSS >= 0.1, go out as ONE priority-5 push listing only
+findings not alerted on before (record `~/.cache/sbom-scan/exploitable-alerted.json`,
+saved only after the push is sent). A failed check sends a priority-4 push and
+makes the run exit 1. `--dry-run` only logs what it would send; `--only` checks
+that one project if it is internet-facing; `--no-notify` neither sends nor
+records. This replaces DT's own push rule, which fired before the replay (off
+for good, see `deptrack-setup.sh`).
+
 k3s (since 2026-12-07): the running pod containers are the list (Docker runs
 nothing, so an empty `docker ps` is normal; only Compose services count there,
 for a rollback, never one-off `docker run` containers). Each is scanned from
@@ -361,9 +374,11 @@ scripts/install-syft.sh --force    # reinstall
 ntfy token as a DT secret, installs the `ntfy` webhook publisher with
 `infrastructure/dependency-track/ntfy-template.peb`, creates the alert policy
 (CEL: any KEV finding, or HIGH/CRITICAL with EPSS >= 0.1 in an internet-exposed
-project, list in `INTERNET_PROJECTS`) and the push rule that fires only on
-that policy's violations (created disabled; renames the old severity rule in
-place), adds the weekly digest (scheduled `NEW_VULNERABILITIES_SUMMARY` rule,
+project, list in `infrastructure/dependency-track/internet-projects.txt`) and
+the push rule that fires only on that policy's violations (created disabled
+and **kept off** since 2026-12-10: it fired before `sbom-scan.sh` re-applied
+the saved analyses, so the scan sends the urgent alert itself; renames the old
+severity rule in place), adds the weekly digest (scheduled `NEW_VULNERABILITIES_SUMMARY` rule,
 Saturdays 13:00 UTC), and creates team `sbom-scanner` with an API key written
 to `.env` as `DT_API_KEY`. `triage-key` creates team `triage`
 (VIEW_PORTFOLIO, VIEW_VULNERABILITY, VULNERABILITY_ANALYSIS) and writes its
@@ -379,7 +394,7 @@ scripts/deptrack-setup.sh init-admin
 scripts/deptrack-setup.sh apply
 scripts/deptrack-setup.sh triage-key    # key for the weekly sweep -> DT_TRIAGE_API_KEY
 scripts/deptrack-setup.sh status        # mirrors, projects, rules on/off, policy
-scripts/deptrack-setup.sh alerts on|off # push rule only; the digest keeps running
+scripts/deptrack-setup.sh alerts on|off # push rule only (off is its expected state); the digest keeps running
 scripts/deptrack-setup.sh test-alert    # push + digest test, verified in ntfy's cache
 ```
 
@@ -876,6 +891,7 @@ scripts/
 ├── logq.sh, opensearch_diagnostic.py # 📊 OpenSearch queries
 ├── renew-letsencrypt-certs.sh        # 🔐 Let's Encrypt renewal + edge Secrets (cron)
 ├── sbom-scan.sh, install-syft.sh, deptrack-setup.sh   # 🔐 SBOMs → Dependency-Track
+├── deptrack-exploitable.py        # 🔐 sbom-scan.sh's urgent alert (after the triage replays)
 ├── cloudflare_dns_manager.py, cloudflare_cache_purge.py, cloudflare_security_*.sh   # 🌐 Cloudflare
 ├── ha-auto-update.py, ha-unifi-bandwidth-guard.py, ha-nws-wind-alert.py, ha-printer-jobs.py (+ test_*.py)   # Home Assistant jobs (cron)
 ├── backup-sudoers                    # the narrow sudoers rule backup.sh needs (installed by hand)

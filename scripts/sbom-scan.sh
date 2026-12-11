@@ -45,6 +45,13 @@
 # as present, so a moved app is never deactivated. Needs kubectl with
 # ~/.kube/config (KUBECONFIG is set here for cron).
 #
+# Urgent alert (since 2026-12-10): after every upload and analysis replay,
+# check_exploitable sends ONE priority-5 push for open findings in internet-
+# facing projects that are KEV, or HIGH/CRITICAL with EPSS >= 0.1, listing only
+# findings not alerted on before (scripts/deptrack-exploitable.py). DT's own
+# push rule for this is off: it fired before the replay, on findings already
+# triaged as not affected.
+#
 # After each run the current portfolio totals are appended as one JSON line to
 # logs/deptrack-metrics.jsonl and written to logs/textfile/deptrack.prom for
 # node-exporter's textfile collector (Grafana "Dependency-Track trend").
@@ -63,7 +70,8 @@
 #   scripts/sbom-scan.sh --dry-run        # show what would be uploaded (GETs only)
 #   scripts/sbom-scan.sh --force          # re-upload even unchanged images
 #   scripts/sbom-scan.sh --only NAME      # one container
-#   scripts/sbom-scan.sh --no-notify      # don't push to ntfy on failure
+#   scripts/sbom-scan.sh --no-notify      # don't push to ntfy (failures, or the
+#                                         # exploitable-findings alert: not recorded either)
 #   scripts/sbom-scan.sh --migrate-stable [--dry-run]
 #                                         # one-time: move every container that has no
 #                                         # "running" version yet onto it (clone + upload +
@@ -113,7 +121,7 @@ while [[ $# -gt 0 ]]; do
         --migrate-stable) MIGRATE=true ;;
         --deactivate-superseded-only) DEACTIVATE_ONLY=true ;;
         --deactivate-missing) DEACTIVATE_ONLY=true; DEACTIVATE_MISSING=true ;;
-        -h|--help)   sed -n '2,80p' "$0"; exit 0 ;;
+        -h|--help)   sed -n '2,90p' "$0"; exit 0 ;;
         *)           echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -166,24 +174,28 @@ umask 022
 FAILURES=()
 fail() { FAILURES+=("$1"); log "ERROR: $1"; }
 
-# ntfy_push TITLE TAG ITEMS... -> ONE short push (topic homelab, first 8 items)
-ntfy_push() {
+# ntfy_send PRIORITY CLICK_URL TITLE TAG ITEMS... -> ONE short push (topic
+# homelab, first 8 items). Returns 1 if it couldn't be sent.
+ntfy_send() {
     if [[ -z "$NTFY_PUBLISH_TOKEN" ]]; then
-        log "NTFY_PUBLISH_TOKEN not set; cannot send the push \"${1}\""
-        return 0
+        log "NTFY_PUBLISH_TOKEN not set; cannot send the push \"${3}\""
+        return 1
     fi
     local body url sent=false
     body=$(python3 - "$NTFY_TOPIC" "$@" <<'EOF'
 import json, sys
-topic, title, tag, items = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+topic, prio, click, title, tag, items = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
 lines = items[:8] + ([f"... and {len(items) - 8} more"] if len(items) > 8 else [])
-print(json.dumps({
+msg = {
     "topic": topic,
     "title": title,
     "message": "\n".join(lines) + "\nLog: ~/83rr-poweredge/logs/sbom-scan.log",
-    "priority": 3,
+    "priority": prio,
     "tags": [tag, "dependency-track"],
-}))
+}
+if click:
+    msg["click"] = click
+print(json.dumps(msg))
 EOF
 )
     # ntfy in k3s: its NodePort on this host first, the public URL as fallback.
@@ -193,12 +205,14 @@ EOF
         if curl -fsS -o /dev/null --max-time 15 -H @"${WORK}/ntfy-hdr" \
                 -H 'Content-Type: application/json' -d "$body" "$url"; then
             sent=true
-            log "push \"${1}\" sent to ntfy (${url})"
+            log "push \"${3}\" sent to ntfy (${url})"
             break
         fi
     done
-    [[ "$sent" == true ]] || log "could not reach ntfy to send the push \"${1}\""
+    [[ "$sent" == true ]] || { log "could not reach ntfy to send the push \"${3}\""; return 1; }
 }
+# ntfy_push TITLE TAG ITEMS... -> a priority-3 push (the scan's own reports)
+ntfy_push() { ntfy_send 3 "" "$@" || true; }
 
 # notify -> failures, analyses that need a human (not carried across a
 # version change), and suppressions that were carried to a newer build (to
@@ -211,6 +225,9 @@ notify() {
         || ntfy_push "SBOM scan: ${#REVIEW[@]} triage analysis/analyses need review" mag "${REVIEW[@]}"
     (( ${#CARRIED[@]} == 0 )) \
         || ntfy_push "SBOM scan: ${#CARRIED[@]} suppression(s) carried to a newer build (re-verify)" recycle "${CARRIED[@]}"
+    [[ -z "$EXPLOIT_CHECK_ERROR" ]] \
+        || ntfy_send 4 "" "SBOM scan: exploitable-findings check FAILED, internet-facing apps not checked" warning \
+            "$EXPLOIT_CHECK_ERROR" || true
 }
 
 finish() {
@@ -226,7 +243,7 @@ finish() {
         log "done: ${UPLOADED} ${would}uploaded, ${SKIPPED} unchanged, ${DEACTIVATED} superseded ${would}deactivated, ${#FAILURES[@]} failed, ${TOTAL} containers"
     fi
     notify
-    [[ ${#FAILURES[@]} -eq 0 ]]
+    [[ ${#FAILURES[@]} -eq 0 && -z "$EXPLOIT_CHECK_ERROR" ]]
     exit $?
 }
 
@@ -249,6 +266,7 @@ REVIEW=()
 CARRIED=()
 CAN_DEACTIVATE=true
 CAN_TRIAGE=false
+EXPLOIT_CHECK_ERROR=""   # set when the exploitable-findings check couldn't run
 
 log "=========================================="
 MODE=""
@@ -1411,6 +1429,72 @@ EOF
     log "trend recorded: ${out}"
 }
 
+# check_exploitable -> the urgent alert, sent by this run instead of by DT.
+# Runs after every upload and analysis replay, so findings triaged as "not
+# affected" are suppressed again before they are judged. (DT's own push rule
+# fired the moment it read the BOM, before the replay, and is off for good:
+# scripts/deptrack-setup.sh.) scripts/deptrack-exploitable.py applies the same
+# policy to the open findings of every current project in
+# INTERNET_PROJECTS_FILE: KEV, or HIGH/CRITICAL with EPSS >= 0.1. ONE
+# priority-5 push lists only the findings not alerted on before (record:
+# EXPLOIT_RECORD in the cache folder, saved only once the push is out, so an
+# unsent alert is retried). A project whose analysis snapshot is pending is
+# skipped. If the check can't run, a priority-4 push says so (notify). A dry
+# run only logs what it would send and writes nothing.
+INTERNET_PROJECTS_FILE="${INTERNET_PROJECTS_FILE:-${PROJECT_DIR}/infrastructure/dependency-track/internet-projects.txt}"
+EXPLOIT_RECORD="${CACHE_DIR}/exploitable-alerted.json"
+check_exploitable() {
+    local res="${WORK}/exploitable.json" line click
+    local -a new=() only=()
+    if [[ "$DT_READ" == false ]]; then
+        log "exploitable-findings check skipped (dry run without Dependency-Track)"
+        return 0
+    fi
+    if [[ -n "$ONLY" ]] && ! sed 's/#.*//' "$INTERNET_PROJECTS_FILE" | tr -s ' ' '\n' | grep -qxF -- "$ONLY"; then
+        log "exploitable-findings check: ${ONLY} is not internet-facing, skipped"
+        return 0
+    fi
+    if [[ "$CAN_TRIAGE" == false ]]; then
+        EXPLOIT_CHECK_ERROR="no working DT_TRIAGE_API_KEY (reading findings needs VIEW_VULNERABILITY)"
+        log "ERROR: exploitable-findings check: ${EXPLOIT_CHECK_ERROR}"
+        return 0
+    fi
+    [[ -z "$ONLY" ]] || only=(--only "$ONLY")
+    if ! python3 "${PROJECT_DIR}/scripts/deptrack-exploitable.py" check --url "$DT_URL" \
+            --key-header "${WORK}/triage-hdr" --projects "$INTERNET_PROJECTS_FILE" \
+            --record "$EXPLOIT_RECORD" --record-out "${WORK}/exploitable-record.json" \
+            --result "$res" --pending-dir "$PENDING_DIR" "${only[@]}" 2>"${WORK}/exploit-err"; then
+        EXPLOIT_CHECK_ERROR="$(tail -n 1 "${WORK}/exploit-err" | cut -c1-200)"
+        EXPLOIT_CHECK_ERROR="${EXPLOIT_CHECK_ERROR:-scripts/deptrack-exploitable.py failed}"
+        log "ERROR: exploitable-findings check failed: ${EXPLOIT_CHECK_ERROR}"
+        return 0
+    fi
+    while IFS= read -r line; do
+        log "  exploitable-findings check: ${line}"
+    done < "${res}.log"
+    mapfile -t new < <(grep -v '^$' "${res}.new")
+    click=$(head -n 1 "${res}.click")
+    if (( ${#new[@]} == 0 )); then
+        [[ "$DRY_RUN" == true ]] || command mv -f "${WORK}/exploitable-record.json" "$EXPLOIT_RECORD"
+        log "exploitable-findings check: nothing new to alert on"
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        log "exploitable-findings check: would alert on ${#new[@]} finding(s) (priority 5)"
+        return 0
+    fi
+    if [[ "$NOTIFY" == false ]]; then
+        log "exploitable-findings check: ${#new[@]} new finding(s) not sent (--no-notify) and not recorded"
+        return 0
+    fi
+    if ntfy_send 5 "$click" "Exploitable: ${#new[@]} new finding(s) in internet-facing apps" rotating_light "${new[@]}"; then
+        command mv -f "${WORK}/exploitable-record.json" "$EXPLOIT_RECORD"
+        log "exploitable-findings check: alerted on ${#new[@]} finding(s)"
+    else
+        fail "exploitable-findings alert for ${#new[@]} finding(s) not sent; the next run retries it"
+    fi
+}
+
 if [[ "$DEACTIVATE_MISSING" == true ]]; then
     deactivate_missing
     finish
@@ -1451,6 +1535,7 @@ if [[ "$MIGRATE" == true && -z "$ONLY" ]]; then
     printf '%s\n' "${CONTAINERS[@]}" > "${WORK}/running"
     report_stale "${WORK}/running"
 fi
+check_exploitable
 if [[ "$DRY_RUN" == false && -z "$ONLY" ]]; then
     record_trend
 fi

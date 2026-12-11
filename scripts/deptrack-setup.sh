@@ -22,12 +22,15 @@
 #        5. policy "alert: KEV, or HIGH/CRITICAL with EPSS >= 0.1 on
 #           internet-exposed" (one CEL condition, see POLICY_EXPRESSION) and
 #           the push rule "ntfy: KEV or high-EPSS on internet-exposed", which
-#           fires only on that policy's violations. EPSS isn't in DT 5.2's
-#           notification schema, so a plain rule filter can't test it; the
-#           policy engine can. The rule is created DISABLED and keeps its
-#           on/off state on re-runs, except that creating the policy (or
-#           renaming the old rule) turns it off once, so the first evaluation
-#           of existing findings doesn't push them all.
+#           fires only on that policy's violations. The rule is OFF on
+#           purpose since 2026-12-10 and stays off: DT evaluates the policy
+#           the moment it reads a new BOM, before sbom-scan.sh has replayed
+#           the saved analyses, so already-triaged findings paged as urgent.
+#           The urgent alert now comes from sbom-scan.sh itself, after the
+#           replays (scripts/deptrack-exploitable.py, same policy). The policy
+#           stays for DT's own violation view. The rule is created disabled
+#           and keeps its on/off state on re-runs (creating the policy or
+#           renaming the old rule turns it off).
 #        6. scheduled rule "ntfy: weekly vulnerability digest"
 #           (NEW_VULNERABILITIES_SUMMARY, Saturdays, skipped when nothing is new)
 #        7. team "sbom-scanner" + API key -> DT_API_KEY in .env (only when the
@@ -40,7 +43,8 @@
 #       For the weekly sweep: read findings and record analyses.
 #
 #   scripts/deptrack-setup.sh status        mirror runs, project count, alert state
-#   scripts/deptrack-setup.sh alerts on|off turn the push rule on/off (not the digest)
+#   scripts/deptrack-setup.sh alerts on|off turn the push rule on/off (not the digest);
+#                                           "off" is the expected state (see 5.)
 #   scripts/deptrack-setup.sh test-alert    send both rules' test notifications
 #                                           and check they reached ntfy
 #
@@ -70,11 +74,11 @@ TRIAGE_PERMISSIONS=(VIEW_PORTFOLIO VIEW_VULNERABILITY VULNERABILITY_ANALYSIS)
 # OSV ecosystems: the distros our images are built on + the language
 # ecosystems Syft finds in them. (DT's default is only Go/Maven/npm/NuGet/PyPI.)
 OSV_ECOSYSTEMS='["Alpine", "Debian", "Ubuntu", "npm", "PyPI", "Go", "Maven", "crates.io", "RubyGems", "Packagist", "NuGet"]'
-# DT projects (= container names) reachable from the internet: a public vhost
-# in infrastructure/nginx/conf.d/production.conf, or a port forwarded on the
-# router (minecraft 25565, asa 7777/udp). Keep in sync when that changes.
-INTERNET_PROJECTS=(nginx personal-website flask-api cookbook plex tallied tallied-demo
-    tasks tasks-demo uptime-kuma ntfy seafile seafile-notification minecraft asa)
+# DT projects (= container names) reachable from the internet, shared with
+# sbom-scan.sh's nightly alert: infrastructure/dependency-track/internet-projects.txt.
+INTERNET_PROJECTS_FILE="${PROJECT_DIR}/infrastructure/dependency-track/internet-projects.txt"
+read -r -a INTERNET_PROJECTS <<<"$(sed 's/#.*//' "$INTERNET_PROJECTS_FILE" | tr '\n' ' ')"
+(( ${#INTERNET_PROJECTS[@]} > 0 )) || { echo "no projects in ${INTERNET_PROJECTS_FILE}" >&2; exit 1; }
 POLICY_NAME="alert: KEV, or HIGH/CRITICAL with EPSS >= 0.1 on internet-exposed"
 # Policy CEL (component scope; `vulns` already excludes suppressed findings):
 # any KEV finding, or a HIGH/CRITICAL one with EPSS >= 0.1 in an internet-
@@ -89,7 +93,7 @@ FILTER_EXPRESSION="group == Group.GROUP_POLICY_VIOLATION && subject.policy_viola
 cmd="${1:-}"
 case "$cmd" in
     init-admin|apply|alerts|status|test-alert|triage-key) ;;
-    *) sed -n '2,47p' "$0"; exit 2 ;;
+    *) sed -n '2,51p' "$0"; exit 2 ;;
 esac
 
 log() { echo "[deptrack-setup] $*"; }
@@ -298,6 +302,7 @@ alerts() {  # alerts on|off
     rule_uuid=$(find_rule "$RULE_NAME")
     write_rule push "$rule_uuid" "$([[ "$1" == on ]] && echo true || echo false)"
     log "alert rule '${RULE_NAME}' is now $1"
+    [[ "$1" == off ]] || log "WARNING: 'off' is the expected state: DT pushes before sbom-scan.sh replays the saved analyses, so triaged findings page again (sbom-scan.sh sends the urgent alert)"
 }
 
 ensure_policy() {  # -> "created" or "existing" (on stdout); creates/updates policy + its one condition
@@ -485,16 +490,16 @@ EOF
             -d "$(python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "scope": "PORTFOLIO", "level": "INFORMATIONAL", "publisher": {"uuid": sys.argv[2]}}))' "$RULE_NAME" "$pub_uuid")")
         expect "create rule" "$code" 201
         rule_uuid=$(json "d['uuid']")
-        # Created OFF: the first evaluation would otherwise push every
-        # existing match. Turn on with `alerts on` after the next scan.
+        # Created OFF and meant to stay off: the urgent alert comes from
+        # sbom-scan.sh after the triage replays (see 5. in the header).
         enabled=false
-        log "push rule created (disabled until 'alerts on')"
+        log "push rule created (disabled; the nightly sbom-scan.sh sends the urgent alert)"
     else
         read -r rule_uuid enabled rule_name <<<"$found"
         if [[ "$rule_name" != "$RULE_NAME" || "$policy_state" == created ]]; then
-            # Same reason: a new policy (or the switch from the old severity
-            # rule) means the next scan evaluates every existing finding.
-            [[ "$enabled" == true ]] && log "push rule turned OFF until the next scan has run; then: $0 alerts on"
+            # A new policy (or the switch from the old severity rule) means
+            # the next scan evaluates every existing finding.
+            [[ "$enabled" == true ]] && log "push rule turned OFF (its expected state)"
             enabled=false
         fi
     fi

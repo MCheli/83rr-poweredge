@@ -1,0 +1,7 @@
+# Dependency-Track projects (= container names) reachable from the internet:
+# a public vhost on the edge (MCheli/homelab-k8s apps/edge/conf.d/production.conf)
+# or a port forwarded on the router (minecraft 25565, asa 7777/udp).
+# Read by scripts/sbom-scan.sh (the nightly exploitable-findings alert) and
+# scripts/deptrack-setup.sh (the DT policy; re-run `apply` after a change).
+nginx personal-website flask-api cookbook plex tallied tallied-demo
+tasks tasks-demo uptime-kuma ntfy seafile seafile-notification minecraft asa
