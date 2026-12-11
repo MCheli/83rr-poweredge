@@ -1,8 +1,10 @@
 # k8s NodePort guard (host firewall)
 
 Since 2026-12-07 (task #291). Keeps Docker containers away from k3s services
-that have no auth of their own; today that is basic-memory (notes MCP, NodePort
-30140), which only nginx (`memory.ops`, Mac mini only) may reach from Docker.
+that have no auth of their own: basic-memory (notes MCP, NodePort 30140),
+OpenClaw's control UI (30200) and energy-monitor (30122, since 2026-12-10,
+task #355), which only nginx (`memory.ops`, `openclaw.ops`, `energy.ops`) may
+reach from Docker.
 
 ## Why a host rule and not a NetworkPolicy
 
@@ -18,7 +20,7 @@ chain. `k8s-nodeport-guard` keeps one chain there, `K8S-NODEPORT-GUARD`, which
 drops NEW connections from the Docker networks (172.16.0.0/12), except from
 nginx's addresses, to:
 
-- the guarded NodePorts (`GUARDED_PORTS`, now `30140` basic-memory and `30200` OpenClaw) on any host address
+- the guarded NodePorts (`GUARDED_PORTS`, now `30122` energy-monitor, `30140` basic-memory and `30200` OpenClaw) on any host address
   (192.168.1.179, the Docker gateways, 10.42.0.1), and
 - pod and service addresses directly (10.42.0.0/16, 10.43.0.0/16): Docker
   containers reach k3s only through NodePorts.
