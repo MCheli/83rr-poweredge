@@ -16,3 +16,15 @@ git history has them.)
   listener count, distinct LAN vs non-LAN client addresses in its own log) and changes nothing; `--disable`
   stops and disables the service (reversible with `systemctl enable --now webmin`); `--purge` also removes
   the package.
+
+### Root batch for Mark (2026-12-11)
+- **`mark-sudo-batch-2026-12-11.sh`**: the root-only steps from the 2026-12-11 agent follow-up list, as one run.
+  `sudo scripts/one-time/mark-sudo-batch-2026-12-11.sh --dry-run` prints what it would do and changes nothing;
+  without the flag it does it. Each step is idempotent, a failing step doesn't stop the others, and a summary
+  closes the run (exit code non-zero if a step failed):
+  (a) `apt-get install --only-upgrade fwupd linux-firmware` (held back), then says whether a reboot is needed
+  (it never reboots); (b) retires Webmin with `webmin-disable.sh --purge` (the ufw rule for 10000/tcp is only
+  reported); (c) installs `infrastructure/sudoers/claude-weekly-sweep` (adds read-only `smartctl --scan` /
+  `-H -A` to the weekly check's apt-get and ufw rules, Tasks #268; `visudo -cf` first, `visudo -c` after, the
+  old file kept as `/root/claude-weekly-sweep.pre-2026-12-11`); (d) `multicast dns register = no` in
+  `smb.conf` and an smbd restart (avahi's legacy-unicast warnings, Tasks #264; `infrastructure/samba/README.md`).
