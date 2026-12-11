@@ -296,9 +296,9 @@ class InfrastructureHealthTest:
                 print(f"   Details: {details}")
 
     def run_command(self, command):
-        """Execute command locally"""
+        """Execute a command locally (an argument list, no shell)"""
         try:
-            result = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
             return result.returncode == 0, result.stdout, result.stderr
         except subprocess.TimeoutExpired:
             return False, "", "Command timed out"
@@ -342,7 +342,8 @@ class InfrastructureHealthTest:
         print("\n🐳 Testing Container Health")
         print("=" * 50)
 
-        success, output, error = self.run_command("docker ps --format '{{.Names}},{{.Status}},{{.Image}}'")
+        success, output, error = self.run_command(
+            ["docker", "ps", "--format", "{{.Names}},{{.Status}},{{.Image}}"])
 
         if not success:
             self.log_test("Container Health", "FAIL", "Could not connect to server or get container status", error)
@@ -384,7 +385,8 @@ class InfrastructureHealthTest:
         print("\n☸️  Testing k3s Workloads")
         print("=" * 50)
 
-        ok, out, err = self.run_command("kubectl get deployments,daemonsets,clusters.postgresql.cnpg.io -A -o json")
+        ok, out, err = self.run_command(
+            ["kubectl", "get", "deployments,daemonsets,clusters.postgresql.cnpg.io", "-A", "-o", "json"])
         if not ok:
             self.log_test("k3s", "FAIL", "kubectl failed (run on the server; KUBECONFIG=~/.kube/config)", err.strip()[:200])
             return
@@ -421,7 +423,8 @@ class InfrastructureHealthTest:
                 status = "PASS" if phase == 'Cluster in healthy state' else "FAIL"
                 self.log_test(f"k3s: {ns}/{want['cnpg']}", status, phase)
 
-        ok, out, err = self.run_command("kubectl -n argocd get applications.argoproj.io -o json")
+        ok, out, err = self.run_command(
+            ["kubectl", "-n", "argocd", "get", "applications.argoproj.io", "-o", "json"])
         if not ok:
             self.log_test("Argo CD", "FAIL", "Could not list Applications", err.strip()[:200])
             return
@@ -442,7 +445,7 @@ class InfrastructureHealthTest:
 
         # Test cluster health
         # OpenSearch in k3s since 2026-12-07: its NodePort answers the host.
-        success, output, error = self.run_command(f"curl -s -m 20 {OPENSEARCH_URL}/_cluster/health")
+        success, output, error = self.run_command(["curl", "-s", "-m", "20", f"{OPENSEARCH_URL}/_cluster/health"])
         if success:
             try:
                 health_data = json.loads(output)
@@ -456,14 +459,15 @@ class InfrastructureHealthTest:
             self.log_test("OpenSearch Cluster", "FAIL", "Could not check cluster health", error)
 
         # Test log indices exist
-        success, output, error = self.run_command(f"curl -s -m 20 '{OPENSEARCH_URL}/_cat/indices?h=index' | grep logs-homelab")
-        if success and output.strip():
-            indices_count = len(output.strip().split('\n'))
+        success, output, error = self.run_command(["curl", "-s", "-m", "20", f"{OPENSEARCH_URL}/_cat/indices?h=index"])
+        log_indices = [line for line in output.splitlines() if 'logs-homelab' in line] if success else []
+        if log_indices:
+            indices_count = len(log_indices)
             self.log_test("OpenSearch Indices", "PASS", f"Found {indices_count} log indices")
 
             # Test recent log ingestion
             today_index = f"logs-homelab-{datetime.now().strftime('%Y.%m.%d')}"
-            success, output, error = self.run_command(f"curl -s -m 20 '{OPENSEARCH_URL}/{today_index}/_count'")
+            success, output, error = self.run_command(["curl", "-s", "-m", "20", f"{OPENSEARCH_URL}/{today_index}/_count"])
             if success:
                 try:
                     count_data = json.loads(output)
@@ -502,9 +506,12 @@ class InfrastructureHealthTest:
         except requests.exceptions.SSLError as ssl_error:
             self.log_test(f"SSL Certificate: {name}", "FAIL", f"Invalid SSL certificate: {str(ssl_error)}")
 
-            # Try without SSL verification to test basic connectivity
+            # Try without SSL verification to test basic connectivity. The certificate just
+            # failed, so the credentials stay home: an unverified peer never gets them.
             try:
-                response = requests.get(url, timeout=timeout, verify=False, allow_redirects=True, auth=auth)
+                # nosemgrep: disabled-cert-validation -- connectivity probe after the verified request already FAILed; sends no credentials
+                response = requests.get(url, timeout=timeout, verify=False, allow_redirects=True)
+                auth = None  # judge an auth-gated service by its basic-auth challenge, below
                 self.log_test(f"Basic Connectivity: {name}", "WARN", "Service accessible but SSL certificate invalid")
             except Exception as e:
                 self.log_test(f"Basic Connectivity: {name}", "FAIL", f"Service not accessible: {str(e)}")
@@ -597,7 +604,7 @@ class InfrastructureHealthTest:
         # "backup-heartbeat" doc to OpenSearch. That heartbeat is the canonical
         # "backup OK" signal (OpenSearch monitor alerts after 26h without one).
         backup_root = Path("/mnt/nas/83rr-backup")
-        success, _, _ = self.run_command("mountpoint -q /mnt/nas")
+        success, _, _ = self.run_command(["mountpoint", "-q", "/mnt/nas"])
         if success and backup_root.is_dir():
             self.log_test("Backup NAS Mount", "PASS", f"NAS mounted, {backup_root} present")
         elif success:
@@ -605,9 +612,9 @@ class InfrastructureHealthTest:
         else:
             self.log_test("Backup NAS Mount", "WARN", "NAS not mounted at /mnt/nas (backup.sh will try to mount it)")
 
-        query = (f"curl -s -m 20 "
-                 f"'{OPENSEARCH_URL}/logs-homelab-*/_search?size=1&sort=@timestamp:desc"
-                 "&q=container_name:backup-heartbeat&_source=@timestamp'")
+        query = ["curl", "-s", "-m", "20",
+                 f"{OPENSEARCH_URL}/logs-homelab-*/_search?size=1&sort=@timestamp:desc"
+                 "&q=container_name:backup-heartbeat&_source=@timestamp"]
         success, output, error = self.run_command(query)
         if not success:
             self.log_test("Backup Heartbeat", "WARN", "Could not query OpenSearch for backup heartbeat", error)

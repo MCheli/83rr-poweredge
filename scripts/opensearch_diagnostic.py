@@ -34,14 +34,14 @@ class OpenSearchDiagnostic:
     def __init__(self):
         pass
 
-    def _run_command(self, command: str) -> str:
-        """Execute command locally and return output"""
+    def _run_command(self, command: List[str]) -> str:
+        """Execute a command (argument list, no shell) locally and return output"""
         try:
-            result = subprocess.run(command, shell=True, capture_output=True, text=True, check=True)
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
             return result.stdout.strip()
         except subprocess.CalledProcessError as e:
             print(f"Command failed: {e}")
-            print(f"Command: {command}")
+            print(f"Command: {' '.join(command)}")
             print(f"Error output: {e.stderr}")
             return ""
 
@@ -56,13 +56,14 @@ class OpenSearchDiagnostic:
                 json.dump(data, f)
                 temp_file = f.name
 
-            curl_cmd = f"curl -s -X {method} '{base}{path}' -H 'Content-Type: application/json' -d @{temp_file}"
+            curl_cmd = ["curl", "-s", "-X", method, f"{base}{path}",
+                        "-H", "Content-Type: application/json", "-d", f"@{temp_file}"]
 
             result = self._run_command(curl_cmd)
 
             os.unlink(temp_file)
         else:
-            curl_cmd = f"curl -s -X {method} '{base}{path}'"
+            curl_cmd = ["curl", "-s", "-X", method, f"{base}{path}"]
             result = self._run_command(curl_cmd)
 
         if not result:
