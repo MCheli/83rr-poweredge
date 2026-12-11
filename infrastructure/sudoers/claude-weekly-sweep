@@ -12,7 +12,13 @@
 # Arguments are matched exactly; [a-z] and [0-9] are single-character classes,
 # so no other device, option or path fits. The comma in "megaraid,N" is escaped
 # as sudoers requires.
-mcheli ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get -y upgrade, \
+#
+# The weekly check runs DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l sudo
+# apt-get -y upgrade; env_keep lets those two variables through for the apt
+# commands only, so debconf and needrestart never stop to ask.
+Cmnd_Alias SWEEP_APT = /usr/bin/apt-get update, /usr/bin/apt-get -y upgrade
+Defaults!SWEEP_APT env_keep += "DEBIAN_FRONTEND NEEDRESTART_MODE"
+mcheli ALL=(root) NOPASSWD: SWEEP_APT, \
     /usr/sbin/ufw status, /usr/sbin/ufw status verbose, \
     /usr/sbin/smartctl --scan, \
     /usr/sbin/smartctl -H -A /dev/sd[a-z], \
