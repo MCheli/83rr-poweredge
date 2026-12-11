@@ -1,0 +1,21 @@
+# /etc/sudoers.d/claude-weekly-sweep — installed by
+# scripts/one-time/mark-sudo-batch-2026-12-11.sh (root:root 0440, visudo -cf first).
+#
+# Lets the weekly homelab check (Mac mini, over ssh as mcheli) run exactly these
+# commands as root without a password:
+#   - apt-get update / apt-get -y upgrade (the allowed "apt updates, no reboot" step)
+#   - ufw status [verbose] (read-only firewall state)
+#   - smartctl --scan and smartctl -H -A on one disk (read-only SMART health and
+#     attributes; Tasks #268). sda-sdf are the RAID 5 SSDs passed through the
+#     PERC H330 (plain or -d sat); the PERC's virtual disks (sdg, sdh) need
+#     -d megaraid,N to reach their member disks.
+# Arguments are matched exactly; [a-z] and [0-9] are single-character classes,
+# so no other device, option or path fits. The comma in "megaraid,N" is escaped
+# as sudoers requires.
+mcheli ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get -y upgrade, \
+    /usr/sbin/ufw status, /usr/sbin/ufw status verbose, \
+    /usr/sbin/smartctl --scan, \
+    /usr/sbin/smartctl -H -A /dev/sd[a-z], \
+    /usr/sbin/smartctl -H -A -d sat /dev/sd[a-z], \
+    /usr/sbin/smartctl -H -A -d megaraid\,[0-9] /dev/sd[a-z], \
+    /usr/sbin/smartctl -H -A -d megaraid\,[0-9][0-9] /dev/sd[a-z]
