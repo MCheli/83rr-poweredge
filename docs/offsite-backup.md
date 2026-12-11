@@ -13,7 +13,7 @@ library, ARK saves only.
 
 | | |
 |---|---|
-| Script | `scripts/offsite-backup.sh` (`init`, `backup`, `forget`, `check`, `restore-test`, `nightly`, `snapshots`, `measure`) |
+| Script | `scripts/offsite-backup.sh` (`init`, `backup`, `forget`, `check`, `restore-test`, `nightly`, `snapshots`, `measure`, `metrics`) |
 | Excludes | `infrastructure/offsite-backup/excludes.txt` |
 | restic | container `restic/restic:0.20.0`, pinned by digest in the script (bumped by hand, not watchtower) |
 | Repository | R2 bucket, S3 API (`RESTIC_REPOSITORY` in the credentials file) |
@@ -21,6 +21,7 @@ library, ARK saves only.
 | Schedule | 05:00 UTC daily, after `backup.sh` (02:00) |
 | Log | `~/83rr-poweredge/logs/offsite-backup.log` (newest run only) |
 | Alerts | cron wrapper → ntfy on failure; OpenSearch `offsite-backup-no-heartbeat` (30 h) |
+| Metrics | `logs/textfile/offsite-backup.prom` (snapshot count, repo bytes) and `offsite-restore-test.prom` (last restore test) for node-exporter |
 
 Portability: everything runs in a `docker run --rm` container with the sources
 mounted read-only and a fixed hostname (`83rr-poweredge`), so the same command
@@ -186,11 +187,22 @@ heartbeat, cron line installed, monitor enabled.
    `--prune` (pruning rewrites packs, so only weekly to limit R2 operations).
 4. Sundays only: `check --read-data-subset=5%` and `restore-test` (restores the
    newest Tasks dump and a random Seafile block, compares SHA-256 with the NAS
-   copy, deletes the temp dir; a mismatch fails the run).
-5. Sends the OpenSearch heartbeat (`container_name: offsite-backup-heartbeat`,
+   copy, deletes the temp dir; a mismatch fails the run). Every restore test,
+   pass or fail, writes `logs/textfile/offsite-restore-test.prom`:
+   `homelab_offsite_restore_test_success` (1/0) and
+   `homelab_offsite_restore_test_timestamp_seconds`.
+5. `metrics` (non-fatal): `restic snapshots` + `restic stats --mode raw-data`
+   into `logs/textfile/offsite-backup.prom`: `homelab_offsite_snapshots`,
+   `homelab_offsite_repo_bytes` (compressed, deduplicated bytes in R2) and
+   `homelab_offsite_metrics_timestamp_seconds`. `offsite-backup.sh metrics`
+   refreshes them by hand without a backup (it reads only the repository's
+   index and snapshot files).
+6. Sends the OpenSearch heartbeat (`container_name: offsite-backup-heartbeat`,
    `event_type: offsite_backup_completed`).
 
-Only one run at a time (`flock` on `logs/offsite-backup.lock`).
+Only one run at a time (`flock` on `logs/offsite-backup.lock`). The restic
+containers are named `offsite-restic-<restic command>-<pid>` (and
+`offsite-restic-measure-<pid>`), so `docker ps` shows what is running.
 
 ## Alerts
 

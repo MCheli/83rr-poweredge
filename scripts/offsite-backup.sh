@@ -13,12 +13,26 @@
 #   offsite-backup.sh check          # verify the repository + read 5% of the data
 #   offsite-backup.sh restore-test   # restore sample files, compare checksums
 #   offsite-backup.sh nightly        # cron: backup, forget (prune + check +
-#                                    # restore-test on Sundays), heartbeat
+#                                    # restore-test on Sundays), metrics, heartbeat
 #   offsite-backup.sh snapshots      # list snapshots
 #   offsite-backup.sh heartbeat      # send the success heartbeat by hand (after a
 #                                    # manual first backup + restore-test passed)
 #   offsite-backup.sh measure        # dry run against a throwaway local repo:
 #                                    # what a backup would read/add (no R2 contact)
+#   offsite-backup.sh metrics        # refresh the snapshot count / repo size
+#                                    # textfile metrics only (no backup; reads R2's index)
+#
+# Prometheus textfile metrics (logs/textfile/, read by node-exporter; atomic
+# tmp + mv):
+#   offsite-backup.prom        homelab_offsite_snapshots, homelab_offsite_repo_bytes,
+#                              homelab_offsite_metrics_timestamp_seconds
+#                              (nightly after forget, and `metrics`)
+#   offsite-restore-test.prom  homelab_offsite_restore_test_success (1/0),
+#                              homelab_offsite_restore_test_timestamp_seconds
+#                              (every restore-test, pass or fail: Sundays)
+#
+# Containers are named offsite-restic-<restic command>-<pid> and
+# offsite-restic-measure-<pid>, so `docker ps` shows what is running.
 #
 # OFFSITE_LIMIT_UPLOAD_KIB=5000 caps uploads at that many KiB/s (restic
 # --limit-upload) for any subcommand; unset or empty means no limit.
@@ -58,6 +72,7 @@ LOCK_FILE="${PROJECT_DIR}/logs/offsite-backup.lock"
 ENV_FILE="${OFFSITE_ENV_FILE:-${HOME}/.config/restic-offsite/env}"
 EXCLUDE_FILE="${PROJECT_DIR}/infrastructure/offsite-backup/excludes.txt"
 CACHE_DIR="${HOME}/.cache/restic-offsite"
+TEXTFILE_DIR="${OFFSITE_TEXTFILE_DIR:-${PROJECT_DIR}/logs/textfile}"   # node-exporter textfile collector
 
 # restic 0.20.0, multi-arch index digest. Bump deliberately (not watchtower).
 RESTIC_IMAGE="restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a"
@@ -153,11 +168,24 @@ check_env_file() {
     done
 }
 
+# container_name SUFFIX -> prints offsite-restic-SUFFIX-<pid>. The PID keeps it
+# unique among live runs (a run calls docker one container at a time); a
+# container left with that name can only belong to a dead process that had the
+# same PID, so it is removed first instead of making `docker run` fail.
+container_name() {
+    local name="offsite-restic-${1//[^A-Za-z0-9_.-]/_}-$$"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    printf '%s' "$name"
+}
+
 # restic ARGS... — run restic as the invoking user (all sources are readable
 # by mcheli; files it restores stay removable without sudo).
 restic() {
+    local name
+    name=$(container_name "${1:-restic}")
     mkdir -p "$CACHE_DIR"
     docker run --rm \
+        --name "$name" \
         --hostname "$SNAPSHOT_HOST" \
         --user "$(id -u):$(id -g)" \
         --env-file "$ENV_FILE" \
@@ -323,8 +351,11 @@ cmd_restore_test() {
     build_mounts
     local work
     work=$(mktemp -d "${PROJECT_DIR}/logs/.offsite-restore.XXXXXX")
+    # Whatever ends the run (die, a failed restic call under set -e, success),
+    # the EXIT trap records the result: success only if RESTORE_TEST_OK=1.
+    RESTORE_TEST_OK=0
     # shellcheck disable=SC2064  # expand $work now
-    trap "rm -rf -- '${work}'" EXIT
+    trap "rm -rf -- '${work}'; write_restore_test_metrics" EXIT
 
     local snap_json samples
     snap_json="${work}/ls.json"
@@ -382,7 +413,67 @@ PY
         fi
     done
     [[ $failed -eq 0 ]] || die "restore-test failed"
+    RESTORE_TEST_OK=1
     log "restore-test passed"
+}
+
+# --- textfile metrics (node-exporter) -----------------------------------------
+# write_prom FILE  (content on stdin) -> atomic replace in $TEXTFILE_DIR.
+# Skipped quietly when the directory is missing (e.g. a copy run elsewhere).
+write_prom() {
+    local dest="${TEXTFILE_DIR}/$1" tmp
+    if [[ ! -d "$TEXTFILE_DIR" ]]; then
+        cat >/dev/null
+        return 0
+    fi
+    tmp=$(mktemp "${TEXTFILE_DIR}/.${1}.XXXXXX") || return 1
+    cat > "$tmp"
+    chmod 644 "$tmp"
+    command mv -f "$tmp" "$dest"
+}
+
+# Runs from cmd_restore_test's EXIT trap, so it must never fail the exit code.
+write_restore_test_metrics() {
+    local ok="${RESTORE_TEST_OK:-0}"
+    {
+        echo "# HELP homelab_offsite_restore_test_success 1 if the last off-site restore test restored the sample files with matching checksums, else 0."
+        echo "# TYPE homelab_offsite_restore_test_success gauge"
+        echo "homelab_offsite_restore_test_success ${ok}"
+        echo "# HELP homelab_offsite_restore_test_timestamp_seconds When the last off-site restore test finished (pass or fail)."
+        echo "# TYPE homelab_offsite_restore_test_timestamp_seconds gauge"
+        echo "homelab_offsite_restore_test_timestamp_seconds $(date +%s)"
+    } | write_prom offsite-restore-test.prom || true
+    log "restore-test metrics written (success=${ok})"
+}
+
+# Snapshot count and repository size (restic stats --mode raw-data: the
+# compressed, deduplicated bytes stored in R2). Reads only the repository's
+# index and snapshot files; uploads nothing.
+cmd_metrics() {
+    check_env_file
+    local snaps_json stats_json values
+    snaps_json=$(restic snapshots --json --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG")
+    stats_json=$(restic stats --json --mode raw-data)
+    values=$(python3 -c '
+import json, sys
+snaps = json.loads(sys.argv[1]) or []
+stats = json.loads(sys.argv[2])
+print(len(snaps), int(stats["total_size"]))
+' "$snaps_json" "$stats_json") || die "could not parse restic snapshots/stats output"
+    local count bytes
+    read -r count bytes <<< "$values"
+    {
+        echo "# HELP homelab_offsite_snapshots Snapshots in the off-site restic repository (host ${SNAPSHOT_HOST}, tag ${SNAPSHOT_TAG})."
+        echo "# TYPE homelab_offsite_snapshots gauge"
+        echo "homelab_offsite_snapshots ${count}"
+        echo "# HELP homelab_offsite_repo_bytes Bytes stored in the off-site restic repository (raw-data: compressed, deduplicated)."
+        echo "# TYPE homelab_offsite_repo_bytes gauge"
+        echo "homelab_offsite_repo_bytes ${bytes}"
+        echo "# HELP homelab_offsite_metrics_timestamp_seconds When the off-site repository metrics were last read."
+        echo "# TYPE homelab_offsite_metrics_timestamp_seconds gauge"
+        echo "homelab_offsite_metrics_timestamp_seconds $(date +%s)"
+    } | write_prom offsite-backup.prom
+    log "metrics: ${count} snapshots, ${bytes} bytes in the repository"
 }
 
 # Dry run into a throwaway local repository inside the container: reads the
@@ -392,7 +483,10 @@ cmd_measure() {
     build_mounts
     backup_targets
     log "measuring ${#TARGETS[@]} paths (dry run, local throwaway repository)"
+    local name
+    name=$(container_name measure)
     docker run --rm \
+        --name "$name" \
         --hostname "$SNAPSHOT_HOST" \
         --user "$(id -u):$(id -g)" \
         -e RESTIC_REPOSITORY=/tmp/measure-repo \
@@ -428,6 +522,8 @@ cmd_nightly() {
     else
         cmd_forget
     fi
+    # Metrics never fail the backup (a subshell, so die only ends it).
+    ( cmd_metrics ) || log "WARNING: could not refresh the off-site metrics (non-fatal)"
     emit_heartbeat
     log "=== off-site backup completed ==="
 }
@@ -445,6 +541,7 @@ main() {
         snapshots)    cmd_snapshots ;;
         measure)      cmd_measure ;;
         heartbeat)    emit_heartbeat ;;
+        metrics)      cmd_metrics ;;
         nightly)      cmd_nightly ;;
         *)            usage ;;
     esac
@@ -452,7 +549,7 @@ main() {
 
 cmd="${1:-}"
 case "$cmd" in
-    init|backup|forget|check|restore-test|snapshots|measure|heartbeat|nightly) ;;
+    init|backup|forget|check|restore-test|snapshots|measure|heartbeat|metrics|nightly) ;;
     *) usage ;;
 esac
 
