@@ -30,7 +30,9 @@ CHAIN=K8S-NODEPORT-GUARD
 # basic-memory (notes MCP, no auth): only nginx (memory.ops) among Docker.
 # OpenClaw's control UI (30200, phase 7): under Compose only nginx shared a
 # network with it (nginx-openclaw, proxy-only); keep it that way.
-GUARDED_PORTS="30140 30200"
+# energy-monitor (30122, no login of its own; task #355): only nginx
+# (energy.ops) among Docker.
+GUARDED_PORTS="30122 30140 30200"
 DOCKER_NETS=172.16.0.0/12
 POD_CIDR=10.42.0.0/16
 SVC_CIDR=10.43.0.0/16
