@@ -41,10 +41,19 @@ Each invocation is one MCP session: `initialize`, `notifications/initialized`,
 the call, then `DELETE` of the session. The server answers with SSE
 (`text/event-stream`) or plain JSON; both are handled.
 
-## Tool surface (basic-memory 1.0.0 image, MCP server "Basic Memory" 4.1.3)
+## Tool surface (basic-memory 1.1.0 image, MCP server "Basic Memory" 4.2.6)
 
 Tools: `bm_context`, `bm_delete`, `bm_edit`, `bm_find`, `bm_list`, `bm_man`,
-`bm_move`, `bm_project`, `bm_schema`, `bm_search`, `bm_read`, `bm_write`.
+`bm_move`, `bm_project_create`, `bm_project_list`, `bm_read`, `bm_recent`,
+`bm_schema_diff`, `bm_schema_infer`, `bm_schema_validate`, `bm_search`, `bm_write`.
+
+1.1.0 (deployed 2026-12-11, homelab-k8s PR #102) split 1.0.0's `bm_project`
+(`command`: list / create / recent) into `bm_project_list`, `bm_project_create`
+and `bm_recent`, and `bm_schema` into `bm_schema_validate` / `_infer` / `_diff`,
+with no aliases. What changed lately is now
+`bm.py call bm_recent '{"since": "7d"}'` (same arguments as the old
+`command="recent"`, minus `command`). The other tools kept their names and
+arguments, so none of `bm.py`'s subcommands changed.
 There are no `write_note` / `edit_note` tools on this server; `bm.py` maps its
 subcommands onto the `bm_*` names (and would fall back to the old names if a
 server offered only those). Every schema has `additionalProperties: false`, so
@@ -62,12 +71,14 @@ are not to be used on the AI Context vault.
 | `note_type` | `--type` | Front matter `type:` (default `note`); a `type:` in the content wins. |
 | `tags` | `--tags a,b` | List or `a,b,c`. |
 | `metadata` | `--metadata '{...}'` | Extra front matter fields merged in. |
-| `overwrite` | `--overwrite` | Replace an existing note; without it an existing note is an error. |
+| `overwrite` | `--overwrite` | Replace an existing note's body (front-matter keys not set again are kept); without it an existing note is an error. |
 | `expected_checksum` | `--checksum` | Replace only the revision read (checksum from `read`); implies overwrite. |
 | `output_format` | `--output-format json` | `text` (default) or `json`: `{action, title, permalink, file_path, checksum, similar_notes}`. |
 | `project` (required) | `--project` | |
 
-What the server does to a written note: it adds a `permalink:` line to the
+What the server does to a written note: with `overwrite`, front-matter keys
+the existing note has are kept unless the new content or arguments set them
+(since 1.1.0), so leaving a key out doesn't remove it. It adds a `permalink:` line to the
 front matter (after the `type:` line when there is one), re-serialises the YAML
 (flow lists `[a, b]` become block lists, custom keys and their order are kept)
 and drops the file's final newline. The body is saved byte for byte, fenced
