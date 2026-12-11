@@ -110,7 +110,7 @@ make k8s-dump a=tasks       # run the nightly dump now
 
 ## Development
 
-Python scripts use the venv at `./venv` (cron and the scripts run `venv/bin/python`). Set it up with `make setup` (with uv: `uv sync --frozen` into `./venv` from `uv.lock`; without uv, as on the server: `python3 -m venv venv` and `venv/bin/pip install -r requirements.txt`, which `make lock` generates from `uv.lock`). Dependencies live in `pyproject.toml` (Python 3.12, the server's system python3); after changing one run `make lock` and commit `uv.lock` and `requirements.txt` together (`make check-lock` confirms they match). `make test-unit` runs the host scripts' unit tests; `make test` is the live infrastructure test. Changes go through pull requests; CodeQL must pass before merging. Agent instructions: [CLAUDE.md](CLAUDE.md).
+Python scripts use the venv at `./venv` (cron and the scripts run `venv/bin/python`). Set it up with `make setup` (with uv: `uv sync --frozen` into `./venv` from `uv.lock`; without uv, as on the server: `python3 -m venv venv` and `venv/bin/pip install -r requirements.txt`, which `make lock` generates from `uv.lock`). Dependencies live in `pyproject.toml` (Python 3.12, the server's system python3); after changing one run `make lock` and commit `uv.lock` and `requirements.txt` together (`make check-lock` confirms they match). `make test-unit` runs the host scripts' unit tests; `make test` is the live infrastructure test. Changes go through pull requests; CI (`.github/workflows/ci.yml`: `make check-lock` and `make test-unit` on ubuntu-latest) and CodeQL must pass before merging. Agent instructions: [CLAUDE.md](CLAUDE.md).
 
 ## Related
 
