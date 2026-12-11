@@ -118,6 +118,37 @@ class InfrastructureHealthTest:
                 'expected_content': '"issuer"',
                 'description': 'session-dispatch (claude.ai connector) OAuth metadata'
             },
+            'imessage-mcp': {
+                # claude.ai "iMessage" connector (NodePort 30143); only the MCP/OAuth
+                # paths are public, so check the OAuth metadata like session-dispatch.
+                'url': 'https://imessage.markcheli.com/.well-known/oauth-authorization-server',
+                'expected_content': '"issuer"',
+                'description': 'imessage-mcp (claude.ai connector) OAuth metadata'
+            },
+            'control': {
+                # claude.ai "83rr control" connector, served by control-page (NodePort 30220).
+                'url': 'https://control.markcheli.com/.well-known/oauth-authorization-server',
+                'expected_content': '"issuer"',
+                'description': '83rr control (claude.ai connector) OAuth metadata'
+            },
+            'mcp-directory': {
+                # Static page listing the connectors (NodePort 30145).
+                'url': 'https://mcp.markcheli.com/',
+                'expected_content': 'MCP connectors',
+                'description': 'MCP connector directory page'
+            },
+            'server-site': {
+                # Static architecture page (NodePort 30221).
+                'url': 'https://server.markcheli.com/',
+                'expected_content': 'Home Server Architecture',
+                'description': 'Server architecture page'
+            },
+            'knowledge-demo': {
+                # Knowledge in demo mode (NodePort 30108), made-up vault rebuilt on start.
+                'url': 'https://knowledge-demo.markcheli.com/api/health',
+                'expected_content': '"status":"ok"',
+                'description': 'Knowledge public demo API health (made-up vault)'
+            },
             'ntfy': {
                 # k3s since 2026-12-07 (NodePort 30105); the alert path to the phone.
                 'url': 'https://ntfy.markcheli.com/v1/health',
@@ -209,6 +240,12 @@ class InfrastructureHealthTest:
             'cookbook-demo.markcheli.com',
             'money-demo.markcheli.com',
             'knowledge.markcheli.com',
+            'knowledge-demo.markcheli.com',
+            'dispatch.markcheli.com',
+            'imessage.markcheli.com',
+            'control.markcheli.com',
+            'mcp.markcheli.com',
+            'server.markcheli.com',
             'status.markcheli.com',
             'ntfy.markcheli.com',
             'minecraft.markcheli.com',
@@ -219,7 +256,11 @@ class InfrastructureHealthTest:
             'report.ops.markcheli.com',
             'energy.ops.markcheli.com',
             'openclaw.ops.markcheli.com',
-            'deptrack.ops.markcheli.com'
+            'deptrack.ops.markcheli.com',
+            'server.ops.markcheli.com',
+            'argocd.ops.markcheli.com',
+            'memory.ops.markcheli.com',
+            'dispatch.ops.markcheli.com'
         ]
 
         # Docker containers expected to run: none. Everything is in k3s
@@ -244,6 +285,12 @@ class InfrastructureHealthTest:
             'knowledge': {'deployment': 'knowledge', 'cnpg': None},
             # claude.ai connectors of the per-app MCP split (homelab-mcp retired)
             'session-dispatch': {'deployment': 'session-dispatch', 'cnpg': None},
+            'imessage-mcp': {'deployment': 'imessage-mcp', 'cnpg': None},
+            'mcp-directory': {'deployment': 'mcp-directory', 'cnpg': None},
+            # Knowledge demo (made-up vault, emptyDir, reset nightly)
+            'knowledge-demo': {'deployment': 'knowledge-demo', 'cnpg': None},
+            # Static architecture page and its LAN-only preview
+            'server-site': {'deployment': ['server-site', 'server-site-preview'], 'cnpg': None},
             # Observability (phase 6, 2026-12-07; Uptime Kuma since that evening, #288).
             'uptime-kuma': {'deployment': 'uptime-kuma', 'cnpg': None},
             'prometheus': {'deployment': 'prometheus', 'cnpg': None},
@@ -269,7 +316,8 @@ class InfrastructureHealthTest:
             'fluent-bit': {'daemonset': 'fluent-bit', 'cnpg': None},
             # Phase 9 (2026-12-07): the read-only control page and the local
             # registry for the server-built images (#292).
-            'control-page': {'deployment': 'control-page', 'cnpg': None},
+            # control-actions (Dec 2026) holds the write rights for the page's actions.
+            'control-page': {'deployment': ['control-page', 'control-actions'], 'cnpg': None},
             'registry': {'deployment': 'registry', 'cnpg': None},
         }
 

@@ -1,318 +1,89 @@
-# Let's Encrypt SSL Certificates for Local Services
+# Let's Encrypt certificates (`*.ops` and `status`)
 
-## Overview
+How the edge's Let's Encrypt certificates are issued and renewed today (k3s
+edge, Cloudflare DNS). The public sites don't use Let's Encrypt: they use the
+Cloudflare Origin certificate `wildcard-markcheli` (valid to 2040, renewed by
+hand, see CLAUDE.md "Certificates").
 
-This document describes the implementation of Let's Encrypt wildcard SSL certificates for **LAN-only services** (*.ops.markcheli.com) using Cloudflare DNS-01 challenge with automated renewal.
+## What is issued
 
-**Note**: Public services (*.markcheli.com) use Cloudflare Origin Certificates with 15-year validity and do not require Let's Encrypt.
+| Certificate (edge TLS Secret) | Names | Used by |
+|---|---|---|
+| `letsencrypt-ops-markcheli` | `*.ops.markcheli.com`, `ops.markcheli.com` | every LAN-only `*.ops` vhost |
+| `letsencrypt-status` | `status.markcheli.com` | the status page (LAN clients resolve it to the origin and would otherwise see the Origin CA, which browsers don't trust) |
 
-## Problem Statement
+Both are 90-day certificates from Let's Encrypt, validated with the **DNS-01
+challenge through the Cloudflare API** (DNS for `markcheli.com` is on
+Cloudflare), so the LAN-only names never need to be reachable from the
+internet.
 
-The previous SSL configuration had several critical issues:
+## How renewal works
 
-1. **Rate Limiting**: Multiple services requesting individual certificates triggered Let's Encrypt's rate limits
-2. **LAN Domain Issues**: Internal services (*.ops.markcheli.com) couldn't complete HTTP-01 challenges
-3. **DNS Provider Changes**: Google Domains was shut down, domain now managed by Squarespace
-4. **Repeated Failures**: Failed challenges created a loop of retry attempts, worsening rate limits
+1. **cron** (`infrastructure/cron/crontab`, user `mcheli`, 03:00 UTC daily):
+   `scripts/cron-notify.sh letsencrypt-renew scripts/renew-letsencrypt-certs.sh`,
+   output appended to `~/letsencrypt/logs/renewal.log`.
+2. **`scripts/renew-letsencrypt-certs.sh`** runs `certbot renew` with the
+   `dns-cloudflare` plugin, the Cloudflare credentials in
+   `~/.secrets/cloudflare.ini` (never in git) and certbot's directories under
+   `~/letsencrypt/{config,work,logs}` (no root needed). certbot only renews a
+   certificate within 30 days of expiry; other runs are no-ops.
+3. The script copies the live certificates to
+   `infrastructure/nginx/certs/letsencrypt-{ops-markcheli,status}.{crt,key}`
+   (gitignored) and refreshes the edge's TLS Secrets of the same names
+   (`kubectl -n edge create secret tls ... --dry-run=client -o yaml | kubectl apply -f -`).
+4. The edge pod (homelab-k8s `apps/edge/deployment.yaml`) mounts the Secrets;
+   its `reloader` sidecar runs `nginx -t` and reloads nginx when they change
+   (a certificate that fails the test is refused and logged `RELOAD REFUSED`).
+5. If the Docker nginx runs (a Compose rollback, Tasks #290), the script
+   also tests and reloads it.
 
-## Solution: Manual Wildcard Certificates
+## Alerts
 
-### Benefits
+- A failing run exits non-zero: `cron-notify.sh` pushes it to ntfy, and the
+  script posts a `letsencrypt-renew` / `renew_failed` doc that fires the
+  OpenSearch monitor `letsencrypt-renew-failed`.
+- Grafana rule `hl-cert-expiry` alerts when a certificate has under 14 days
+  left (a renewal that silently stopped).
 
-- ✅ **No DNS API Required**: Works with any domain provider (Squarespace, etc.)
-- ✅ **Single Certificate**: One wildcard cert covers all subdomains
-- ✅ **No Rate Limits**: Eliminates individual domain certificate requests
-- ✅ **LAN Compatibility**: Manual certs work for all services
-- ✅ **Full Control**: Manual verification process, no automation failures
-
-### Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                Manual Wildcard SSL Architecture                 │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  Manual Certificate #1: *.markcheli.com                        │
-│  ├── www.markcheli.com (public website)                        │
-│  ├── flask.markcheli.com (public API)                          │
-│  ├── jupyter.markcheli.com (public JupyterHub)                 │
-│  └── ops.markcheli.com (whoami service)                        │
-│                                                                 │
-│  Manual Certificate #2: *.ops.markcheli.com                    │
-│  ├── traefik-local.ops.markcheli.com (LAN-only)               │
-│  ├── portainer-local.ops.markcheli.com (LAN-only)            │
-│  ├── opensearch-local.ops.markcheli.com (LAN-only)            │
-│  ├── logs-local.ops.markcheli.com (LAN-only)                  │
-│  └── www-dev.ops.markcheli.com (LAN-only)                     │
-│                                                                 │
-├─────────────────────────────────────────────────────────────────┤
-│  Manual DNS Verification via Squarespace Domains               │
-│  → Add TXT records manually during certificate acquisition     │
-│  → No API access required                                       │
-│  → Works with any DNS provider                                  │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-## Implementation Details
-
-### 1. Traefik Configuration Changes
-
-**File Provider for Manual Certificates:**
-```yaml
-volumes:
-  - "/home/mcheli/traefik/dynamic:/etc/traefik/dynamic:ro"
-  - "/home/mcheli/traefik/certs:/etc/traefik/certs:ro"
-
-command:
-  # File provider for certificate configuration
-  - "--providers.file.directory=/etc/traefik/dynamic"
-  - "--providers.file.watch=true"
-
-  # HTTP-01 fallback (for single domains if needed)
-  - "--certificatesresolvers.letsencrypt-http.acme.httpchallenge=true"
-```
-
-### 2. Dynamic Certificate Configuration
-
-**dynamic/certificates.yml:**
-```yaml
-tls:
-  certificates:
-    - certFile: /etc/traefik/certs/wildcard-markcheli.crt
-      keyFile: /etc/traefik/certs/wildcard-markcheli.key
-    - certFile: /etc/traefik/certs/wildcard-ops-markcheli.crt
-      keyFile: /etc/traefik/certs/wildcard-ops-markcheli.key
-```
-
-### 3. Service Label Updates
-
-**Simplified TLS Configuration:**
-```yaml
-labels:
-  - "traefik.http.routers.service.tls=true"
-  # No certresolver needed - uses manual certificates
-```
-
-## Setup Instructions
-
-### Step 1: Run Setup Script
-
-The automated setup script guides you through the entire process:
+## Checks
 
 ```bash
-./scripts/setup_manual_wildcard_ssl.sh
+# What the edge serves (from the server or the LAN)
+echo | openssl s_client -connect 192.168.1.179:443 -servername server.ops.markcheli.com 2>/dev/null \
+  | openssl x509 -noout -issuer -enddate -ext subjectAltName
+echo | openssl s_client -connect 192.168.1.179:443 -servername status.markcheli.com 2>/dev/null \
+  | openssl x509 -noout -issuer -enddate
+
+# The Secrets exist (never print their data)
+kubectl -n edge get secret letsencrypt-ops-markcheli letsencrypt-status
+
+# The last renewal runs (as mcheli)
+tail -n 50 ~/letsencrypt/logs/renewal.log
+make k8s-logs a=edge d=nginx    # container "reloader": reloads / RELOAD REFUSED
 ```
 
-This will display the commands you need to run manually to obtain certificates.
+## Issuing a new certificate
 
-### Step 2: Obtain Wildcard Certificates
-
-**For *.markcheli.com (public services):**
-```bash
-sudo certbot certonly --manual --preferred-challenges dns \
-  --email mpcheli7@gmail.com \
-  --server https://acme-v02.api.letsencrypt.org/directory \
-  --agree-tos \
-  -d '*.markcheli.com' -d 'markcheli.com'
-```
-
-**For *.ops.markcheli.com (LAN services):**
-```bash
-sudo certbot certonly --manual --preferred-challenges dns \
-  --email mpcheli7@gmail.com \
-  --server https://acme-v02.api.letsencrypt.org/directory \
-  --agree-tos \
-  -d '*.ops.markcheli.com'
-```
-
-### Step 3: DNS Verification Process
-
-During each certbot command:
-
-1. **TXT Record Creation**: certbot will ask you to create a TXT record
-2. **DNS Management**: Go to [Squarespace Domains](https://domains.squarespace.com)
-3. **Add TXT Record**: Add the record exactly as instructed by certbot
-4. **Wait for Propagation**: Use `dig TXT _acme-challenge.markcheli.com` to verify
-5. **Continue**: Press Enter in certbot to continue verification
-
-### Step 4: Install Certificates
-
-After obtaining both certificates:
+Adding a name (another single-name certificate like `status`) is a one-off
+`certbot certonly` as `mcheli` with the same plugin and directories, then a
+copy/Secret step in `renew-letsencrypt-certs.sh` and the Secret mounted in the
+edge Deployment (PR to homelab-k8s):
 
 ```bash
-./scripts/setup_manual_wildcard_ssl.sh --install
+certbot certonly --dns-cloudflare \
+  --dns-cloudflare-credentials ~/.secrets/cloudflare.ini \
+  --config-dir ~/letsencrypt/config --work-dir ~/letsencrypt/work --logs-dir ~/letsencrypt/logs \
+  -d '<name>.markcheli.com'
 ```
 
-### Step 5: Deploy Services
+New `*.ops` hostnames need no new certificate: the wildcard covers them (add a
+DNS-only record pointing at the LAN IP with `scripts/cloudflare_dns_manager.py
+create` and the vhost with `allow 192.168.1.0/24; deny all;`).
 
-```bash
-./scripts/setup_manual_wildcard_ssl.sh --deploy
-```
+## History
 
-### Step 6: Test SSL Functionality
-
-```bash
-./scripts/setup_manual_wildcard_ssl.sh --test
-```
-
-## Certificate Management
-
-### Directory Structure
-
-```
-/home/mcheli/traefik/
-├── certs/
-│   ├── wildcard-markcheli.crt
-│   ├── wildcard-markcheli.key
-│   ├── wildcard-ops-markcheli.crt
-│   └── wildcard-ops-markcheli.key
-└── dynamic/
-    └── certificates.yml
-```
-
-### Certificate Renewal
-
-Wildcard certificates are valid for 90 days. **IMPORTANT**: Current certificates expire approximately 90 days after initial setup.
-
-**Manual Renewal Process (Required every 90 days):**
-1. **Run renewal command for first wildcard:**
-   ```bash
-   sudo certbot certonly --manual --preferred-challenges dns \
-     --email mpcheli7@gmail.com \
-     --server https://acme-v02.api.letsencrypt.org/directory \
-     --agree-tos \
-     -d '*.markcheli.com' -d 'markcheli.com'
-   ```
-
-2. **Run renewal command for second wildcard:**
-   ```bash
-   sudo certbot certonly --manual --preferred-challenges dns \
-     --email mpcheli7@gmail.com \
-     --server https://acme-v02.api.letsencrypt.org/directory \
-     --agree-tos \
-     -d '*.ops.markcheli.com'
-   ```
-
-3. **Complete DNS verification for each certificate** (as described in Step 3 above)
-
-4. **Install updated certificates:**
-   ```bash
-   ./scripts/setup_manual_wildcard_ssl.sh --install
-   ```
-
-5. **Deploy services with new certificates:**
-   ```bash
-   ./scripts/setup_manual_wildcard_ssl.sh --deploy
-   ```
-
-**Set Calendar Reminder:**
-- Create calendar reminder 30 days before expiration
-- Allow 1-2 hours for renewal process including DNS propagation
-
-## Service Mapping
-
-| Service | Domain | Type | Certificate |
-|---------|---------|------|-------------|
-| Website | www.markcheli.com | Public | *.markcheli.com |
-| Flask API | flask.markcheli.com | Public | *.markcheli.com |
-| Website Dev | www-dev.ops.markcheli.com | LAN | *.ops.markcheli.com |
-| Traefik Dashboard | traefik-local.ops.markcheli.com | LAN | *.ops.markcheli.com |
-| JupyterHub | jupyter.markcheli.com | Public | *.markcheli.com |
-| OpenSearch | opensearch-local.ops.markcheli.com | LAN | *.ops.markcheli.com |
-| Logs Dashboard | logs-local.ops.markcheli.com | LAN | *.ops.markcheli.com |
-
-## Troubleshooting
-
-### Common Issues
-
-**1. DNS Propagation Delays**
-```bash
-# Check if TXT record is visible
-dig TXT _acme-challenge.markcheli.com
-
-# Wait for propagation (usually 5-15 minutes)
-```
-
-**2. Certificate Not Found**
-```bash
-# Check if certificates were created
-sudo ls -la /etc/letsencrypt/live/
-
-# Verify certificate validity
-openssl x509 -in /etc/letsencrypt/live/markcheli.com/fullchain.pem -text -noout
-```
-
-**3. Permission Issues**
-```bash
-# Fix certificate permissions
-sudo chown $USER:$USER /home/mcheli/traefik/certs/*.crt
-sudo chown $USER:$USER /home/mcheli/traefik/certs/*.key
-sudo chmod 644 /home/mcheli/traefik/certs/*.crt
-sudo chmod 600 /home/mcheli/traefik/certs/*.key
-```
-
-**4. Traefik Not Loading Certificates**
-```bash
-# Check dynamic configuration
-docker exec traefik cat /etc/traefik/dynamic/certificates.yml
-
-# Restart Traefik
-cd infrastructure/traefik
-docker compose restart
-```
-
-### Recovery Procedures
-
-**Reset Everything:**
-```bash
-# Stop all services
-docker compose -f infrastructure/traefik/docker-compose.yml down
-docker compose -f infrastructure/personal-website/docker-compose.yml down
-
-# Clear certificate directories
-sudo rm -rf /home/mcheli/traefik/certs/*
-sudo rm -rf /home/mcheli/traefik/dynamic/*
-
-# Start over with setup script
-./scripts/setup_manual_wildcard_ssl.sh
-```
-
-## Advantages vs Automated DNS-01
-
-### Manual Approach Benefits:
-- ✅ **Works with any DNS provider** (no API required)
-- ✅ **No rate limiting failures** due to API issues
-- ✅ **Full control** over the verification process
-- ✅ **No dependency** on external API uptime
-- ✅ **Works immediately** without provider setup
-
-### Considerations:
-- ⚠️  **Manual renewal process** (every 60-90 days)
-- ⚠️  **Requires DNS access** during renewal
-- ⚠️  **More steps** during initial setup
-
-## Security Considerations
-
-1. **Certificate Storage**: Secure `/home/mcheli/traefik/certs/` directory
-2. **File Permissions**: Private keys have 600 permissions
-3. **DNS Access**: Secure access to Squarespace Domains account
-4. **Renewal Reminders**: Set up calendar reminders for renewals
-5. **LAN Access**: Maintain IP allowlist middleware for internal services
-
-## Migration Notes
-
-### From DNS-01 Automated Approach
-
-The migration automatically handles:
-- ✅ Removing DNS provider dependencies
-- ✅ Updating Traefik configuration for file-based certificates
-- ✅ Maintaining all service routing
-- ✅ Preserving security headers and middleware
-
-### Benefits Over Previous Setup:
-- No more Let's Encrypt rate limiting due to failed API calls
-- No dependency on Google Domains (now defunct)
-- Works with Squarespace Domains or any other provider
-- Simpler troubleshooting (manual verification process)
-
-This manual approach provides a reliable, provider-independent solution for wildcard SSL certificates that eliminates the rate limiting issues you were experiencing.
+An earlier version of this page described certificates issued by hand with
+`certbot --manual` TXT records at Squarespace and loaded by Traefik
+(`scripts/setup_manual_wildcard_ssl.sh`, since deleted). DNS is on Cloudflare
+now, renewal is automatic DNS-01, and since phase 8 of the k3s move
+(2026-12-07) the certificates reach nginx as the k3s edge's TLS Secrets.
