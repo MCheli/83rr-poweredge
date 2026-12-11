@@ -1,0 +1,13 @@
+# gitleaks false positives for the shared security scans (MCheli/.github README "False positives").
+# One fingerprint per line (commit:file:rule:line); a comment above each says why.
+
+# docs/POST_REBOOT_CHECKLIST.md: curl basic-auth examples whose password is an upper-case placeholder name
+# (checked 2026-12-10 with the value masked: upper-case letters and a hyphen only).
+600baafa66bba10cf5b13d487790b59585430189:docs/POST_REBOOT_CHECKLIST.md:curl-auth-user:141
+600baafa66bba10cf5b13d487790b59585430189:docs/POST_REBOOT_CHECKLIST.md:curl-auth-user:148
+600baafa66bba10cf5b13d487790b59585430189:docs/POST_REBOOT_CHECKLIST.md:curl-auth-user:197
+600baafa66bba10cf5b13d487790b59585430189:docs/POST_REBOOT_CHECKLIST.md:curl-auth-user:216
+
+# jupyter/original-docker-compose.yaml (deleted since; JupyterHub retired): a commented-out
+# example database URL for the hub's own container-internal Postgres, never a live credential.
+2a9ee9ddb2afac13023e28b2a2627b4f2ec54121:jupyter/original-docker-compose.yaml:url-credentials:47
