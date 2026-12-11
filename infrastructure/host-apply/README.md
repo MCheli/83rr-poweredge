@@ -9,7 +9,7 @@ root script. Approved by Mark on 2026-12-11.
 |---|---|
 | `apply.sh` | `/usr/local/sbin/host-apply` (the runner, plain bash) |
 | `host-apply.service` / `.timer` | `/etc/systemd/system/`, every 5 minutes (`OnCalendar=*:0/5`, `Persistent=true`) |
-| `scripts/cron-notify.sh` | `/usr/local/lib/host-apply/cron-notify.sh` (root-owned copy, the failure alert) |
+| `scripts/cron-notify.sh` | `/usr/local/lib/host-apply/cron-notify.sh` (root-owned copy, the failure alert; managed units may run through it too) |
 | `host-apply.logrotate` | `/etc/logrotate.d/host-apply` |
 | checkout | `/opt/host-apply` (root-owned clone of the public repo over HTTPS, no token) |
 | state | `/var/lib/host-apply/` (`last-applied-sha`, `manifest`, `notify/`), mode 0700 |
@@ -22,6 +22,7 @@ Only what is under `managed/` here:
 | File | Becomes | Rules |
 |---|---|---|
 | `managed/sudoers.d/<name>` | `/etc/sudoers.d/<name>`, 0440 root:root | name `[A-Za-z0-9_-]+` (sudo skips names with a dot); `visudo -cf` on the file first, `visudo -c` on the whole config after; a failing file is not installed (or the previous version is put back) |
+| `managed/bin/<name>` | `/usr/local/lib/host-apply/bin/<name>`, 0755 root:root | programs the managed units run (installed before the units); name `[A-Za-z0-9_-]+`; a root unit must never run anything from a path `mcheli` can write (such as `~/83rr-poweredge/scripts`), so its program goes here |
 | `managed/systemd/<unit>` | `/etc/systemd/system/<unit>`, 0644 root:root | then `systemctl daemon-reload`; names `host-apply.*` are refused (those come from this folder) |
 | `managed/systemd-enable.txt` | `systemctl enable --now` for each unit listed | only units from `managed/systemd/`; a line removed = `disable --now`; a changed unit already enabled gets `try-restart` |
 | `managed/packages.txt` | `apt-get install` of the missing ones | install only: removing a line never removes a package |
