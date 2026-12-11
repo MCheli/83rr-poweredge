@@ -1,0 +1,14 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Runs smart-health.service hourly (at :17) and 5 minutes after boot; a run
+# missed while the host was off happens at the next start (Persistent=true).
+[Unit]
+Description=Hourly SMART health check of the R630's disks
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* *:17:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

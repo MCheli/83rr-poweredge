@@ -1,0 +1,38 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Hourly read-only SMART check of the R630's 8 disks (smart-health.timer):
+# writes logs/textfile/smart-health.prom (Grafana rules hl-smart-*) and, through
+# the root-owned copy of cron-notify.sh, logs/textfile/cron-smart-health.prom
+# (the weekly report's cron list) plus one ntfy push per failure streak.
+# Approved by Mark on 2026-12-11. Remove: drop it from managed/ by PR.
+[Unit]
+Description=SMART health check of the R630's disks (read-only, textfile metrics)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=local-fs.target
+
+[Service]
+Type=oneshot
+# The ntfy publish token is read (grep, never sourced) from the server checkout's .env.
+Environment=CRON_NOTIFY_ENV_FILE=/home/mcheli/83rr-poweredge/.env
+Environment=CRON_NOTIFY_STATE_DIR=/var/lib/smart-health
+Environment=CRON_NOTIFY_TEXTFILE_DIR=/home/mcheli/83rr-poweredge/logs/textfile
+Environment="CRON_NOTIFY_LOG_HINT=journalctl -u smart-health"
+ExecStart=/usr/local/lib/host-apply/cron-notify.sh smart-health /usr/local/lib/host-apply/bin/smart-health --textfile-dir /home/mcheli/83rr-poweredge/logs/textfile
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+# Root for the disks' ioctls, but the rest of the system is read-only to it:
+# it may write only the textfile directory and its own state directory.
+StateDirectory=smart-health
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mcheli/83rr-poweredge/logs/textfile
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
