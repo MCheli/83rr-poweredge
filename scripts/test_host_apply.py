@@ -70,6 +70,11 @@ class HostApplyTest(unittest.TestCase):
         (self.sudoers / "claude-agent").write_text("# not ours\n")
         self.origin = self.tmp / "origin"
         shutil.copytree(SRC, self.origin / "infrastructure/host-apply")
+        # Start from an empty managed/ whatever the repo's own holds right now.
+        shutil.rmtree(self.origin / MANAGED)
+        for d in ("sudoers.d", "systemd"):
+            (self.origin / MANAGED / d).mkdir(parents=True)
+            (self.origin / MANAGED / d / ".gitkeep").touch()
         (self.origin / "scripts").mkdir()
         shutil.copy(REPO / "scripts/cron-notify.sh", self.origin / "scripts/cron-notify.sh")
         sh("git", "init", "-q", "-b", "main", str(self.origin))
