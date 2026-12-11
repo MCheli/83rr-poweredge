@@ -92,6 +92,7 @@ class HostApplyTest(unittest.TestCase):
             "HOST_APPLY_LOCK": str(self.tmp / "lock"),
             "HOST_APPLY_SUDOERS_DIR": str(self.sudoers),
             "HOST_APPLY_SYSTEMD_DIR": str(self.systemd),
+            "HOST_APPLY_BIN_DIR": str(self.root / "usr/local/lib/host-apply/bin"),
             "HOST_APPLY_ROOT": str(self.root),
         }
 
@@ -226,6 +227,47 @@ class HostApplyTest(unittest.TestCase):
         self.assertIn("disable --now demo.timer", self.calls("systemctl"))
         self.assertFalse((self.systemd / "demo.service").exists())
         self.assertFalse((self.systemd / "demo.timer").exists())
+
+    def test_bin_installed_before_units_then_removed(self):
+        bindir = self.root / "usr/local/lib/host-apply/bin"
+        self.put("bin/demo-check", "#!/bin/sh\necho ok\n")
+        self.put("systemd/demo.service", f"[Service]\nExecStart={bindir}/demo-check\n")
+        self.put("systemd-enable.txt", "demo.service\n")
+        self.commit("bin + unit")
+        r = self.run_apply()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        dest = bindir / "demo-check"
+        self.assertEqual(dest.read_text(), "#!/bin/sh\necho ok\n")
+        self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o755)
+        self.assertIn("bin demo-check", self.manifest())
+        # The program is in place before the unit that runs it is enabled.
+        self.assertLess(r.stdout.index(f"installed {dest}"), r.stdout.index("enabled and started demo.service"))
+        self.drop("bin/demo-check")
+        self.drop("systemd/demo.service")
+        self.put("systemd-enable.txt", "")
+        self.commit("gone")
+        r = self.run_apply()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(dest.exists())
+        self.assertNotIn("bin demo-check", self.manifest())
+
+    def test_bin_refuses_bad_names_and_foreign_files(self):
+        bindir = self.root / "usr/local/lib/host-apply/bin"
+        bindir.mkdir(parents=True)
+        (bindir / "foreign").write_text("# not ours\n")
+        self.put("bin/foreign", "#!/bin/sh\n")
+        self.put("bin/dot.py", "#!/bin/sh\n")
+        self.put("bin/fine", "#!/bin/sh\n")
+        self.commit("mixed bins")
+        r = self.run_apply()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("bin/foreign: ", r.stdout)
+        self.assertIn("was not installed by host-apply", r.stdout)
+        self.assertIn("bin/dot.py: name must match", r.stdout)
+        self.assertEqual((bindir / "foreign").read_text(), "# not ours\n")
+        self.assertFalse((bindir / "dot.py").exists())
+        self.assertTrue((bindir / "fine").exists())
+        self.assertIsNone(self.last_applied())
 
     def test_enable_list_only_takes_own_units(self):
         self.put("systemd-enable.txt", "ssh.service\n")

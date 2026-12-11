@@ -18,6 +18,9 @@
 #        packages.txt         apt-get install the missing ones; never removes
 #        sudoers.d/<name>     /etc/sudoers.d/<name>, 0440 root:root, visudo -cf
 #                             first, visudo -c after; a bad file is not installed
+#        bin/<name>           /usr/local/lib/host-apply/bin/<name>, 0755
+#                             root:root (programs the managed units run; a root
+#                             unit never runs anything from a user-writable path)
 #        systemd/<unit>       /etc/systemd/system/<unit>, 0644 root:root, then
 #                             daemon-reload
 #        systemd-enable.txt   units to enable --now (only units from systemd/)
@@ -49,6 +52,7 @@ LOG_FILE="${HOST_APPLY_LOG:-/var/log/host-apply.log}"
 LOCK_FILE="${HOST_APPLY_LOCK:-/run/host-apply.lock}"
 SUDOERS_DIR="${HOST_APPLY_SUDOERS_DIR:-/etc/sudoers.d}"
 SYSTEMD_DIR="${HOST_APPLY_SYSTEMD_DIR:-/etc/systemd/system}"
+BIN_DIR="${HOST_APPLY_BIN_DIR:-/usr/local/lib/host-apply/bin}"
 SELF_REL=infrastructure/host-apply
 MANAGED_REL="${SELF_REL}/managed"
 NOTIFY_REL=scripts/cron-notify.sh
@@ -151,9 +155,9 @@ SRC="${TMP}/${MANAGED_REL}"
 if git_c cat-file -e "${SHA}:${SELF_REL}" 2>/dev/null; then
     git_c archive "$SHA" -- "$SELF_REL" "$NOTIFY_REL" | tar -x -C "$TMP" || { err "git archive failed"; exit 1; }
 fi
-mkdir -p "${SRC}/sudoers.d" "${SRC}/systemd"
+mkdir -p "${SRC}/sudoers.d" "${SRC}/systemd" "${SRC}/bin"
 
-# manifest lines: "<kind> <name>", kinds: sudoers, systemd, enabled
+# manifest lines: "<kind> <name>", kinds: sudoers, bin, systemd, enabled
 in_manifest() { grep -qxF "$1 $2" "$MANIFEST" 2>/dev/null; }
 manifest_add() {
     in_manifest "$1" "$2" && return 0
@@ -274,7 +278,56 @@ if $sudoers_changed && ! $DRY_RUN; then
     fi
 fi
 
-# --- 3c. systemd units --------------------------------------------------------
+# --- 3c. bin: programs for the managed units (before the units that run them) --
+mapfile -t want_bins < <(list_dir "${SRC}/bin")
+if ((${#want_bins[@]})) && ! $DRY_RUN && [[ ! -d "$BIN_DIR" ]]; then
+    if ! { install -d -m 0755 "$BIN_DIR" && chown root:root "$BIN_DIR"; }; then
+        err "could not create ${BIN_DIR}"
+    fi
+fi
+for name in "${want_bins[@]}"; do
+    src="${SRC}/bin/${name}" dest="${BIN_DIR}/${name}"
+    if [[ ! "$name" =~ ^[A-Za-z0-9_-]+$ ]]; then
+        err "bin/${name}: name must match [A-Za-z0-9_-]+; not installed"
+        continue
+    fi
+    if [[ -e "$dest" ]] && ! in_manifest bin "$name"; then
+        err "bin/${name}: ${dest} exists and was not installed by host-apply; left alone, not installed"
+        continue
+    fi
+    if [[ -e "$dest" ]] && cmp -s "$src" "$dest" &&
+       [[ "$(stat -c '%a %U:%G' "$dest")" == "755 root:root" ]]; then
+        manifest_add bin "$name"
+        continue
+    fi
+    if $DRY_RUN; then
+        did "would install ${dest} (0755 root:root)"
+        continue
+    fi
+    if install_file "$src" "$dest" 0755; then
+        manifest_add bin "$name"
+        did "installed ${dest} (0755 root:root)"
+    else
+        err "bin/${name}: install to ${dest} failed"
+    fi
+done
+for name in $(manifest_names bin); do
+    printf '%s\n' "${want_bins[@]}" | grep -qxF "$name" && continue
+    dest="${BIN_DIR}/${name}"
+    if [[ -e "$dest" ]] && $DRY_RUN; then
+        did "would remove ${dest} (gone from the repo; host-apply had installed it)"
+    elif [[ -e "$dest" ]]; then
+        if rm -f "$dest"; then
+            did "removed ${dest} (gone from the repo; host-apply had installed it)"
+        else
+            err "could not remove ${dest}"
+            continue
+        fi
+    fi
+    manifest_del bin "$name"
+done
+
+# --- 3d. systemd units --------------------------------------------------------
 units_changed=()
 reload=false
 mapfile -t want_units < <(list_dir "${SRC}/systemd")
