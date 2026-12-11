@@ -42,7 +42,7 @@ procedure; it applies only to a rollback.
 | Variable | 1Password item |
 | --- | --- |
 | `HOUSE_TRANSCRIBER_HA_TOKEN` | Agents / `HA agent token` |
-| `HOUSE_TRANSCRIBER_PROTECT_API_KEY` | Agents / `UniFi Protect API key` (Protect → Settings → Control Plane → Integrations → Create API Key) |
+| `HOUSE_TRANSCRIBER_PROTECT_API_KEY` | Agents / `UniFi API Key`, field `key` (Protect → Settings → Control Plane → Integrations → Create API Key) |
 
 The transcriber needs no Seafile token since the 2026-11-23 cut-over (see
 [Seafile token](#seafile-token-not-used-by-the-transcriber)).
