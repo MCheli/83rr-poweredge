@@ -273,6 +273,10 @@ to the same contact point.
 | UPS on battery (`hl-ups-on-battery`) | `homelab_ups_on_battery > 0` | 1 m | warning (backstop; NUT sends the loud push itself) |
 | Alert metrics stale (`hl-alert-metrics-stale`) | `logs/textfile/homelab-alerts.prom` missing or > 10 min old | 5 m | warning |
 | node-exporter textfile parse error (`hl-textfile-error`) | `node_textfile_scrape_error > 0` | 10 m | warning |
+| Disk SMART health failed (`hl-smart-health-failed`) | a disk read by `smart-health` and not PASSED | 1 m | critical |
+| Disk SMART check blind (`hl-smart-disks-missing`) | fewer than 8 disks read, or the last run > 2 h 10 min old; no data (file gone) alerts too | 10 m | critical |
+| Disk bad-sector counters rising (`hl-smart-counters-rising`) | SMART attribute 5, 187, 197 or 198 higher than 6 h ago | 1 m | critical |
+| Disk bad-sector counters above 0 (`hl-smart-counters-nonzero`) | SMART attribute 5, 187, 197 or 198 > 0 | 10 m | warning |
 
 Query errors (Prometheus unreachable) raise a `DatasourceError` alert after the same
 pending period. No Alertmanager: Grafana's built-in one does routing and grouping.
@@ -291,6 +295,13 @@ pending period. No Alertmanager: Grafana's built-in one does routing and groupin
   `offsite-backup.sh metrics`); `offsite-restore-test.prom`:
   `homelab_offsite_restore_test_success` (1/0), `homelab_offsite_restore_test_timestamp_seconds`
   (Sunday restore tests).
+- `smart-health.timer` (root, hourly, `infrastructure/host-apply`) → `smart-health.prom`:
+  `homelab_smart_read_ok`, `homelab_smart_health_passed`, `homelab_smart_temperature_celsius`,
+  `homelab_smart_attribute_raw{id="5|187|197|198"}` (labels `device`, `type`, `model`, `serial`),
+  `homelab_smart_disks_found`, `homelab_smart_disks_expected`,
+  `homelab_smart_last_run_timestamp_seconds`; and, through `cron-notify.sh`,
+  `cron-smart-health.prom` like a cron job. smartd (`smartmontools.service`) still runs
+  and mails root, which nobody reads: this timer is the alerting path.
 - A job removed from the crontab leaves its `cron-<job>.prom` behind with its last values:
   delete that file when the line goes (the stale `cron-host-metrics.prom`, exit 127 from
   2026-12-04, was removed on 2026-12-11).

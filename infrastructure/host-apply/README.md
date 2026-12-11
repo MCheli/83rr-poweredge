@@ -29,6 +29,12 @@ Only what is under `managed/` here:
 
 Dotfiles (`.gitkeep`) are ignored.
 
+## What is managed now
+
+| Item | What it does |
+|---|---|
+| `smart-health.timer` / `.service` + `bin/smart-health` | Hourly (at :17 and 5 min after boot, `Persistent=true`) read-only SMART check of the R630's 8 disks: the 6 Crucial BX500 (`-d sat`, by-id paths) and the 2 OSSDs behind the H330 virtual disk (`-d megaraid,0/1`). Runs as root through the root copy of `cron-notify.sh`, sandboxed (`ProtectSystem=strict`, `ProtectHome=read-only`; it can write only `logs/textfile/` and `/var/lib/smart-health`). Writes `logs/textfile/smart-health.prom` (`homelab_smart_*`, Grafana rules `hl-smart-*`) and `cron-smart-health.prom` (the weekly report's cron list); exits 1, so `systemctl --failed` shows it and one ntfy push goes out, when a disk fails, can't be read or fewer than 8 are read. Approved by Mark on 2026-12-11. `journalctl -u smart-health`; `sudo systemctl start smart-health.service` runs it now. |
+
 ## Safety checks, in order
 
 1. **Nothing new, nothing done.** If `origin/main` is the SHA last applied successfully, the run logs "no changes" and stops before any other step.

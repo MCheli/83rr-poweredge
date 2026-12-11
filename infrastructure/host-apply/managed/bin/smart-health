@@ -1,0 +1,173 @@
+#!/usr/bin/python3 -I
+"""smart-health: hourly read-only SMART check of the R630's 8 disks.
+
+Installed by host-apply as /usr/local/lib/host-apply/bin/smart-health and run as
+root by smart-health.service (timer: hourly), through the root-owned copy of
+cron-notify.sh, which writes logs/textfile/cron-smart-health.prom (the weekly
+report lists it with the cron jobs) and pushes one ntfy alert per failure streak.
+
+    smart-health [--textfile-dir DIR] [--expect N] [--device PATH:TYPE ...]
+
+Reads each disk with `smartctl --json=c -i -H -A -d TYPE PATH` (information,
+health and attributes only: nothing is written to a disk, no self-test starts)
+and writes DIR/smart-health.prom atomically (temp file in DIR, then rename):
+
+    homelab_smart_read_ok{device,type,model,serial}            1 read, 0 not
+    homelab_smart_health_passed{device,type,model,serial}      1 PASSED, 0 not
+    homelab_smart_temperature_celsius{device,type,model,serial}
+    homelab_smart_attribute_raw{device,type,model,serial,id}   ids 5, 187, 197, 198
+                                                               (when the disk has them)
+    homelab_smart_disks_found / homelab_smart_disks_expected
+    homelab_smart_last_run_timestamp_seconds
+
+Grafana alerts on them (MCheli/homelab-k8s apps/grafana/alerting/rules.yaml,
+hl-smart-*). Exit 0 when every disk is read and PASSED and N disks were read;
+1 otherwise (also when the metrics can't be written); 2 usage.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+# Stable names. sda-sdf: 6 Crucial BX500 passed through by the PERC H330.
+# The 2 OSSDs behind the H330's RAID 1 virtual disk (sdg, the boot disk) are
+# read through the controller: -d megaraid,0 / megaraid,1 on that disk's by-id
+# path. megaraid,2-7 are the 6 Crucials again: not listed, so not counted twice.
+H330_VD = "/dev/disk/by-id/wwn-0x61866da05ca36e003032794308da97bf"
+DEFAULT_DEVICES = [
+    ("/dev/disk/by-id/wwn-0x500a0751e9c81819", "sat"),
+    ("/dev/disk/by-id/wwn-0x500a0751e9c74e0e", "sat"),
+    ("/dev/disk/by-id/wwn-0x500a0751e9cc551c", "sat"),
+    ("/dev/disk/by-id/wwn-0x500a0751e9cc551d", "sat"),
+    ("/dev/disk/by-id/wwn-0x500a0751e9c81854", "sat"),
+    ("/dev/disk/by-id/wwn-0x500a0751e9cc5527", "sat"),
+    (H330_VD, "megaraid,0"),
+    (H330_VD, "megaraid,1"),
+]
+COUNTER_IDS = (5, 187, 197, 198)  # reallocated, reported uncorrectable, pending, offline uncorrectable
+TEXTFILE_DIR = "/home/mcheli/83rr-poweredge/logs/textfile"
+SMARTCTL = "/usr/sbin/smartctl"
+# smartctl exit status bits (man smartctl, EXIT STATUS)
+READ_FAILED_BITS = 0b0000_0111  # 0 command line, 1 open/identify, 2 a SMART command failed
+FAILING_BITS = 0b0001_1000      # 3 "DISK FAILING", 4 prefail attribute <= threshold
+
+
+def read_disk(smartctl, path, dtype):
+    """Return a dict with the labels and values of one disk."""
+    disk = {"device": os.path.basename(path), "type": dtype, "model": "", "serial": "",
+            "read_ok": 0, "passed": 0, "temp": None, "attrs": {}, "why": ""}
+    try:
+        p = subprocess.run([smartctl, "--json=c", "-i", "-H", "-A", "-d", dtype, path],
+                           capture_output=True, text=True, timeout=120, check=False)
+        data = json.loads(p.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        disk["why"] = f"smartctl did not answer: {e}"
+        return disk
+    status = data.get("smartctl", {}).get("exit_status", p.returncode)
+    disk["model"] = str(data.get("model_name", ""))
+    disk["serial"] = str(data.get("serial_number", ""))
+    passed = data.get("smart_status", {}).get("passed")
+    if status & READ_FAILED_BITS or passed is None or not disk["serial"]:
+        msgs = "; ".join(m.get("string", "") for m in data.get("smartctl", {}).get("messages", []))
+        disk["why"] = f"not read (smartctl exit {status}){': ' + msgs if msgs else ''}"
+    else:
+        disk["read_ok"] = 1
+    disk["passed"] = int(passed is True and not status & FAILING_BITS)
+    if disk["read_ok"] and not disk["passed"]:
+        disk["why"] = f"SMART health not PASSED (smartctl exit {status})"
+    temp = data.get("temperature", {}).get("current")
+    if isinstance(temp, (int, float)):
+        disk["temp"] = temp
+    for a in data.get("ata_smart_attributes", {}).get("table", []):
+        if a.get("id") in COUNTER_IDS and isinstance(a.get("raw", {}).get("value"), int):
+            disk["attrs"][a["id"]] = a["raw"]["value"]
+    return disk
+
+
+def esc(v):
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def render(disks, expect, now):
+    out = []
+
+    def metric(name, help_, rows):
+        out.append(f"# HELP {name} {help_}")
+        out.append(f"# TYPE {name} gauge")
+        for labels, value in rows:
+            lab = ",".join(f'{k}="{esc(v)}"' for k, v in labels.items())
+            out.append(f"{name}{{{lab}}} {value}" if lab else f"{name} {value}")
+
+    def lab(d, **extra):
+        return {"device": d["device"], "type": d["type"], "model": d["model"], "serial": d["serial"], **extra}
+
+    metric("homelab_smart_read_ok", "1 if smartctl read the disk's SMART data.",
+           [(lab(d), d["read_ok"]) for d in disks])
+    metric("homelab_smart_health_passed", "1 if the disk's SMART overall health is PASSED.",
+           [(lab(d), d["passed"]) for d in disks])
+    metric("homelab_smart_temperature_celsius", "Disk temperature from SMART.",
+           [(lab(d), d["temp"]) for d in disks if d["temp"] is not None])
+    metric("homelab_smart_attribute_raw",
+           "Raw value of SMART attributes 5, 187, 197, 198 (reallocated, uncorrectable, pending, offline uncorrectable).",
+           [(lab(d, id=i), v) for d in disks for i, v in sorted(d["attrs"].items())])
+    metric("homelab_smart_disks_found", "Disks whose SMART data was read.",
+           [({}, sum(d["read_ok"] for d in disks))])
+    metric("homelab_smart_disks_expected", "Disks the check expects to read.", [({}, expect)])
+    metric("homelab_smart_last_run_timestamp_seconds", "When smart-health last finished.", [({}, now)])
+    return "\n".join(out) + "\n"
+
+
+def write_atomic(directory, name, text):
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(directory, name))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def parse_device(s):
+    path, sep, dtype = s.rpartition(":")
+    if not sep or not path or not dtype:
+        raise argparse.ArgumentTypeError(f"expected PATH:TYPE, got {s!r}")
+    return path, dtype
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Read-only SMART check; writes node-exporter textfile metrics.")
+    ap.add_argument("--textfile-dir", default=TEXTFILE_DIR)
+    ap.add_argument("--expect", type=int, default=8, help="disks that must be read (default 8)")
+    ap.add_argument("--device", action="append", type=parse_device, metavar="PATH:TYPE",
+                    help="disk to read (repeatable); default: the R630's 8 disks")
+    ap.add_argument("--smartctl", default=SMARTCTL)
+    args = ap.parse_args(argv)
+
+    disks = [read_disk(args.smartctl, p, t) for p, t in (args.device or DEFAULT_DEVICES)]
+    found = sum(d["read_ok"] for d in disks)
+    problems = [f"{d['device']} ({d['type']}): {d['why']}" for d in disks if d["why"]]
+    if found < args.expect:
+        problems.append(f"{found} of {args.expect} disks read")
+    for d in disks:
+        counters = " ".join(f"{i}={v}" for i, v in sorted(d["attrs"].items()))
+        print(f"{d['device']} {d['type']} {d['model'] or '?'} {d['serial'] or '?'}: "
+              f"read_ok={d['read_ok']} passed={d['passed']} temp={d['temp']} {counters}")
+    try:
+        write_atomic(args.textfile_dir, "smart-health.prom", render(disks, args.expect, int(time.time())))
+    except OSError as e:
+        problems.append(f"could not write {args.textfile_dir}/smart-health.prom: {e}")
+    for p in problems:
+        print(f"PROBLEM: {p}", file=sys.stderr)
+    print(f"smart-health: {found}/{args.expect} disks read, "
+          f"{sum(d['passed'] for d in disks)} PASSED, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
