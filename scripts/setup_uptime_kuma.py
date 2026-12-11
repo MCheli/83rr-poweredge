@@ -47,6 +47,16 @@ PUBLIC_MONITORS = [
     ("Tasks", "https://tasks.markcheli.com"),
     # Public demo (made-up vault, reseeded nightly by cron); added 2026-12-08.
     ("Knowledge demo", "https://knowledge-demo.markcheli.com/api/health"),
+    # claude.ai connectors: only their MCP/OAuth paths are public ("/" answers
+    # 404 on purpose), so probe the unauthenticated OAuth metadata.
+    ("iMessage connector", "https://imessage.markcheli.com/.well-known/oauth-authorization-server"),
+    ("83rr control connector", "https://control.markcheli.com/.well-known/oauth-authorization-server"),
+    ("Session dispatch connector", "https://dispatch.markcheli.com/.well-known/oauth-authorization-server"),
+    ("MCP directory", "https://mcp.markcheli.com/"),
+    ("Server architecture page", "https://server.markcheli.com/"),
+    # The alert path to the phone (a down ntfy can't page about itself; Kuma's
+    # status page still shows it).
+    ("ntfy", "https://ntfy.markcheli.com/v1/health"),
 ]
 
 # External SaaS dependencies — failing one of these means our alerts may not
