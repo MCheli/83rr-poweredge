@@ -1,0 +1,11 @@
+# Changes under these paths need Mark's approval before they merge
+# (repository ruleset "Mark approves sensitive paths"). Agents open PRs from
+# their own GitHub account and can't approve them; everything else merges
+# under the normal PR policy.
+#
+# host/                    root-level host config, applied by the host reconciler
+# infrastructure/sudoers/  sudo rules
+# .github/                 CI and this file
+/host/                    @MCheli
+/infrastructure/sudoers/  @MCheli
+/.github/                 @MCheli
