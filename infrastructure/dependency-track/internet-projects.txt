@@ -1,7 +1,12 @@
-# Dependency-Track projects (= container names) reachable from the internet:
-# a public vhost on the edge (MCheli/homelab-k8s apps/edge/conf.d/production.conf)
-# or a port forwarded on the router (minecraft 25565, asa 7777/udp).
+# Dependency-Track projects (= the names scripts/sbom-scan.sh gives the running
+# containers) reachable from the internet: a public vhost on the edge
+# (MCheli/homelab-k8s apps/edge/conf.d/: production.conf, server-site.conf,
+# public-mcp-connectors.conf) or a port forwarded on the router (minecraft
+# 25565, asa 7777/udp, tallied-db 5432).
 # Read by scripts/sbom-scan.sh (the nightly exploitable-findings alert) and
 # scripts/deptrack-setup.sh (the DT policy; re-run `apply` after a change).
-nginx personal-website flask-api cookbook plex tallied tallied-demo
-tasks tasks-demo uptime-kuma ntfy seafile seafile-notification minecraft asa
+nginx personal-website flask-api cookbook cookbook-demo plex
+tallied tallied-demo tallied-db tasks tasks-demo
+knowledge knowledge-demo uptime-kuma ntfy seafile seafile-notification
+mcp-directory-nginx server-site control-page imessage-mcp session-dispatch
+minecraft asa
