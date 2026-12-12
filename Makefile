@@ -179,7 +179,7 @@ grafana-reload:
 UV := $(shell command -v uv 2>/dev/null)
 REQ_HEADER := \# generated from uv.lock by `make lock`; edit pyproject.toml instead
 UV_EXPORT := uv export --frozen --no-dev --no-hashes --no-emit-project --no-header
-UNIT_TESTS := scripts/test_ha_*.py scripts/test_deptrack_*.py scripts/test_host_apply.py scripts/test_smart_health.py scripts/ai-context/test_*.py
+UNIT_TESTS := scripts/test_ha_*.py scripts/test_deptrack_*.py scripts/test_host_apply.py scripts/test_smart_health.py scripts/ai-context/test_*.py scripts/test_crontab.py
 export UV_PROJECT_ENVIRONMENT := venv
 
 setup:
