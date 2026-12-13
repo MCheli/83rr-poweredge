@@ -3,9 +3,11 @@
 # their own GitHub account and can't approve them; everything else merges
 # under the normal PR policy.
 #
-# host/                    root-level host config, applied by the host reconciler
-# infrastructure/sudoers/  sudo rules
+# infrastructure/host-apply/ root-level host config; the server applies main as root
+# infrastructure/sudoers/     sudo rules
+# scripts/cron-notify.sh      host-apply installs a root-owned copy
 # .github/                 CI and this file
-/host/                    @MCheli
+/infrastructure/host-apply/ @MCheli
 /infrastructure/sudoers/  @MCheli
+/scripts/cron-notify.sh    @MCheli
 /.github/                 @MCheli
