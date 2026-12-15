@@ -23,6 +23,7 @@
 
 BACKUP_RETRY_DELAY="${BACKUP_RETRY_DELAY:-30}"
 NAS_MOUNT="${NAS_MOUNT:-/mnt/nas}"
+# shellcheck disable=SC2034  # read by the caller (backup.sh)
 MIRROR_RC=0
 
 # 0 when the NAS is mounted (after one mount attempt if it wasn't).
@@ -49,6 +50,7 @@ mirror_rsync() {
             error "NAS still not mounted: no retry for ${label}"
         fi
     fi
+    # shellcheck disable=SC2034  # read by the caller (backup.sh)
     MIRROR_RC=$rc
     [[ $rc -eq 0 || $rc -eq 24 ]]
 }
