@@ -1,0 +1,25 @@
+{
+  "policy": {
+    "description": "Host log files (Fluent Bit tag host.*, index logs-host-*): hot 7d, then read-only, delete after 90d, same as logs-homelab-*.",
+    "default_state": "hot",
+    "schema_version": 1,
+    "states": [
+      {
+        "name": "hot",
+        "actions": [{ "replica_count": { "number_of_replicas": 0 } }],
+        "transitions": [{ "state_name": "warm", "conditions": { "min_index_age": "7d" } }]
+      },
+      {
+        "name": "warm",
+        "actions": [{ "read_only": {} }, { "force_merge": { "max_num_segments": 1 } }],
+        "transitions": [{ "state_name": "delete", "conditions": { "min_index_age": "90d" } }]
+      },
+      {
+        "name": "delete",
+        "actions": [{ "delete": {} }],
+        "transitions": []
+      }
+    ],
+    "ism_template": [{ "index_patterns": ["logs-host-*"], "priority": 100 }]
+  }
+}
