@@ -44,4 +44,4 @@ jobs:
           persist-credentials: false
       # shellcheck ships with the ubuntu-latest image. Only the root runner and
       # what it runs; the older scripts are not shellcheck-clean yet.
-      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh
+      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh
