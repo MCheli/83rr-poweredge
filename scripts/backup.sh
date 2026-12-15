@@ -101,6 +101,11 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+# Per-step record (steps_init, step_begin, step_end): scripts/lib/backup-steps.sh
+# shellcheck source=lib/backup-steps.sh
+source "$(dirname "$(readlink -f "$0")")/lib/backup-steps.sh"
+# Without steps_init (--dry-run) the step markers record nothing.
+
 # Logging
 mkdir -p "${LOG_DIR}"
 log() {
@@ -856,16 +861,23 @@ main() {
     log "=========================================="
     echo ""
 
+    # Per-step record readable without access to /home/mcheli (Tasks #457):
+    # /data/backup-status/backup-steps.log and one OpenSearch "backup-run" doc
+    # per run (scripts/lib/backup-steps.sh). Not for --dry-run.
+    if [[ "$DRY_RUN" == false ]]; then
+        steps_init "${ONLY:-nightly}"
+    fi
+
     # Pre-flight checks
-    check_nas_mount
-    setup_backup_dirs
+    step_begin "NAS mount";         check_nas_mount;   step_end
+    step_begin "Backup directories"; setup_backup_dirs; step_end
 
     # By-hand run of the AI Context part only: no snapshot, cleanup or
     # heartbeat (the nightly run does those).
     if [[ "$ONLY" == "ai-context" ]]; then
-        backup_ai_context
+        step_begin "AI Context"; backup_ai_context; step_end
         K3S_VOLUMES=("knowledge/knowledge-data")
-        backup_k3s_volumes
+        step_begin "k3s volumes"; backup_k3s_volumes; step_end
         if [[ ${BACKUP_FAILURES} -gt 0 ]]; then
             error "AI Context backup FAILED (${BACKUP_FAILURES}):${FAILED_ITEMS}"
             exit 1
@@ -875,40 +887,40 @@ main() {
     fi
 
     # Database backups (do these first while services are running)
-    backup_seafile_db        || record_failure "Seafile DB dump"
-    backup_tallied_db        || record_failure "Tallied DB dump"
-    backup_tallied_globals   || record_failure "Tallied Postgres roles dump"
-    backup_tasks_db          || record_failure "Tasks DB dump"
-    backup_cookbook_db       || record_failure "Cookbook DB dump"
-    backup_energy_monitor_db || record_failure "Energy Monitor DB dump"
-    backup_deptrack_db       || record_failure "Dependency-Track DB dump"
+    step_begin "Seafile DB dump";            backup_seafile_db        || record_failure "Seafile DB dump";             step_end
+    step_begin "Tallied DB dump";            backup_tallied_db        || record_failure "Tallied DB dump";             step_end
+    step_begin "Tallied Postgres roles dump"; backup_tallied_globals  || record_failure "Tallied Postgres roles dump"; step_end
+    step_begin "Tasks DB dump";              backup_tasks_db          || record_failure "Tasks DB dump";               step_end
+    step_begin "Cookbook DB dump";           backup_cookbook_db       || record_failure "Cookbook DB dump";            step_end
+    step_begin "Energy Monitor DB dump";     backup_energy_monitor_db || record_failure "Energy Monitor DB dump";      step_end
+    step_begin "Dependency-Track DB dump";   backup_deptrack_db       || record_failure "Dependency-Track DB dump";    step_end
 
     # File backups
-    backup_configs       || record_failure "Configuration files"
-    backup_seafile_data  || record_failure "Seafile data"
-    backup_ai_context
-    backup_k3s_pg_dumps
-    backup_k3s_volumes
-    backup_docker_volumes
+    step_begin "Configuration files"; backup_configs      || record_failure "Configuration files"; step_end
+    step_begin "Seafile data";        backup_seafile_data || record_failure "Seafile data";        step_end
+    step_begin "AI Context";          backup_ai_context;     step_end
+    step_begin "k3s Postgres dumps";  backup_k3s_pg_dumps;   step_end
+    step_begin "k3s volumes";         backup_k3s_volumes;    step_end
+    step_begin "Docker volumes";      backup_docker_volumes; step_end
 
     # Create daily snapshot
-    create_snapshot "daily"
+    step_begin "Daily snapshot"; create_snapshot "daily"; step_end
 
     # Create weekly snapshot on Sundays
     if [[ $(date +%u) -eq 7 ]]; then
-        create_snapshot "weekly"
+        step_begin "Weekly snapshot"; create_snapshot "weekly"; step_end
     fi
 
     # Create monthly snapshot on 1st of month
     if [[ $(date +%d) -eq 01 ]]; then
-        create_snapshot "monthly"
+        step_begin "Monthly snapshot"; create_snapshot "monthly"; step_end
     fi
 
     # Cleanup old backups
-    cleanup_old_backups
+    step_begin "Cleanup"; cleanup_old_backups; step_end
 
     # Report
-    report_backup_size
+    step_begin "Size report"; report_backup_size; step_end
 
     # Fail loudly: if anything failed, do NOT emit the success heartbeat —
     # its absence is what trips the OpenSearch alert.
