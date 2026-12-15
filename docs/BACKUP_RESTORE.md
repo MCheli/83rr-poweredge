@@ -235,6 +235,24 @@ curl -s 'http://192.168.1.179:30162/logs-homelab-*/_search' -H 'Content-Type: ap
   -d '{"size":3,"sort":[{"@timestamp":"desc"}],"query":{"term":{"container_name":"backup-run"}}}'
 ```
 
+### A NAS hiccup during a mirror (one retry)
+
+Every rsync mirror (k3s volumes, Docker volumes, AI Context) goes through
+`mirror_rsync` (`scripts/lib/backup-mirror.sh`): exit 0, or 24 (source files
+vanished mid-copy), counts as success. Any other exit is retried once after 30
+seconds (`BACKUP_RETRY_DELAY`). Before the retry the NAS mount is checked, and
+remounted with `sudo mount /mnt/nas` if it dropped. If the NAS still isn't
+mounted, there is no retry, so nothing is written to the local disk under
+`/mnt/nas`. A retry is logged as `Retrying <item> in 30s (rsync exit N)...` in
+`logs/backup.log`. Only a second failure counts as a failure and suppresses the
+heartbeat.
+
+Why: on 2026-12-15 the NAS's SMB link stalled for about a minute at 02:26 UTC
+(kernel: `CIFS: VFS: \\MarksNAS sends on sock ... stuck for 15 seconds`). rsync
+then failed on ARK's `.pak` file with `Host is down (112)` and exit 11. The k3s
+volume mirrors had no retry then, so one blip failed the whole night. Every
+later step worked, because the soft CIFS mount reconnects by itself.
+
 ---
 
 ## Recovery from full device failure

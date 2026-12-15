@@ -104,6 +104,10 @@ done
 # Per-step record (steps_init, step_begin, step_end): scripts/lib/backup-steps.sh
 # shellcheck source=lib/backup-steps.sh
 source "$(dirname "$(readlink -f "$0")")/lib/backup-steps.sh"
+# One rsync mirror with a single retry after a NAS hiccup (mirror_rsync):
+# scripts/lib/backup-mirror.sh
+# shellcheck source=lib/backup-mirror.sh
+source "$(dirname "$(readlink -f "$0")")/lib/backup-mirror.sh"
 # Without steps_init (--dry-run) the step markers record nothing.
 
 # Logging
@@ -403,7 +407,7 @@ K3S_VOLUMES=(
 )
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."
-    local dest_root="${BACKUP_ROOT}/latest/k3s-volumes" item ns pvc pv path rc
+    local dest_root="${BACKUP_ROOT}/latest/k3s-volumes" item ns pvc pv path
     for item in "${K3S_VOLUMES[@]}"; do
         ns="${item%%/*}"; pvc="${item#*/}"
         pv=$("${KUBECTL[@]}" -n "$ns" get pvc "$pvc" -o jsonpath='{.spec.volumeName}' 2>/dev/null) || pv=""
@@ -423,14 +427,15 @@ backup_k3s_volumes() {
         # steamapps/compatdata: ARK's Proton prefix (asa-data), never with -L
         # (its dosdevices/z: -> / recursed the whole host, incident 2026-05-17;
         # see backup_docker_volumes).
-        rc=0
-        safe_rsync sudo rsync -aL --delete --safe-links --exclude 'steamapps/compatdata' \
+        # mirror_rsync: exit 0/24 ok, anything else retried once (NAS checked
+        # first); the 2026-12-15 failure was one SMB drop during ARK's .pak.
+        if mirror_rsync "k3s volume ${ns}/${pvc}" \
+            sudo rsync -aL --delete --safe-links --exclude 'steamapps/compatdata' \
             --bwlimit="${K3S_VOLUME_BWLIMIT}" \
-            "${path}/" "${dest_root}/${ns}_${pvc}/" 2>&1 || rc=$?
-        if [[ $rc -ne 0 && $rc -ne 24 ]]; then
-            record_failure "k3s volume ${ns}/${pvc} (rsync exit ${rc})"
-        else
+            "${path}/" "${dest_root}/${ns}_${pvc}/"; then
             log "  ${ns}/${pvc}: mirrored"
+        else
+            record_failure "k3s volume ${ns}/${pvc} (rsync exit ${MIRROR_RC})"
         fi
     done
     success "k3s volumes backed up: ${dest_root}"
@@ -504,17 +509,10 @@ backup_docker_volumes() {
             local rsync_opts=(-aL --delete --safe-links
                 --exclude 'steamapps/compatdata')
             # rsync exit 24 = source files vanished mid-copy (benign on live
-            # volumes/DBs). Treat 0 and 24 as success; anything else fails.
-            local rc=0
-            safe_rsync sudo rsync "${rsync_opts[@]}" "${vol_path}/" "${dest}/" 2>&1 || rc=$?
-            if [[ $rc -ne 0 && $rc -ne 24 ]]; then
-                log "  Retrying ${vol} (rsync exit ${rc})..."
-                sleep 5
-                rc=0
-                safe_rsync sudo rsync "${rsync_opts[@]}" "${vol_path}/" "${dest}/" 2>&1 || rc=$?
-            fi
-            if [[ $rc -ne 0 && $rc -ne 24 ]]; then
-                record_failure "Docker volume: ${vol} (rsync exit ${rc})"
+            # volumes/DBs). mirror_rsync treats 0 and 24 as success and retries
+            # anything else once (lib/backup-mirror.sh).
+            if ! mirror_rsync "${vol}" sudo rsync "${rsync_opts[@]}" "${vol_path}/" "${dest}/"; then
+                record_failure "Docker volume: ${vol} (rsync exit ${MIRROR_RC})"
                 continue
             fi
         else
@@ -625,24 +623,16 @@ backup_ai_context() {
 
     mkdir -p "${dest}" "${db_dir}"
 
-    # Same 0/24 handling and single retry as backup_docker_volumes (the
-    # vaults are live: git auto-commit, Obsidian Sync, house-transcriber).
+    # mirror_rsync: 0/24 ok, a single retry otherwise (the vaults are live:
+    # git auto-commit, house-transcriber).
     local rsync_opts=(-aL --delete --safe-links
         --exclude '/state/basic-memory/config/memory.db'
         --exclude '/state/basic-memory/config/memory.db-wal'
         --exclude '/state/basic-memory/config/memory.db-shm'
         --exclude '/state/basic-memory/config/fastembed_cache/'
         --exclude "/state/basic-memory/${BM_TMP_REL}/")
-    local rc=0
-    safe_rsync rsync "${rsync_opts[@]}" "${AI_CONTEXT_DIR}/" "${dest}/" 2>&1 || rc=$?
-    if [[ $rc -ne 0 && $rc -ne 24 ]]; then
-        log "  Retrying AI Context mirror (rsync exit ${rc})..."
-        sleep 5
-        rc=0
-        safe_rsync rsync "${rsync_opts[@]}" "${AI_CONTEXT_DIR}/" "${dest}/" 2>&1 || rc=$?
-    fi
-    if [[ $rc -ne 0 && $rc -ne 24 ]]; then
-        record_failure "AI Context mirror (rsync exit ${rc})"
+    if ! mirror_rsync "AI Context mirror" rsync "${rsync_opts[@]}" "${AI_CONTEXT_DIR}/" "${dest}/"; then
+        record_failure "AI Context mirror (rsync exit ${MIRROR_RC})"
     else
         success "AI Context mirrored: ${dest}"
     fi
