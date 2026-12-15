@@ -207,6 +207,34 @@ To check by hand:
 grep "Backup completed successfully" ~/83rr-poweredge/logs/backup.log | tail -7
 ```
 
+### Which step failed (readable without access to `/home/mcheli`)
+
+`logs/backup.log` lives in Mark's home directory, which other accounts (such as
+`claude-agent`) can't read. Since 2026-12-15 (Tasks #457) every run (not
+`--dry-run`) also records its steps in two places anyone on the host can read
+(`scripts/lib/backup-steps.sh`):
+
+- **`/data/backup-status/backup-steps.log`** (directory 0755, file 0644, owned
+  by mcheli; last 5000 lines): a `START` line, one line per step
+  (`result=ok|failed|aborted`, seconds, and for a failure the script's own
+  message, e.g. `k3s volume asa/asa-data (rsync exit 23)`), then an `END` line
+  with the exit code and `failed_steps`. `aborted` means the script stopped
+  inside that step (`set -e` or the NAS check); the full output is still only
+  in `logs/backup.log`.
+- **OpenSearch**: one doc per run, `container_name: backup-run`,
+  `event_type: backup_run`, with `result`, `exit_code`, `failed_steps` and
+  `errors` (level `WARNING` when it failed; no new alert hangs on it).
+
+Only the script's own failure messages are recorded, never a command's output,
+so no password or token can end up there.
+
+```bash
+tail -n 30 /data/backup-status/backup-steps.log
+grep 'step=END' /data/backup-status/backup-steps.log | tail -7
+curl -s 'http://192.168.1.179:30162/logs-homelab-*/_search' -H 'Content-Type: application/json' \
+  -d '{"size":3,"sort":[{"@timestamp":"desc"}],"query":{"term":{"container_name":"backup-run"}}}'
+```
+
 ---
 
 ## Recovery from full device failure
