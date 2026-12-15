@@ -97,6 +97,27 @@ disk/memory/CPU/load (`metric`) every 5 min for the OpenSearch monitor
 `hl-disk-95` alert on the same disks (`scripts/archive/`,
 `infrastructure/opensearch/config/alerting/retired/`).
 
+**Host log files** (since 2026-12-15): the logs that cron jobs and host scripts
+write to files (`~mcheli/83rr-poweredge/logs/*.log` such as `backup.log` and
+`offsite-backup.log`, `/data/backup-status/*.log`, `/data/ai-context/logs/*.log`,
+`~mcheli/letsencrypt/logs/*.log` and `/var/log/host-apply.log`) are shipped by
+Fluent Bit (MCheli/homelab-k8s `apps/fluent-bit`, tag `host.*`) into their own
+daily indices, `logs-host-*`, not `logs-homelab-*`. So they never reach the
+`logs-homelab-*` monitors (an old ERROR line read from the start of a file can't
+page `error-rate-5m`; failed cron jobs already alert through `cron-notify.sh`) and
+don't change the control page's error counts. Each line has `log`, `log_file` (the
+host path), `container_name` (`host-<file name without .log>`, e.g. `host-backup`),
+`source: host`, `offset` (byte offset in the file, for ordering) and `level` when
+the line has a level word. `@timestamp` is when Fluent Bit read the line: live
+lines within seconds of being written; lines already in a file when shipping
+started were read from the start of the file and carry that read time. Agents read
+them through the control connector (`control_logs_search`, `control_logs_tail`),
+no sudo needed. Mappings and retention (90 days, as for the other logs):
+`index_template_logs_host.json` and `ism_policy_logs_host.json`, applied with
+`infrastructure/opensearch/config/apply-host-logs.sh` (any account on the server;
+`--check` shows what's live). Apply them before Fluent Bit first writes a
+`logs-host-*` index.
+
 Applying template, pipeline and Fluent Bit changes in the right order:
 `infrastructure/opensearch/config/alerting/README.md`, "Rollout order".
 
