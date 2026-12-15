@@ -20,9 +20,11 @@
 # the analysed findings of "running" are snapshotted before each re-upload and
 # replayed afterwards. Every analysis copy (replay, clone, migration) matches
 # the same purl first, then the same purl at another version: a suppressed
-# NOT_AFFECTED/FALSE_POSITIVE is carried to the one newer-or-equal build
-# (comment "re-verify"); anything else (a downgrade, several candidates, other
-# states) is logged as "needs review" and pushed to ntfy.
+# NOT_AFFECTED/FALSE_POSITIVE is carried to every newer-or-equal build of
+# that package that has no analysis yet (comment "re-verify"), also when the
+# image holds several versions of it, as long as all the old analyses of that
+# package and vulnerability agree; anything else (a downgrade, analyses that
+# disagree, other states) is logged as "needs review" and pushed to ntfy.
 #
 # Migration from the old model (one version "<tag>@<digest>" per image), ONLY
 # with --migrate-stable: for a container with no "running" version yet, its
@@ -487,20 +489,25 @@ image_info() {
 # suppression) of version SRC (or of a snapshot file) onto DST, where DST has
 # none yet. Two passes:
 #   1. the same finding: component purl + vulnerability source/ID;
-#   2. for an analysis with no such finding, the same purl WITHOUT its
+#   2. for the analyses with no such finding, the same purl WITHOUT its
 #      version (same qualifiers) + source/ID: a package that moved to another
-#      build. Copied only if there is exactly one candidate, it has no
-#      analysis, the old analysis is a suppressed NOT_AFFECTED/FALSE_POSITIVE,
-#      and the new version is >= the old (dpkg rules for pkg:deb, apk rules
-#      for pkg:apk, semver/PEP 440 otherwise); the copy says "re-verify".
-#      Anything else is a "needs review" line in REVIEW_FILE.
+#      build. Grouped per package + vulnerability, since an image may vendor
+#      several versions of one module (grafana: three of prometheus). Copied
+#      only if every old analysis in the group is a suppressed NOT_AFFECTED/
+#      FALSE_POSITIVE with the same state; then each candidate without an
+#      analysis gets the analysis of the nearest old version <= its own
+#      (dpkg rules for pkg:deb, apk rules for pkg:apk, semver/PEP 440
+#      otherwise); the copy says "re-verify". Candidates already analysed
+#      (e.g. by pass 1) are left alone. Anything else (a downgrade, versions
+#      not comparable, analyses that disagree or aren't carried) is a "needs
+#      review" line in REVIEW_FILE.
 # Never overwrites an analysis DST already has, so it is safe to repeat.
 # Without DST (dry run) it only counts. Prints "<analysed on src> <copied>
 # <already present> <component gone> <failed> <carried across version
 # change> <needs review>".
 analyses() {
     python3 - "$DT_URL" "${WORK}/triage-hdr" "$@" <<'EOF'
-import json, re, sys, urllib.parse, urllib.request
+import functools, json, re, sys, urllib.parse, urllib.request
 url, hdr, mode = sys.argv[1:4]
 key = open(hdr).read().split(":", 1)[1].strip()
 CARRY_STATES = ("NOT_AFFECTED", "FALSE_POSITIVE")   # carried across a version change (suppressed only)
@@ -691,6 +698,7 @@ def put(n, body, comment, what):
 copied = present = gone = failed = carried = 0
 review = []
 carried_log = []   # audit trail: every finding pass 2 suppressed on its own
+moved = {}         # pass 2: loose key -> [(old finding, purl type, old version)]
 for k, f in old.items():
     if k in new:   # pass 1: the same finding
         targets = [n for n in new[k] if free(n)]
@@ -702,35 +710,50 @@ for k, f in old.items():
             else:
                 failed += 1
         continue
-    lk, typ, old_ver = loose(f)   # pass 2: the same package at another version
+    lk, typ, old_ver = loose(f)
+    moved.setdefault(lk, []).append((f, typ, old_ver))
+
+for lk, olds in moved.items():   # pass 2: the same package at other versions
     cands = loose_new.get(lk, [])
     if not cands:
-        gone += 1
+        gone += len(olds)
         continue
-    if not any(free(n) for n, _ in cands):
-        present += 1
+    targets = [(n, v) for n, v in cands if free(n)]   # after pass 1, so its copies count
+    if not targets:
+        present += len(olds)
         continue
-    a = f.get("analysis") or {}
-    new_ver = ", ".join(sorted({v for _, v in cands}))
-    why = None
-    if len(cands) > 1:
-        why = f"{len(cands)} candidates"
-    elif not (a.get("isSuppressed") and a.get("state") in CARRY_STATES):
-        why = f"{a.get('state')}{'' if a.get('isSuppressed') else ' (not suppressed)'} is not carried across a version change"
-    else:
+    old_vers = ", ".join(sorted({ov for _, _, ov in olds}))
+    def needs(new_ver, why):
+        review.append(f"{lk[2]} {lk[0]}: {old_vers} -> {new_ver}: {why}")
+    states = set()
+    blocked = None
+    for f, _, _ in olds:
+        a = f.get("analysis") or {}
+        states.add(a.get("state"))
+        if not (a.get("isSuppressed") and a.get("state") in CARRY_STATES):
+            blocked = f"{a.get('state')}{'' if a.get('isSuppressed') else ' (not suppressed)'} is not carried across a version change"
+    if blocked is None and len(states) > 1:
+        blocked = f"{len(olds)} old analyses disagree ({', '.join(sorted(map(str, states)))})"
+    if blocked:
+        needs(", ".join(sorted({v for _, v in targets})), blocked)
+        continue
+    typ = olds[0][1]
+    for n, new_ver in sorted(targets, key=lambda t: t[1]):
         try:
-            if cmp_versions(typ, new_ver, old_ver) < 0:
-                why = "older version"
+            srcs = [(f, ov) for f, _, ov in olds if cmp_versions(typ, new_ver, ov) >= 0]
+            srcs.sort(key=functools.cmp_to_key(lambda x, y: cmp_versions(typ, x[1], y[1])))
         except ValueError:
-            why = "versions not comparable"
-    if why:
-        review.append(f"{k[2]} {lk[0]}: {old_ver} -> {new_ver}: {why}")
-        continue
-    if put(cands[0][0], body_for(f), f"copied from {label}; version changed {old_ver}→{new_ver}, re-verify", k):
-        carried += 1
-        carried_log.append(f"{k[2]} {lk[0]}: {old_ver} -> {new_ver}: {a.get('state')} (suppressed)")
-    else:
-        failed += 1
+            needs(new_ver, "versions not comparable")
+            continue
+        if not srcs:
+            needs(new_ver, "older version")
+            continue
+        f, old_ver = srcs[-1]   # the nearest old version <= this one
+        if put(n, body_for(f), f"copied from {label}; version changed {old_ver}→{new_ver}, re-verify", ident(f)):
+            carried += 1
+            carried_log.append(f"{lk[2]} {lk[0]}: {old_ver} -> {new_ver}: {f['analysis']['state']} (suppressed)")
+        else:
+            failed += 1
 with open(review_path, "w") as fh:
     fh.write("".join(line + "\n" for line in review))
 with open(review_path + ".carried", "w") as fh:
