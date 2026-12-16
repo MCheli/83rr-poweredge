@@ -14,7 +14,7 @@ How to operate the 83RR PowerEdge homelab (Dell PowerEdge R630, Ubuntu 24.04, `8
 ### Core principles
 - Config changes are **PRs to homelab-k8s**; Argo CD applies `main` within 3 minutes (hard refresh: `kubectl -n argocd annotate application <app> argocd.argoproj.io/refresh=hard --overwrite`). Never `kubectl apply/edit/patch` an object Argo CD manages: self-heal reverts it. Exceptions on purpose: the single-writer apps' Applications ignore `replicas`, so `kubectl scale` sticks there.
 - New app images arrive by themselves: **Argo CD Image Updater** follows the digest behind `:latest` for every `ghcr.io/mcheli/*` app (one ImageUpdater per app in homelab-k8s `argocd/applications/`; `kubectl -n argocd get imageupdaters`). Third-party images are pinned by digest in homelab-k8s and bumped deliberately.
-- Secrets are Kubernetes Secrets created on the server from this repo's `.env` (never in git; homelab-k8s `docs/app-pattern.md`).
+- Secrets are Kubernetes Secrets created on the server from this repo's `.env` (never in git; homelab-k8s `docs/app-pattern.md`); about 15 exist only in the cluster and come back from the k3s state backup (`docs/BACKUP_RESTORE.md`).
 - Planned stops never page: open a Kuma maintenance window first (`venv/bin/python scripts/kuma-maintenance.py start "<why>" "<monitor>"`, end it afterwards).
 
 ---
@@ -119,6 +119,7 @@ The AI Context notes: every AI note write goes through basic-memory (claude.ai v
 
 ### Host-level config (not containers)
 - **host-apply (root changes by PR)** - `infrastructure/host-apply/`: sudoers drop-ins, systemd units and apt packages under `managed/` are applied by the server itself (timer every 5 minutes, root) from a verified `main`, touching only files it installed (manifest). New root-level host changes go there as a PR instead of a hand-run script; programs that its units run go in `managed/bin/` (installed root-owned in `/usr/local/lib/host-apply/bin/`). Log `/var/log/host-apply.log`; `sudo host-apply --dry-run`. README there.
+- **k3s state copy** - `k3s-state-backup.timer` (host-apply, root, daily 01:45): see Backups below. **`/mnt/critical`** - `mnt-critical.automount` (host-apply): the NAS share Critical read-only, for the Home Assistant backups' off-site copy.
 - **SMART disk check** - `smart-health.timer` (host-apply, root, hourly): reads the 8 disks' SMART data → `logs/textfile/smart-health.prom` (Grafana `hl-smart-*`) and `cron-smart-health.prom` (weekly report). smartd still only mails root (unread). `journalctl -u smart-health`.
 
 Plain files with an install header, installed by hand with root (Mark):
@@ -128,8 +129,9 @@ Plain files with an install header, installed by hand with root (Mark):
 - **sysctl** - `infrastructure/sysctl/`: `fs.inotify.max_user_instances=1024` (k3s + Fluent Bit ran out at 128).
 - **sudoers** - `infrastructure/sudoers/`: `no-mail` (no sendmail on refused `sudo -n`).
 - **crontab** - `infrastructure/cron/crontab` is the source of truth for the `mcheli` crontab (UTC; every line through `scripts/cron-notify.sh`, which pushes failures to ntfy). `infrastructure/cron/README.md`.
-- **Backups** - `scripts/backup.sh`, nightly 02:00 UTC to the NAS (`/mnt/nas/83rr-backup`): the CNPG dumps (fails if one is 26 h old), a dump of Seafile's MariaDB (through `kubectl exec`), every stateful PVC (`K3S_VOLUMES`: ntfy, deptrack, knowledge, session-dispatch, imessage-mcp, control-page (audit log, history), prometheus, grafana, minecraft, asa, plex, energy-monitor, uptime-kuma; not OpenSearch's logs), Seafile's data, `/data/ai-context` and the host config. Add every new PVC that holds state. Alerts three ways (cron wrapper, OpenSearch `backup-no-heartbeat`, Grafana `hl-backup-stale`). Which step failed, readable by any account (the log under `/home/mcheli` isn't): `/data/backup-status/backup-steps.log` and the OpenSearch `backup-run` doc (Tasks #457). `docs/BACKUP_RESTORE.md`.
-- **Off-site backup** - `scripts/offsite-backup.sh`, 05:00 UTC: restic (digest-pinned container) → Cloudflare R2, encrypted; credentials in `~/.config/restic-offsite/env` (1Password "R2 offsite backup (restic)"). `docs/offsite-backup.md`.
+- **Backups** - `scripts/backup.sh`, nightly 02:00 UTC to the NAS (`/mnt/nas/83rr-backup`): the CNPG dumps (fails if one is 26 h old), a dump of Seafile's MariaDB (through `kubectl exec`), every stateful PVC (`K3S_VOLUMES` in `scripts/lib/k3s-volumes.sh`: ntfy, deptrack, knowledge, session-dispatch, imessage-mcp, control-page (audit log, history), prometheus, grafana, minecraft, asa, plex, energy-monitor, uptime-kuma; not OpenSearch's logs), Seafile's data, `/data/ai-context`, the k3s state copy and the host config. Add every new PVC that holds state. Alerts three ways (cron wrapper, OpenSearch `backup-no-heartbeat`, Grafana `hl-backup-stale`). Which step failed, readable by any account (the log under `/home/mcheli` isn't): `/data/backup-status/backup-steps.log` and the OpenSearch `backup-run` doc (Tasks #457). `docs/BACKUP_RESTORE.md`.
+- **Off-site backup** - `scripts/offsite-backup.sh`, 05:00 UTC: restic (digest-pinned container) → Cloudflare R2, encrypted; credentials in `~/.config/restic-offsite/env` (1Password "R2 offsite backup (restic)"). Also the newest 3 Home Assistant backups (NAS share `Critical`, read-only at `/mnt/critical`) and the newest `pre-upgrade-*` folder; without the NAS it backs up from the server's own folders (tag `nas-fallback`, ntfy alert); `db-4h` every 4 h sends the app dumps. `docs/offsite-backup.md`.
+- **k3s state** - `k3s-state-backup.timer` (host-apply, root, 01:45 UTC): the k3s datastore, token, TLS and `secrets.json` (the cluster-only Secrets) to `/data/k3s-state-backup`, copied by both backups; how a rebuild gets the Secrets back: `docs/BACKUP_RESTORE.md`.
 - **Let's Encrypt** - `scripts/renew-letsencrypt-certs.sh`, 03:00 UTC: certbot with Cloudflare DNS-01 for `*.ops` and `status`, then refreshes the edge's TLS Secrets (the reloader picks them up). A failure pages (OpenSearch `letsencrypt-renew-failed`). `docs/LETSENCRYPT_LOCAL_SSL.md`.
 - **Home Assistant auto-update** - `scripts/ha-auto-update.py`, daily 04:15 US Eastern, 3-day soak, never a Core X.Y.0. `docs/home-assistant-auto-update.md`.
 - **systemd drop-in** - `infrastructure/systemd/docker-wait-storage.conf` (Docker waits for the `/storage` RAID mount); **logrotate** - `infrastructure/logrotate/83rr-backup`.
@@ -193,7 +195,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 2. Verify public services answer 200 or a proper redirect.
 3. Open a Kuma maintenance window before a planned stop.
 4. Update `scripts/README.md` when adding or significantly changing a script.
-5. Keep homelab-k8s `docs/ports.md` and `scripts/backup.sh`'s `K3S_VOLUMES` in step with new apps.
+5. Keep homelab-k8s `docs/ports.md` and `K3S_VOLUMES` (`scripts/lib/k3s-volumes.sh`) in step with new apps.
 
 ### HTTP status codes
 200 and 301/302 are fine; 401, 403, 404 and 5xx mean investigate: pod state and events, app logs, Argo CD sync, the vhost in homelab-k8s, the app's NodePort directly, then fix and re-test. (Known by design: Plex `/` without a token answers 401; `*.ops` from a pod answers 403.)

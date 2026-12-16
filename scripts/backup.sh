@@ -9,6 +9,7 @@
 #   ./backup.sh --dry-run    # Show what would be backed up
 #   ./backup.sh --only ai-context   # Only the AI Context part (by-hand run/test:
 #                                   # no snapshot, cleanup or heartbeat)
+#   ./backup.sh --only k3s-state    # Only the k3s cluster state copy (likewise)
 #
 # Schedule via cron (daily at 2:00 AM):
 #   0 2 * * * /home/mcheli/83rr-poweredge/scripts/backup.sh >> /home/mcheli/83rr-poweredge/logs/backup.log 2>&1
@@ -87,14 +88,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --only)
             ONLY="${2:-}"
-            if [[ "$ONLY" != "ai-context" ]]; then
-                echo "Usage: $0 [--dry-run] [--only ai-context]" >&2
+            if [[ "$ONLY" != "ai-context" && "$ONLY" != "k3s-state" ]]; then
+                echo "Usage: $0 [--dry-run] [--only ai-context|k3s-state]" >&2
                 exit 2
             fi
             shift
             ;;
         *)
-            echo "Usage: $0 [--dry-run] [--only ai-context]" >&2
+            echo "Usage: $0 [--dry-run] [--only ai-context|k3s-state]" >&2
             exit 2
             ;;
     esac
@@ -380,31 +381,10 @@ backup_k3s_pg_dumps() {
 # volumes to latest/k3s-volumes/<namespace>_<pvc>/. The host path comes from
 # the PV, so a recreated PVC is followed. A listed PVC that doesn't exist is
 # a failure (the app's data would silently stop being backed up).
-K3S_VOLUMES=(
-    "ntfy/ntfy-data"                 # ntfy users, access rules, tokens (user.db), message cache
-    "deptrack/deptrack-data"         # Dependency-Track KEK keyset (decrypts the secrets in its DB)
-    "knowledge/knowledge-data"       # Knowledge app.sqlite (users, grants, API keys, layouts); index.sqlite regenerable
-    # homelab-mcp/homelab-mcp-data left with homelab-mcp's retirement (MCP split,
-    # Tasks #315); its last mirror stays in k3s-volumes/ until Tasks #290.
-    # Observability (phase 6, 2026-12-07), mirrored live as the Compose volumes were:
-    "prometheus/prometheus-data"     # 30-day TSDB
-    "grafana/grafana-data"           # grafana.db (users, alert state, silences, annotations)
-    # Media and games (phase 7, 2026-12-07), mirrored live as the Compose volumes were:
-    "minecraft/minecraft-data"       # the Minecraft world, server config, plugins
-    "asa/asa-data"                   # ARK: server-files (install + ShooterGame/Saved) and steam*; Proton prefix excluded
-    "plex/plex-config"               # Plex database, preferences, metadata (off-site too, minus caches)
-    # Not here, as before the move: opensearch/opensearch-data (90 days of logs;
-    # monitors, template, pipeline and ISM policy are in the repo).
-    # Phase 4 (2026-12-08):
-    "energy-monitor/energy-monitor-data"  # panel.log + UI snapshots (was the energy_monitor_data volume)
-    "uptime-kuma/uptime-kuma-data"   # kuma.db: monitors, notifications, status page (SQLite)
-    # Per-app MCP split (2026-12-08, Tasks #315):
-    "session-dispatch/session-dispatch-data"  # Session dispatch connector OAuth store (oauth.db, SQLite; hashed tokens)
-    "imessage-mcp/imessage-mcp-data"          # iMessage connector OAuth store (oauth.db, SQLite; hashed tokens)
-    # 83rr control (2026-12-07):
-    "control-page/control-actions-data"       # control-actions audit log (audit.db, SQLite) + replay-guard nonces
-    "control-page/control-page-history"       # control page history: alerts, deploys, restarts beyond ntfy's 72 h (SQLite)
-)
+# The list (namespace/pvc) is shared with offsite-backup.sh's NAS fallback:
+# scripts/lib/k3s-volumes.sh
+# shellcheck source=lib/k3s-volumes.sh
+source "$(dirname "$(readlink -f "$0")")/lib/k3s-volumes.sh"
 backup_k3s_volumes() {
     log "Backing up k3s volumes..."
     local dest_root="${BACKUP_ROOT}/latest/k3s-volumes" item ns pvc pv path
@@ -442,6 +422,41 @@ backup_k3s_volumes() {
 }
 
 # Backup Docker volumes
+# k3s cluster state (DR gap 12, 2026-12-16): k3s-state-backup.service (root,
+# host-apply, 01:45 UTC) writes a consistent copy of the SQLite datastore, the
+# server token, the TLS folder and the Secrets no controller owns to
+# K3S_STATE_DIR (root:mcheli 0750, files 0640). Mirrored to latest/k3s-state/.
+# A copy older than 26 h is a failure (the timer stopped). Restore:
+# docs/BACKUP_RESTORE.md. Every Secret is in these files in clear, like .env.
+K3S_STATE_DIR="/data/k3s-state-backup"
+backup_k3s_state() {
+    log "Backing up the k3s cluster state copy..."
+    local dest="${BACKUP_ROOT}/latest/k3s-state" age_h f
+    for f in state.db token tls.tar secrets.json; do
+        if [[ ! -r "${K3S_STATE_DIR}/${f}" ]]; then
+            record_failure "k3s state: ${K3S_STATE_DIR}/${f} missing or unreadable (k3s-state-backup.service)"
+            return 0
+        fi
+    done
+    age_h=$(( ($(date +%s) - $(stat -c %Y "${K3S_STATE_DIR}/state.db")) / 3600 ))
+    if [[ "$DRY_RUN" == true ]]; then
+        echo "  Would mirror ${K3S_STATE_DIR}/ (${age_h} h old) to ${dest}/"
+        return 0
+    fi
+    mkdir -p "${dest}"
+    local rc=0
+    rsync -a --delete --exclude '.tmp.*' "${K3S_STATE_DIR}/" "${dest}/" 2>&1 || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        record_failure "k3s state mirror (rsync exit ${rc})"
+        return 0
+    fi
+    if [[ $age_h -gt 26 ]]; then
+        record_failure "k3s state copy is ${age_h} h old (k3s-state-backup.timer: journalctl -u k3s-state-backup)"
+        return 0
+    fi
+    success "k3s state copied (${age_h} h old)"
+}
+
 backup_docker_volumes() {
     log "Backing up Docker volumes..."
     local volumes_dir="${BACKUP_ROOT}/latest/docker-volumes"
@@ -876,6 +891,16 @@ main() {
         return 0
     fi
 
+    if [[ "$ONLY" == "k3s-state" ]]; then
+        step_begin "k3s cluster state"; backup_k3s_state; step_end
+        if [[ ${BACKUP_FAILURES} -gt 0 ]]; then
+            error "k3s state backup FAILED (${BACKUP_FAILURES}):${FAILED_ITEMS}"
+            exit 1
+        fi
+        log "k3s state backup completed successfully"
+        return 0
+    fi
+
     # Database backups (do these first while services are running)
     step_begin "Seafile DB dump";            backup_seafile_db        || record_failure "Seafile DB dump";             step_end
     step_begin "Tallied DB dump";            backup_tallied_db        || record_failure "Tallied DB dump";             step_end
@@ -891,6 +916,7 @@ main() {
     step_begin "AI Context";          backup_ai_context;     step_end
     step_begin "k3s Postgres dumps";  backup_k3s_pg_dumps;   step_end
     step_begin "k3s volumes";         backup_k3s_volumes;    step_end
+    step_begin "k3s cluster state";   backup_k3s_state;      step_end
     step_begin "Docker volumes";      backup_docker_volumes; step_end
 
     # Create daily snapshot

@@ -333,7 +333,7 @@ reload=false
 mapfile -t want_units < <(list_dir "${SRC}/systemd")
 for unit in "${want_units[@]}"; do
     src="${SRC}/systemd/${unit}" dest="${SYSTEMD_DIR}/${unit}"
-    if [[ ! "$unit" =~ ^[A-Za-z0-9@_.:-]+\.(service|timer|path|socket|target|mount)$ ]]; then
+    if [[ ! "$unit" =~ ^[A-Za-z0-9@_.:-]+\.(service|timer|path|socket|target|mount|automount)$ ]]; then
         err "systemd/${unit}: not a unit file name; not installed"
         continue
     fi

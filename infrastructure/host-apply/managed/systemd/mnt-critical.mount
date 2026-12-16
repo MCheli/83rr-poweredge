@@ -1,0 +1,19 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# The NAS share "Critical", READ-ONLY, for offsite-backup.sh: Home Assistant's
+# Synology DSM backup agent writes its encrypted daily backups to
+# Critical/ha_backup_home (checked 2026-12-16 in HA's synology_dsm options), and
+# the newest few go off-site to R2 (DR gap 2, approved by Mark on 2026-12-16).
+# Mounted on first access by mnt-critical.automount, so a NAS that is down at
+# boot or comes back later needs nothing by hand. Same CIFS login as /mnt/nas.
+[Unit]
+Description=NAS share Critical (read-only, Home Assistant backups for the off-site copy)
+Documentation=https://github.com/MCheli/83rr-poweredge/blob/main/docs/offsite-backup.md
+After=network-online.target
+Wants=network-online.target
+
+[Mount]
+What=//MarksNAS/Critical
+Where=/mnt/critical
+Type=cifs
+Options=ro,credentials=/root/.nas-credentials,uid=1000,gid=1000,file_mode=0444,dir_mode=0555,vers=3.0,soft,nofail,_netdev
+TimeoutSec=60

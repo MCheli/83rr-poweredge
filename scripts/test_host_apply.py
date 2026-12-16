@@ -228,6 +228,19 @@ class HostApplyTest(unittest.TestCase):
         self.assertFalse((self.systemd / "demo.service").exists())
         self.assertFalse((self.systemd / "demo.timer").exists())
 
+    def test_mount_and_automount_units(self):
+        self.put("systemd/mnt-demo.mount", "[Mount]\nWhat=//nas/x\nWhere=/mnt/demo\nType=cifs\n")
+        self.put("systemd/mnt-demo.automount", "[Automount]\nWhere=/mnt/demo\n")
+        self.put("systemd/bad.unitx", "[Unit]\n")
+        self.put("systemd-enable.txt", "mnt-demo.automount\n")
+        self.commit("mount units")
+        r = self.run_apply()
+        self.assertTrue((self.systemd / "mnt-demo.mount").exists())
+        self.assertTrue((self.systemd / "mnt-demo.automount").exists())
+        self.assertFalse((self.systemd / "bad.unitx").exists())
+        self.assertIn("not a unit file name", r.stdout + r.stderr)
+        self.assertIn("enable --now mnt-demo.automount", self.calls("systemctl"))
+
     def test_bin_installed_before_units_then_removed(self):
         bindir = self.root / "usr/local/lib/host-apply/bin"
         self.put("bin/demo-check", "#!/bin/sh\necho ok\n")

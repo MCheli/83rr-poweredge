@@ -23,7 +23,7 @@ Only what is under `managed/` here:
 |---|---|---|
 | `managed/sudoers.d/<name>` | `/etc/sudoers.d/<name>`, 0440 root:root | name `[A-Za-z0-9_-]+` (sudo skips names with a dot); `visudo -cf` on the file first, `visudo -c` on the whole config after; a failing file is not installed (or the previous version is put back) |
 | `managed/bin/<name>` | `/usr/local/lib/host-apply/bin/<name>`, 0755 root:root | programs the managed units run (installed before the units); name `[A-Za-z0-9_-]+`; a root unit must never run anything from a path `mcheli` can write (such as `~/83rr-poweredge/scripts`), so its program goes here |
-| `managed/systemd/<unit>` | `/etc/systemd/system/<unit>`, 0644 root:root | then `systemctl daemon-reload`; names `host-apply.*` are refused (those come from this folder) |
+| `managed/systemd/<unit>` (`.service`, `.timer`, `.path`, `.socket`, `.target`, `.mount`, `.automount`) | `/etc/systemd/system/<unit>`, 0644 root:root | then `systemctl daemon-reload`; names `host-apply.*` are refused (those come from this folder) |
 | `managed/systemd-enable.txt` | `systemctl enable --now` for each unit listed | only units from `managed/systemd/`; a line removed = `disable --now`; a changed unit already enabled gets `try-restart` |
 | `managed/packages.txt` | `apt-get install` of the missing ones | install only: removing a line never removes a package |
 
@@ -34,6 +34,8 @@ Dotfiles (`.gitkeep`) are ignored.
 | Item | What it does |
 |---|---|
 | `smart-health.timer` / `.service` + `bin/smart-health` | Hourly (at :17 and 5 min after boot, `Persistent=true`) read-only SMART check of the R630's 8 disks: the 6 Crucial BX500 (`-d sat`, by-id paths) and the 2 OSSDs behind the H330 virtual disk (`-d megaraid,0/1`). Runs as root through the root copy of `cron-notify.sh`, sandboxed (`ProtectSystem=strict`, `ProtectHome=read-only`; it can write only `logs/textfile/` and `/var/lib/smart-health`). Writes `logs/textfile/smart-health.prom` (`homelab_smart_*`, Grafana rules `hl-smart-*`) and `cron-smart-health.prom` (the weekly report's cron list); exits 1, so `systemctl --failed` shows it and one ntfy push goes out, when a disk fails, can't be read or fewer than 8 are read. Approved by Mark on 2026-12-11. `journalctl -u smart-health`; `sudo systemctl start smart-health.service` runs it now. |
+| `k3s-state-backup.timer` / `.service` + `bin/k3s-state-backup` | Daily at 01:45 UTC (`Persistent=true`), before `backup.sh`: a consistent copy of the k3s SQLite datastore (SQLite online backup API, `quick_check`), the server token, `tls.tar` and `secrets.json` (every Secret no controller owns) into `/data/k3s-state-backup` (root:mcheli 0750, files 0640) for the NAS and R2 copies. Root through the root copy of `cron-notify.sh` (ntfy on failure), sandboxed (writes only that folder, the datastore folder for SQLite's `-shm`, and `logs/textfile/`). Never prints a value. DR gap 12, approved by Mark on 2026-12-16. Restore: `docs/BACKUP_RESTORE.md`. `sudo systemctl start k3s-state-backup.service` runs it now. |
+| `mnt-critical.automount` / `.mount` | The NAS share `Critical` read-only at `/mnt/critical` (same CIFS login as `/mnt/nas`), mounted on access, so `offsite-backup.sh` can send Home Assistant's newest backups (`ha_backup_home`) off-site. DR gap 2, approved by Mark on 2026-12-16. |
 
 ## Safety checks, in order
 
