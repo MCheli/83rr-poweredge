@@ -46,6 +46,9 @@ class Fake:
 
     def __call__(self, cmd, check=True):
         out = ""
+        if cmd[1:2] == ["crictl"]:
+            assert cmd[2] == "--timeout", cmd  # never crictl's 2 s default
+            cmd = cmd[:2] + cmd[4:]
         if cmd[1:3] == ["crictl", "images"]:
             out = json.dumps({"images": self.cri_images})
         elif cmd[1:3] == ["crictl", "ps"]:

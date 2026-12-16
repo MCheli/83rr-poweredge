@@ -55,6 +55,10 @@ K3S = os.environ.get("IMAGE_CLEANUP_K3S", "/usr/local/bin/k3s")
 # by itself.
 CRI_CONFIG = os.environ.get("CRI_CONFIG_FILE", "/data/k3s/agent/etc/crictl.yaml")
 WORKLOAD_KINDS = "pods,deployments,statefulsets,daemonsets,cronjobs,jobs"
+# crictl gives every call a 2 s deadline by default. Right after a large
+# removal containerd's garbage collector keeps it busy, and one RemoveImage
+# took 48 s (2026-12-16 11:56 UTC, "DeadlineExceeded" at 2 s).
+CRICTL = [K3S, "crictl", "--timeout", os.environ.get("IMAGE_CLEANUP_CRICTL_TIMEOUT", "300s")]
 
 failures = []
 
@@ -259,18 +263,18 @@ def referenced_images():
 
 
 def containerd_usage():
-    r = run([K3S, "crictl", "imagefsinfo"])
+    r = run(CRICTL + ["imagefsinfo"])
     fs = json.loads(r.stdout)["status"]["imageFilesystems"][0]
     return int(fs["usedBytes"]["value"])
 
 
 def containerd_cleanup(args):
     before = containerd_usage()
-    images = json.loads(run([K3S, "crictl", "images", "-o", "json"]).stdout)["images"]
+    images = json.loads(run(CRICTL + ["images", "-o", "json"]).stdout)["images"]
     log(f"containerd before: {len(images)} images, image filesystem {human(before)}")
     n_items, tags, digests = referenced_images()
     in_use = set()
-    for c in json.loads(run([K3S, "crictl", "ps", "-a", "-o", "json"]).stdout)["containers"]:
+    for c in json.loads(run(CRICTL + ["ps", "-a", "-o", "json"]).stdout)["containers"]:
         for v in (c.get("imageRef"), (c.get("image") or {}).get("image")):
             if v:
                 in_use.add(v)
@@ -297,7 +301,7 @@ def containerd_cleanup(args):
         if args.dry_run:
             log(f"containerd: would remove {label} ({human(img['size'])})")
         else:
-            r = run([K3S, "crictl", "rmi", img["id"]], check=False)
+            r = run(CRICTL + ["rmi", img["id"]], check=False)
             if r.returncode != 0:
                 fail(f"crictl rmi {label}: {r.stderr.strip()[:200]}")
                 continue
