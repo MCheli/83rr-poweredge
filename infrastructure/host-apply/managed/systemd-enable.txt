@@ -7,3 +7,4 @@ mnt-critical.automount
 image-cleanup.timer
 claude-agent-account.service
 ghcr-docker-login.timer
+server-thermals.timer

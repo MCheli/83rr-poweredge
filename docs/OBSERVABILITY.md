@@ -350,6 +350,7 @@ to the same contact point.
 | RAID array degraded (`hl-md-degraded`) | md0 (`/storage`, RAID 5 over the six SSDs) has a member missing (`node_md_disks_required` − `node_md_disks{state="active"}`) or marked failed (`node_md_disks{state="failed"}`); text says how to replace the disk | 1 m | critical |
 | RAID array inactive or not reported (`hl-md-inactive`) | `node_md_state{device="md0",state="inactive"}` is 1; no data (md0 not assembled) alerts too | 5 m | critical |
 | RAID array resync or rebuild running (`hl-md-resync`) | `node_md_state` is `resync`, `recovering` or `check` (the monthly scrub too), with % done | 1 m | warning |
+| Server inlet air too warm (`hl-inlet-temp-high`) | iDRAC `Inlet Temp` above 32 °C (Dell's R630 continuous-operation limit is 35 °C; the iDRAC itself warns at 42 °C); no data stays OK | 15 m | warning |
 | Disk SMART health failed (`hl-smart-health-failed`) | a disk read by `smart-health` and not PASSED | 1 m | critical |
 | Disk SMART check blind (`hl-smart-disks-missing`) | fewer than 8 disks read, or the last run > 2 h 10 min old; no data (file gone) alerts too | 10 m | critical |
 | Disk bad-sector counters rising (`hl-smart-counters-rising`) | SMART attribute 5, 187, 197 or 198 higher than 6 h ago | 1 m | critical |
@@ -379,6 +380,17 @@ pending period. No Alertmanager: Grafana's built-in one does routing and groupin
   `homelab_smart_last_run_timestamp_seconds`; and, through `cron-notify.sh`,
   `cron-smart-health.prom` like a cron job. smartd (`smartmontools.service`) still runs
   and mails root, which nobody reads: this timer is the alerting path.
+- `server-thermals.timer` (root, every minute, `infrastructure/host-apply`) → `server-thermals.prom`,
+  read-only from the iDRAC over in-band IPMI: `homelab_ipmi_fan_rpm{sensor="Fan1A..Fan7B"}`,
+  `homelab_ipmi_temperature_celsius{sensor="Inlet Temp|Exhaust Temp|CPU1 Temp|CPU2 Temp"}`,
+  `homelab_ipmi_power_watts{source="dcmi"}` (`source="sdr"` when DCMI gives nothing),
+  `homelab_ipmi_current_amps{sensor}`, `homelab_ipmi_voltage_volts{sensor}` (PSU input),
+  `homelab_ipmi_read_ok`, `homelab_ipmi_fans_found`, `homelab_ipmi_run_duration_seconds`,
+  `homelab_ipmi_last_run_timestamp_seconds`. Shown in the System Metrics dashboard, row
+  "Fans, temperatures and power", next to CPU cores busy. No push when a read fails (a
+  one-minute job would page on every IPMI hiccup): `homelab_ipmi_read_ok 0` and a failed unit.
+  The fans were not visible to node-exporter before (no hwmon fan chip); its hwmon collector
+  still gives the CPU package temperatures (`node_hwmon_temp_celsius{chip="platform_coretemp_N",sensor="temp1"}`).
 - A job removed from the crontab leaves its `cron-<job>.prom` behind with its last values:
   delete that file when the line goes (the stale `cron-host-metrics.prom`, exit 127 from
   2026-12-04, was removed on 2026-12-11).

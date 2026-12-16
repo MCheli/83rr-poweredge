@@ -1,0 +1,13 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Runs server-thermals.service at the start of every minute; a run missed while
+# the host was off happens at the next start (Persistent=true).
+[Unit]
+Description=Every-minute iDRAC fan/temperature/power reading
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
