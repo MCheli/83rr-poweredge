@@ -150,8 +150,9 @@ every 4 hours since 2026-12-16 (homelab-k8s `apps/<app>/pg-dump.yaml`,
 01:30, 05:30, ... 21:30 UTC; Dependency-Track and the demos stay nightly).
 `offsite-backup.sh db-4h` (cron at :45 of the same hours) sends the newest
 dump of each plus a fresh `pg_dumpall --globals-only` of `tallied-db` to R2
-with the tag `db-4h`, then keeps the last 12 such snapshots (2 days; the
-Sunday prune frees the rest). So the off-site copy of the app data is at most
+with the tag `db-4h`, then keeps every such snapshot of the last 31 days
+(about 186; before 2026-12-16 the last 12) and forgets older ones (the Sunday
+prune frees their data; [retention and bucket locks](#retention-and-bucket-locks)). So the off-site copy of the app data is at most
 about 4 hours old. Its 05:45 run waits for the nightly's lock. The dump
 folders stay bounded: each CronJob deletes its dumps after 7 days.
 
@@ -240,8 +241,10 @@ heartbeat, cron line installed, monitor enabled.
 2. `backup`: one snapshot, tag `nightly` (`nas-fallback` without the NAS), host `83rr-poweredge`. Parent
    snapshots are found by host + tag (the dump file names change nightly) and
    `--ignore-inode` keeps CIFS inode churn from forcing a full re-read.
-3. `forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6`; on Sundays with
-   `--prune` (pruning rewrites packs, so only weekly to limit R2 operations).
+3. `forget --keep-within 31d --keep-daily 7 --keep-weekly 4 --keep-monthly 6`
+   (tags `nightly` and `nas-fallback`, each its own group); on Sundays with
+   `--prune --max-unused unlimited` (only weekly, to limit R2 operations). Why
+   these flags: [retention and bucket locks](#retention-and-bucket-locks).
 4. Sundays only: `check --read-data-subset=5%` and `restore-test` (restores the
    newest Tasks dump and a random Seafile block, compares SHA-256 with the NAS
    copy, deletes the temp dir; a mismatch fails the run). Every restore test,
@@ -260,6 +263,69 @@ heartbeat, cron line installed, monitor enabled.
 Only one run at a time (`flock` on `logs/offsite-backup.lock`). The restic
 containers are named `offsite-restic-<restic command>-<pid>` (and
 `offsite-restic-measure-<pid>`), so `docker ps` shows what is running.
+
+## Retention and bucket locks
+
+DR gap 17 (Mark said yes 2026-12-16): R2 **bucket lock rules** stop anyone
+holding the server's R2 key (an attacker on the server, ransomware) from
+deleting or overwriting the last 30 days of backups. R2 refuses a delete or
+overwrite under a locked prefix with HTTP 409 until the object is older than the
+rule's duration. R2 has no S3 Object Lock or versioning; these rules are the
+only lock it has. Changing them needs an Admin token, which the server doesn't hold.
+
+The repository is the **root of bucket `83rr-offsite-backup`** (no path after
+the bucket in `RESTIC_REPOSITORY`), so the prefixes are restic's own folders:
+
+| Rule name | Prefix | Duration | Why |
+|---|---|---|---|
+| `lock-data` | `data/` | 30 days | the packs: the backed-up data |
+| `lock-snapshots` | `snapshots/` | 30 days | the snapshot files |
+| `lock-keys` | `keys/` | indefinite | the key files: without one the repository can't be opened |
+| `lock-config` | `config` | indefinite | the repository's config file |
+
+Deliberately **not** locked: `locks/` (restic creates and deletes a lock file
+every run) and `index/` (prune rewrites it; `restic repair index` rebuilds it
+from the packs if it is ever deleted). The rules are added in the Cloudflare
+dashboard (R2 → bucket → Settings → Bucket lock rules) or with `wrangler r2
+bucket lock add` from Mark's own machine, **never from the server**.
+
+How restic (0.20.0) behaves under the locks, and what the script does about it:
+
+- `forget` fails as a whole if it can't delete a snapshot file, and then
+  skips the prune. So **no forget policy may ever pick a snapshot younger than
+  31 days**: both forgets carry `--keep-within 31d` (`KEEP_WITHIN` in the
+  script; the nightly also keeps 7 daily, 4 weekly and 6 monthly, so it keeps
+  at least what it kept before; `db-4h` keeps only the last 31 days). restic
+  measures `--keep-within` from the newest snapshot of the group, which is
+  never newer than now, so it always keeps at least every snapshot of the last
+  31 days. The extra day covers the hours between a snapshot's time (its start)
+  and the moment its files finished uploading, which is when the lock clock starts.
+- `prune` only warns about a pack it can't delete (it is tried again on a later
+  run), but aborts if it can't delete an index file (`index/` stays unlocked).
+  `--max-unused unlimited` stops it from repacking partly used packs, which
+  would mean deleting young packs. Packs that only forgotten snapshots used are
+  at least 31 days old, so they can be deleted. Cost: some unused space stays
+  in partly used packs. With large dump files that is little.
+- Never shorten `KEEP_WITHIN` below the lock's duration + 1 day, never back-date
+  a snapshot (`--time`) and never `restic copy` into this repository: either
+  would break "snapshot age = upload age".
+- `keys/` is locked indefinitely, so `restic key remove` (and `key passwd`)
+  will fail: a repository password can be added but never revoked.
+
+Checked on 2026-12-16 before the locks were added: `forget --dry-run` with the
+new policies against the live repository kept all 10 snapshots (all under 31
+days old). In a throwaway local repository with 200 days of back-dated nightly
+snapshots, 40 days of 4-hourly `db-4h` ones and two `nas-fallback` ones, the
+youngest snapshot either policy would remove was 31.0 days old. The nightly
+policy kept 35 (the old one kept 14, all of them among the 35) and db-4h kept 186.
+
+Cost of the longer retention (prices as of Dec 2026, $0.0185/GB-month above
+the free 10 GB; deletes are free): within the last 31 days the nightly now
+keeps all ~31 snapshots instead of ~10. Each night holds ~1.15 GB that doesn't
+deduplicate (the Dependency-Track dump ~575 MB and a Home Assistant backup
+~580 MB), so about **24 GB more, ~$0.45/month** (≈ $0.90/month in all). The
+~186 `db-4h` snapshots hold about 130 MB (under a cent a month) and the same
+operations as before.
 
 ## Alerts
 
@@ -346,5 +412,8 @@ through basic-memory rather than copying files into the vault.
   to see the effect before the next night.
 - **Rotate the R2 token**: create a new bucket-scoped token in Cloudflare,
   update 1Password and the env file, run `snapshots`, delete the old token.
-  Rotating the repository password: `restic key add` / `key remove` (same
-  `docker run`), and update 1Password first.
+  The token must stay an **Object Read & Write** token scoped to this one
+  bucket (an Admin token could remove the bucket locks).
+  Rotating the repository password: `restic key add` (same `docker run`),
+  update 1Password first. Under the bucket lock `key remove` fails, so the
+  old password stays valid ([retention and bucket locks](#retention-and-bucket-locks)).
