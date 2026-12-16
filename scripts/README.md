@@ -908,6 +908,31 @@ sudo tail -n 20 /var/log/host-apply.log
 
 ---
 
+### 31. `ha-logs-pull.py` 📜 HOME ASSISTANT LOGS → OPENSEARCH
+**Purpose:** Get Home Assistant's own logs into OpenSearch (HA has no remote syslog, and on HA OS no log file either)
+**Size:** 8KB (+ `test_ha_logs_pull.py`, unit tests for the cursor bookkeeping and the log file)
+**Language:** Python 3 (standard library only; runs on the server from cron)
+
+**Description:**
+Every minute it reads HA OS's journal through Home Assistant's Supervisor proxy (`/api/hassio/{core,supervisor,host}/logs?verbose&no_colors`) and appends each new entry, one line, `<time with zone> <host> <identifier>[pid]: <message>`, to `logs/home-assistant.log`. Fluent Bit already tails `logs/*.log` (homelab-k8s `apps/fluent-bit`) and labels these lines `container_name` `device-homeassistant`, `source=device`, `app` = the journal identifier (`homeassistant`, `hassio_supervisor`, `systemd`...), into `logs-host-*` (90 days). Only new entries are read: the Supervisor API takes `Range: entries=<cursor>:<skip>:<count>` and returns `X-First-Cursor`; `logs/ha-logs-pull.state.json` keeps each stream's cursor and how many entries came with it. First run (or a cursor the journal lost): the last 1000 entries per stream. The file is renamed to `home-assistant.log.1` past 50 MB (about 1.5-2 MB a day). Every HA log route needs an admin user (no read-only token type exists), so it reuses `HA_AUTO_UPDATE_TOKEN` from `.env` (1Password Agents "HA agent token") and makes read-only calls only; `HA_URL` overrides `http://192.168.1.121:8123`. Fail-safe: errors go to `logs/ha-logs-pull.log`; the job exits non-zero (one ntfy push through `cron-notify.sh`) only after 10 failed runs in a row, so an HA restart or update stays quiet.
+
+**Usage:**
+```bash
+scripts/ha-logs-pull.py --dry-run     # how many new entries per stream, writes nothing
+scripts/ha-logs-pull.py               # a real run (what cron runs)
+python3 -m unittest scripts/test_ha_logs_pull.py
+# cron (mcheli, every minute):
+#   * * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-logs-pull /home/mcheli/83rr-poweredge/scripts/ha-logs-pull.py >/dev/null 2>&1
+```
+
+**When to Use:**
+- Runs itself; read the result with the control connector (`control_logs_search source=device-homeassistant`) or OpenSearch Dashboards (`container_name:device-homeassistant`)
+- Start over: delete `logs/ha-logs-pull.state.json` (the next run reads the last 1000 entries again)
+
+**Referenced in:** this file, `infrastructure/cron/crontab`, homelab-k8s `apps/fluent-bit` (set up 2026-12-16, Tasks #459)
+
+---
+
 ## 📁 Directory Structure
 
 ```
