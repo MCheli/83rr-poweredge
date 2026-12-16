@@ -1,0 +1,59 @@
+# Off-site check that the home server (R630, k3s) is alive (DR gap 18).
+# Every alert route of the homelab runs on the server itself, so a dead server,
+# power cut or internet outage would tell nobody. This runs on GitHub's runners:
+# it fetches three public sites that only the server's edge nginx serves. Only if
+# ALL of them fail does the job fail, and GitHub emails the workflow's owner about
+# the failed scheduled run (docs/OBSERVABILITY.md, "Off-site server check").
+# Not a PR check: schedule and manual runs only. No actions, just curl.
+name: server-down-check
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"   # every 30 minutes, off the top of the hour (busy on GitHub)
+  workflow_dispatch:
+    inputs:
+      force_failure:
+        description: "Check an unreachable host instead, to test the failure email"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: server-down-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Server reachable from outside
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the public sites
+        env:
+          FORCE_FAILURE: ${{ inputs.force_failure && 'true' || 'false' }}
+        run: |
+          set -u
+          # Cloudflare answers 52x itself when the origin is gone, so only a
+          # 2xx/3xx from the origin counts as up.
+          urls="https://www.markcheli.com/ https://cookbook.markcheli.com/ https://tasks.markcheli.com/"
+          if [ "$FORCE_FAILURE" = "true" ]; then
+            echo "::warning::force_failure set: checking a host that cannot resolve"
+            urls="https://server-down-check.invalid/"
+          fi
+          up=0
+          for url in $urls; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              --max-time 20 --retry 2 --retry-delay 10 --retry-all-errors \
+              -A "server-down-check (GitHub Actions)" "$url" 2>/dev/null) || true
+            code=${code:-000}
+            echo "$url -> $code"
+            case "$code" in
+              2??|3??) up=$((up + 1)) ;;
+            esac
+          done
+          if [ "$up" -eq 0 ]; then
+            echo "::error::No public site answered: the home server, its power or its internet line is down."
+            exit 1
+          fi
+          echo "$up site(s) up: server reachable."

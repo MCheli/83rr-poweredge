@@ -281,6 +281,35 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 | Cron jobs | `scripts/cron-notify.sh` wrapping every crontab line | "cron job failed: NAME" once per failure streak; "recovered" on the next success | 4 failed, 2 recovered |
 | NUT (UPS) | `infrastructure/nut/upssched-cmd` | on battery, low battery, shutdown, back on mains | 2–5 (`infrastructure/nut/README.md`) |
 | Dependency-Track | `scripts/sbom-scan.sh`, `scripts/deptrack-setup.sh` | new HIGH/CRITICAL CVEs | 3 |
+| Off-site server check | `.github/workflows/server-down-check.yml` (GitHub Actions) | server, its power or its internet line gone: **email from GitHub**, not ntfy (see below) | email |
+
+### Off-site server check (GitHub Actions)
+
+Every route above runs on the server, so a dead server, a power cut that outlasts
+the UPS or a dead internet line would alert nobody (and the nightly backups would
+stop silently). `.github/workflows/server-down-check.yml` runs on GitHub's runners
+every 30 minutes (`17,47 * * * *`) and fetches `www`, `cookbook` and `tasks`
+`.markcheli.com` with curl (20 s timeout, 2 retries). Only a 2xx/3xx counts as up
+(Cloudflare answers 52x itself when the origin is gone); the job fails only when
+**all three** fail, so one broken app doesn't page. A failed scheduled run makes
+GitHub **email** the workflow's notification owner; no ntfy, no third-party
+service. The aim is knowing within hours, not minutes: GitHub may start scheduled
+runs late, and a long outage sends one email per failed run (every 30 minutes).
+
+- **Who gets the email** (GitHub docs, "Notifications for workflow runs"): the user
+  who created the scheduled workflow; it moves to whoever later edits the `cron`
+  line, or re-enables the workflow after it was disabled. Here that is Mark's
+  account `MCheli` (created by PR #213). Delivery needs Actions notifications on
+  (email) in his GitHub notification settings. Keep cron-line edits to Mark's
+  account, or the emails go to someone else.
+- **60-day rule**: GitHub disables scheduled workflows in a public repo after 60
+  days without repository activity. This repo has commits most days, so it does not
+  bite; if the repo ever goes quiet, push a commit or re-enable the workflow
+  (Actions tab) and note that re-enabling makes that user the recipient.
+- **Test the route**: `gh workflow run server-down-check.yml -R MCheli/83rr-poweredge -f force_failure=true`
+  checks a `.invalid` host and must fail (and email); without the input it must pass.
+  First proven 2026-12-16 (see History).
+- It is not a PR or required check: `schedule` and `workflow_dispatch` only.
 
 ### Grafana rules (Prometheus)
 
@@ -400,7 +429,7 @@ feeds every minute from host cron, because GameDig's ARK: Survival Ascended quer
 gets 403 from Epic and a Docker-container monitor would need docker.sock in Kuma).
 Kuma probes from the server itself, which is honest about reachability but not an
 outside view: an outage of the whole host or its internet link takes the page down
-with it. It has its own Let's Encrypt certificate (`letsencrypt-status.crt`) so LAN
+with it; the off-site GitHub Actions check (Alerting above) covers that case. It has its own Let's Encrypt certificate (`letsencrypt-status.crt`) so LAN
 clients get a trusted certificate too.
 
 ---
@@ -412,8 +441,6 @@ clients get a trusted certificate too.
 - **Alert inhibition**: when nginx or the whole host is down, every dependent check
   fires. Neither OpenSearch alerting nor Grafana's built-in Alertmanager is set up to
   suppress the dependants.
-- **Off-host probe**: a check from outside the house (a free external monitor
-  against `www.markcheli.com`) would catch the case the status page can't.
 
 ---
 
@@ -436,5 +463,8 @@ clients get a trusted certificate too.
   monitor (Argo CD Image Updater; its own errors are in
   `argocd-image-updater-controller`'s log, failed pods alert through the
   Grafana pod rules).
+- 2026-12-16: off-site server check (DR gap 18): a GitHub Actions workflow fetches three
+  public sites every 30 minutes and GitHub emails Mark when all fail; proven with one
+  normal and one forced-failure manual run right after the merge (PR #213).
 
-**Last updated**: 2026-11-25
+**Last updated**: 2026-12-16
