@@ -1,0 +1,40 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Writes mcheli's docker login for ghcr.io (~/.docker/config.json) from the
+# cluster Secret ghcr-credentials/ghcr-pull, which External Secrets builds from
+# 1Password (homelab-k8s apps/external-secrets-stores/ghcr-pull.yaml). Replaces
+# the hand-run `docker login ghcr.io` (Tasks #297/#299, 2026-12-16).
+# Remove: drop it from managed/ by PR.
+[Unit]
+Description=Docker login for ghcr.io from the cluster's pull secret
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=k3s.service
+Wants=k3s.service
+
+[Service]
+Type=oneshot
+# The ntfy publish token is read (grep, never sourced) from the server checkout's .env.
+Environment=CRON_NOTIFY_ENV_FILE=/home/mcheli/83rr-poweredge/.env
+Environment=CRON_NOTIFY_STATE_DIR=/var/lib/ghcr-docker-login
+Environment=CRON_NOTIFY_TEXTFILE_DIR=/home/mcheli/83rr-poweredge/logs/textfile
+Environment="CRON_NOTIFY_LOG_HINT=journalctl -u ghcr-docker-login"
+Environment=KUBECACHEDIR=/tmp/kube-cache
+ExecStart=/usr/local/lib/host-apply/cron-notify.sh ghcr-docker-login /usr/local/lib/host-apply/bin/ghcr-docker-login
+TimeoutStartSec=5min
+# Root to read the Secret with k3s's admin kubeconfig; the file itself is
+# written as mcheli (setpriv in the program). Everything but ~/.docker and the
+# textfile folder is read-only.
+StateDirectory=ghcr-docker-login
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mcheli/.docker /home/mcheli/83rr-poweredge/logs/textfile
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
