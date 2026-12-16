@@ -185,6 +185,11 @@ class TestDocker(unittest.TestCase):
             {"ID": "sha256:old", "Repository": "grafana/grafana", "Tag": "a", "CreatedAt": old, "Size": "1"},
             {"ID": "sha256:old", "Repository": "grafana/grafana", "Tag": "b", "CreatedAt": old, "Size": "1"},
             {"ID": "sha256:none", "Repository": "<none>", "Tag": "<none>", "CreatedAt": old, "Size": "1"},
+            # 2026-12-16 first run: a tag plus an untagged repo whose Digest is
+            # empty made the invalid reference "repo@" (docker rmi refused it).
+            {"ID": "sha256:dt", "Repository": "deptrack-rollback", "Tag": "1", "CreatedAt": old, "Size": "1"},
+            {"ID": "sha256:dt", "Repository": "ghcr.io/dependencytrack/frontend", "Tag": "<none>", "Digest": "", "CreatedAt": old, "Size": "1"},
+            {"ID": "sha256:dg", "Repository": "binwiederhier/ntfy", "Tag": "<none>", "Digest": "sha256:abc", "CreatedAt": old, "Size": "1"},
         ]
         self.m.run = f
         with redirect_stdout(io.StringIO()):
@@ -193,7 +198,11 @@ class TestDocker(unittest.TestCase):
         rmi = [r for r in f.removed if r[0] == "rmi"]
         prunes = [r[1] for r in f.removed if r[0] == "prune"]
         self.assertEqual(rm, [("rm", ("c-old",))])  # not the young one, not the running one
-        self.assertEqual(sorted(rmi), [("rmi", ("grafana/grafana:a", "grafana/grafana:b")), ("rmi", ("sha256:none",))])
+        self.assertEqual(sorted(rmi), [("rmi", ("binwiederhier/ntfy@sha256:abc",)),
+                                       ("rmi", ("deptrack-rollback:1",)),
+                                       ("rmi", ("grafana/grafana:a", "grafana/grafana:b")),
+                                       ("rmi", ("sha256:none",))])
+        self.assertFalse(any(ref.endswith("@") for r in rmi for ref in r[1]))
         self.assertTrue(all("--force" not in r[1] and "-f" not in r[1] for r in rmi))
         self.assertIn(("volume", "prune", "-f"), prunes)  # never --all: named volumes stay
         self.assertFalse(any("--all" in p or "-a" in p for p in prunes))
