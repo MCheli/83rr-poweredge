@@ -9,13 +9,14 @@
 # Usage:
 #   offsite-backup.sh init           # create the repository (once; no-op if it exists)
 #   offsite-backup.sh backup         # one snapshot (waits for backup.sh first)
-#   offsite-backup.sh forget [--prune]   # apply retention (7 daily, 4 weekly, 6 monthly)
+#   offsite-backup.sh forget [--prune]   # apply retention (everything 31 days, 7 daily,
+#                                    # 4 weekly, 6 monthly; R2 bucket locks, below)
 #   offsite-backup.sh check          # verify the repository + read 5% of the data
 #   offsite-backup.sh restore-test   # restore sample files, compare checksums
 #   offsite-backup.sh nightly        # cron: backup, forget (prune + check +
 #                                    # restore-test on Sundays), metrics, heartbeat
 #   offsite-backup.sh db-4h          # cron every 4 h: only the newest app database
-#                                    # dumps (tag db-4h, last 12 kept)
+#                                    # dumps (tag db-4h, 31 days kept)
 #   offsite-backup.sh snapshots      # list snapshots
 #   offsite-backup.sh heartbeat      # send the success heartbeat by hand (after a
 #                                    # manual first backup + restore-test passed)
@@ -168,12 +169,21 @@ NAS_TARGETS=(
 K3S_DUMPS_COVERED=(tasks cookbook energy-monitor deptrack tallied seafile)
 
 # db-4h (every 4 hours): the newest dump of these namespaces plus fresh Tallied
-# roles, so the off-site copy of the app data is at most ~4 h old. Kept: the
-# last DB4H_KEEP_LAST snapshots (2 days); the nightly snapshots keep history.
+# roles, so the off-site copy of the app data is at most ~4 h old. Kept: every
+# db-4h snapshot of the last KEEP_WITHIN (~186, under 1 MB each); the nightly
+# snapshots keep the longer history.
 DB4H_TAG="db-4h"
 DB4H_NAMESPACES=(tasks tallied cookbook energy-monitor)
-DB4H_KEEP_LAST=12
 DB4H_MAX_AGE_H=6
+# Retention vs the R2 bucket locks (DR gap 17, 2026-12-16; docs/offsite-backup.md
+# "Retention and bucket locks"): the bucket refuses deletes under data/ and
+# snapshots/ for 30 days after upload, and a restic forget that can't delete a
+# snapshot file fails as a whole. So no forget may ever pick a snapshot younger
+# than 31 days (restic measures --keep-within from the group's newest snapshot,
+# which is never newer than now, so this keeps at least every snapshot of the
+# last 31 days), and prune keeps partly used packs (--max-unused unlimited)
+# instead of repacking young ones. Never shorten KEEP_WITHIN below the lock + 1 day.
+KEEP_WITHIN="31d"
 KEEP_DAILY=7
 KEEP_WEEKLY=4
 KEEP_MONTHLY=6
@@ -609,11 +619,11 @@ cmd_forget() {
     check_env_file
     build_mounts
     local prune=()
-    [[ "${1:-}" == "--prune" ]] && prune=(--prune)
-    log "forget: keep ${KEEP_DAILY} daily, ${KEEP_WEEKLY} weekly, ${KEEP_MONTHLY} monthly${prune:+ (and prune)}"
+    [[ "${1:-}" == "--prune" ]] && prune=(--prune --max-unused unlimited)
+    log "forget: keep everything within ${KEEP_WITHIN}, ${KEEP_DAILY} daily, ${KEEP_WEEKLY} weekly, ${KEEP_MONTHLY} monthly${prune:+ (and prune)}"
     # Each tag (nightly, nas-fallback) is its own group with the same policy.
     restic forget --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG" --tag "$FALLBACK_TAG" --group-by host,tags \
-        --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" \
+        --keep-within "$KEEP_WITHIN" --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" \
         "${prune[@]}"
 }
 
@@ -736,8 +746,8 @@ PY
 
 # db-4h: the newest CloudNativePG dump of each DB4H_NAMESPACES app (written
 # every 4 hours) and a fresh pg_dumpall --globals-only of tallied-db, then
-# forget all but the last DB4H_KEEP_LAST db-4h snapshots (the Sunday prune
-# frees their data). Small: under 1 MB a run.
+# forget db-4h snapshots older than KEEP_WITHIN (the Sunday prune frees their
+# data). Small: under 1 MB a run.
 cmd_db_4h() {
     check_env_file
     local stage="${FALLBACK_DIR}/db-4h" ts ns f age_h now targets=()
@@ -765,7 +775,7 @@ cmd_db_4h() {
     log "db-4h: backing up ${#targets[@]} dump files"
     restic unlock
     restic backup --tag "$DB4H_TAG" --group-by host,tags --exclude-caches "${targets[@]}"
-    restic forget --host "$SNAPSHOT_HOST" --tag "$DB4H_TAG" --group-by host,tags --keep-last "$DB4H_KEEP_LAST"
+    restic forget --host "$SNAPSHOT_HOST" --tag "$DB4H_TAG" --group-by host,tags --keep-within "$KEEP_WITHIN"
     send_warnings
     log "db-4h: done"
 }

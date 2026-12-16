@@ -93,10 +93,10 @@ class OffsiteFallbackTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_script(self, *args):
+    def run_script(self, *args, nas=None):
         env = dict(os.environ, HOME=str(self.home), PATH=f"{self.bin}:{os.environ['PATH']}",
                    STUB_LOG=str(self.log), STUB_SRV=str(self.srv),
-                   OFFSITE_NAS_MOUNT=str(self.tmp / "no-nas"), OFFSITE_SERVER_ROOT=str(self.srv),
+                   OFFSITE_NAS_MOUNT=str(nas or self.tmp / "no-nas"), OFFSITE_SERVER_ROOT=str(self.srv),
                    OFFSITE_KUBECTL=str(self.bin / "kubectl"),
                    OFFSITE_TEXTFILE_DIR=str(self.tmp / "textfile"))
         return subprocess.run(["bash", str(self.proj / "scripts/offsite-backup.sh"), *args],
@@ -164,8 +164,33 @@ class OffsiteFallbackTest(unittest.TestCase):
         self.assertFalse(any("deptrack" in a for a in b))
         self.assertTrue(any(a.startswith("/src/db-4h/tallied_globals_") for a in b))
         f = [c for c in runs if "forget" in c][0]
-        self.assertEqual(f[f.index("--keep-last") + 1], "12")
+        self.assertEqual(f[f.index("--keep-within") + 1], "31d")
+        self.assertNotIn("--keep-last", f)
         self.assertTrue((self.proj / "logs/offsite-backup-db.log").exists())
+
+
+    def test_forget_never_removes_young_snapshots(self):
+        # R2 bucket locks (DR gap 17): keep everything of the last 31 days,
+        # on top of 7 daily / 4 weekly / 6 monthly; prune never repacks.
+        nas = self.tmp / "nas"
+        (nas / "83rr-backup").mkdir(parents=True)
+        for args, pruned in ((("forget",), False), (("forget", "--prune"), True)):
+            (self.log / "docker.calls").unlink(missing_ok=True)
+            r = self.run_script(*args, nas=nas)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            f = [c for c in self.docker_runs() if "forget" in c][0]
+            self.assertEqual(f[f.index("--keep-within") + 1], "31d")
+            self.assertEqual(f[f.index("--keep-daily") + 1], "7")
+            self.assertEqual(f[f.index("--keep-weekly") + 1], "4")
+            self.assertEqual(f[f.index("--keep-monthly") + 1], "6")
+            self.assertNotIn("--keep-last", f)
+            self.assertEqual([f.count(t) for t in ("nightly", "nas-fallback")], [1, 1])
+            if pruned:
+                self.assertIn("--prune", f)
+                self.assertEqual(f[f.index("--max-unused") + 1], "unlimited")
+            else:
+                self.assertNotIn("--prune", f)
+                self.assertNotIn("--max-unused", f)
 
 
 if __name__ == "__main__":
