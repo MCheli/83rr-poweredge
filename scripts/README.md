@@ -762,7 +762,7 @@ OFFSITE_NAS_MOUNT=/nonexistent scripts/offsite-backup.sh restore-test  # restore
 ---
 
 ### 24. `kuma-push-ark.sh` 🚀 ARK HEARTBEAT
-**Purpose:** Feed Uptime Kuma's "ARK Server" push monitor from the host
+**Purpose:** Feed Uptime Kuma's "ARK Server" push monitor from the host. **Retired 2026-12-16** (cron line commented out, monitor paused): the games portal turns ARK on and off, and Kuma's "ARK (games portal)" monitor reads its `/api/status/ark`, which counts "off on purpose" as up. Bring it back by uncommenting the crontab line and resuming the monitor together.
 **Size:** 2KB
 **Language:** Bash (cron every minute through `cron-notify.sh`)
 

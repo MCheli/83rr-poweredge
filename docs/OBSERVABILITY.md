@@ -276,7 +276,7 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 | Route | Source of truth | What it sends | Priority |
 |---|---|---|---|
 | OpenSearch alerting | `infrastructure/opensearch/config/alerting/monitors/*.json` (`apply-monitors.py`) | log-based monitors: error rate, nginx 5xx, auth brute force, healthcheck failures, container died, **backup heartbeat absent 26 h** (`backup-no-heartbeat`), **LE renewal failed**, security telemetry, fail2ban, Postgres | per monitor (see that README, "Phone alerts: what each one means") |
-| Uptime Kuma | `scripts/setup_uptime_kuma.py` (ARK: push monitor fed by `scripts/kuma-push-ark.sh`, cron every minute) | public endpoint up/down | 4 |
+| Uptime Kuma | `scripts/setup_uptime_kuma.py` (games: the games portal's `/api/status/<game>` since 2026-12-16; the ARK push monitor and its cron are paused/off) | public endpoint up/down | 4 |
 | Grafana unified alerting | MCheli/homelab-k8s `apps/grafana/alerting/` (`rules.yaml`, `contact-points.yaml`, `policies.yaml`; the copy under `infrastructure/monitoring/grafana/provisioning/` is the Compose rollback's) | Prometheus rules below | 4 for `severity=critical`, 2 for `warning` |
 | Cron jobs | `scripts/cron-notify.sh` wrapping every crontab line | "cron job failed: NAME" once per failure streak; "recovered" on the next success | 4 failed, 2 recovered |
 | NUT (UPS) | `infrastructure/nut/upssched-cmd` | on battery, low battery, shutdown, back on mains | 2–5 (`infrastructure/nut/README.md`) |

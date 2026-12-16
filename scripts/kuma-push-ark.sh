@@ -1,6 +1,13 @@
 #!/bin/bash
 # kuma-push-ark.sh — heartbeat for Uptime Kuma's "ARK Server" push monitor.
 #
+# RETIRED 2026-12-16: its cron line is commented out and "ARK Server" is
+# paused. The games portal (games.markcheli.com) turns ARK on and off, and
+# Kuma's "ARK (games portal)" monitor reads /api/status/ark, which is up when
+# ARK is where it should be (off on purpose included). Kept so it can come
+# back: uncomment the crontab line and resume the monitor together (a push to
+# a paused monitor gets 404 and this script exits 1).
+#
 # Cron, every minute (infrastructure/cron/crontab, through cron-notify.sh).
 # Since 2026-12-07 this replaces Kuma's Docker-container monitor, which needed
 # /var/run/docker.sock mounted into Kuma (not acceptable once Kuma runs in k3s,
