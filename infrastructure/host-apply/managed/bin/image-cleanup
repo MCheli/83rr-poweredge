@@ -146,8 +146,11 @@ def docker_images(dry, max_age_h, keep):
             img["repos"].add(d["Repository"])
             if d["Tag"] != "<none>":
                 img["refs"].append(f"{d['Repository']}:{d['Tag']}")
-            elif d.get("Digest", "<none>") != "<none>":
+            elif str(d.get("Digest", "")).startswith("sha256:"):
                 img["refs"].append(f"{d['Repository']}@{d['Digest']}")
+            # A repository with neither tag nor digest (`docker image ls`
+            # leaves Digest empty without --digests) has no usable name: the
+            # image goes by its other tags, or by ID, or as dangling below.
     removed = 0
     for iid, img in sorted(images.items(), key=lambda kv: kv[1]["created"]):
         names = ", ".join(img["refs"]) or iid[7:19]
