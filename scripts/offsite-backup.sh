@@ -14,6 +14,8 @@
 #   offsite-backup.sh restore-test   # restore sample files, compare checksums
 #   offsite-backup.sh nightly        # cron: backup, forget (prune + check +
 #                                    # restore-test on Sundays), metrics, heartbeat
+#   offsite-backup.sh db-4h          # cron every 4 h: only the newest app database
+#                                    # dumps (tag db-4h, last 12 kept)
 #   offsite-backup.sh snapshots      # list snapshots
 #   offsite-backup.sh heartbeat      # send the success heartbeat by hand (after a
 #                                    # manual first backup + restore-test passed)
@@ -49,15 +51,38 @@
 #
 # What it reads (read-only mounts, see infrastructure/offsite-backup/excludes.txt):
 #   - the consistent copies backup.sh wrote to the NAS: latest/{ai-context,
-#     ai-context-db,config,seafile,docker-volumes}, every k3s PVC mirror
-#     (latest/k3s-volumes), the newest dump of each database in databases/
-#     and the newest CloudNativePG dump of every other namespace
-#     (latest/k3s-pg-dumps: the demos)
+#     ai-context-db,config,seafile,docker-volumes,k3s-state}, every k3s PVC
+#     mirror (latest/k3s-volumes), the newest dump of each database in
+#     databases/ and the newest CloudNativePG dump of every other namespace
+#     (latest/k3s-pg-dumps: the demos), and the newest pre-upgrade-* folder
+#     (copies taken before an upgrade, which exist only on the NAS)
+#   - the newest HA_BACKUPS_KEEP Home Assistant backups (already encrypted by
+#     HA) from the NAS share Critical (/mnt/critical/ha_backup_home, mounted
+#     read-only by host-apply's mnt-critical.automount) as /src/ha-backups/
 #   - /storage/share, and ~/.secrets, ~/.config/deptrack, ~/.ssh, ~/.kube
 # NOT: Plex media (/storage/media), live database data dirs, the ARK install.
 #
+# NAS fallback (DR gap 1, 2026-12-16): when the NAS is not mounted, `backup`
+# no longer stops. It backs up the same data straight from the server's own
+# folders, mounted at the paths they have in the NAS copy (so the snapshot
+# looks the same and the excludes and restore steps don't change): the
+# CloudNativePG dumps, fresh Seafile MariaDB and Tallied roles dumps (written
+# to FALLBACK_DIR), /data/ai-context (without basic-memory's live index, which
+# rebuilds from the notes), /storage/seafile, the checkout with .env, Let's
+# Encrypt, the NAS credentials, the k3s state copy and every K3S_VOLUMES PVC.
+# Not in a fallback snapshot: the frozen Docker volume copies, the HA backups
+# and pre-upgrade folders (they live on the NAS). The snapshot gets the tag
+# FALLBACK_TAG instead of `nightly`, restic runs as root in its container (the
+# PVCs and Seafile's files are not all mcheli's) and a high-priority ntfy push
+# says the NAS was missing. OFFSITE_NAS_MOUNT points the NAS check elsewhere
+# (a test of this path without unmounting the NAS: OFFSITE_NAS_MOUNT=/nonexistent).
+#
 # Cron (infrastructure/cron/crontab), 05:00 UTC after backup.sh (02:00):
 #   0 5 * * * .../scripts/cron-notify.sh offsite-backup .../scripts/offsite-backup.sh nightly >/dev/null 2>&1
+# and every 4 hours, 15 minutes after the CloudNativePG dumps (homelab-k8s:
+# Tasks, Tallied, cookbook and energy-monitor at 01:30, 05:30, ... 21:30 UTC):
+#   45 1-23/4 * * * .../scripts/cron-notify.sh offsite-backup-db .../scripts/offsite-backup.sh db-4h >/dev/null 2>&1
+# db-4h waits up to 90 min for a running nightly instead of failing.
 # `nightly` writes its log to logs/offsite-backup.log (newest run only).
 # Any failure exits non-zero, so cron-notify.sh pushes to ntfy. A successful
 # nightly run sends the OpenSearch heartbeat `offsite-backup-heartbeat`
@@ -80,14 +105,35 @@ RESTIC_IMAGE="restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f1
 SNAPSHOT_HOST="83rr-poweredge"
 SNAPSHOT_TAG="nightly"
 
-NAS_MOUNT="/mnt/nas"
+NAS_MOUNT="${OFFSITE_NAS_MOUNT:-/mnt/nas}"
 NAS_BACKUP="${NAS_MOUNT}/83rr-backup"
+# NAS fallback (header): tag, root-owned staging for fresh dumps, own cache.
+FALLBACK_TAG="nas-fallback"
+# Prefix for the server folders the fallback and db-4h read (tests only).
+SRV_ROOT="${OFFSITE_SERVER_ROOT:-}"
+FALLBACK_DIR="${SRV_ROOT}/data/offsite-fallback"
+FALLBACK_CACHE_DIR="${HOME}/.cache/restic-offsite-fallback"
+KUBECTL=("${OFFSITE_KUBECTL:-/usr/local/bin/kubectl}" --kubeconfig "${HOME}/.kube/config")
+# Home Assistant backups (Synology DSM agent → share Critical, ha_backup_home).
+HA_BACKUP_DIR="${OFFSITE_HA_BACKUP_DIR:-/mnt/critical/ha_backup_home}"
+HA_BACKUPS_KEEP=3
+HA_BACKUP_MAX_AGE_H=50     # HA backs up daily; older than this = warn on ntfy
+ENV_DOTFILE="${PROJECT_DIR}/.env"   # NTFY_PUBLISH_TOKEN (read with grep, never sourced)
+NTFY_URLS=("http://192.168.1.179:30105/" "https://ntfy.markcheli.com/")
+# The mode cmd_backup chose: nas (normal) or fallback. Other subcommands
+# use the NAS if it is mounted, else the fallback mapping.
+MODE=""
+RESTIC_AS_ROOT=0   # 1 only for a fallback `backup` (root-owned sources)
+SNAP_TAG="nightly"
+DUMPS_HOST_DIR="${NAS_BACKUP}/databases"
+PG_DUMPS_HOST_DIR="${NAS_BACKUP}/latest/k3s-pg-dumps"
 # Database dump series in databases/ (backup.sh): the newest of each is backed up.
 DB_SERVICES=(seafile tallied tallied_globals tasks cookbook energy_monitor deptrack)
 DUMP_MAX_AGE_H=30
 
 # Host path -> container path. Missing optional sources are skipped (a mount
-# of a missing path would make docker create it as root).
+# of a missing path would make docker create it as root). In fallback mode
+# set_mode replaces REQUIRED_SOURCES with the server's own folders.
 REQUIRED_SOURCES=("${NAS_BACKUP}:/src/nas")
 OPTIONAL_SOURCES=(
     "/storage/share:/src/share"
@@ -110,6 +156,9 @@ NAS_TARGETS=(
     # no Prometheus TSDB, ARK only its saves, Plex no caches; the media
     # library stays out). Whole folder since 2026-12-08 (task #295).
     latest/k3s-volumes
+    # The k3s cluster state copy (datastore, token, TLS, the Secrets no
+    # controller owns; backup.sh backup_k3s_state, DR gap 12, 2026-12-16).
+    latest/k3s-state
 )
 # CloudNativePG nightly dumps (backup.sh mirrors /data/k3s-pg-dumps to
 # latest/k3s-pg-dumps/<namespace>/): the newest dump of each namespace (and
@@ -118,6 +167,13 @@ NAS_TARGETS=(
 # off-site exactly once: the demos, and anything moved later.
 K3S_DUMPS_COVERED=(tasks cookbook energy-monitor deptrack tallied seafile)
 
+# db-4h (every 4 hours): the newest dump of these namespaces plus fresh Tallied
+# roles, so the off-site copy of the app data is at most ~4 h old. Kept: the
+# last DB4H_KEEP_LAST snapshots (2 days); the nightly snapshots keep history.
+DB4H_TAG="db-4h"
+DB4H_NAMESPACES=(tasks tallied cookbook energy-monitor)
+DB4H_KEEP_LAST=12
+DB4H_MAX_AGE_H=6
 KEEP_DAILY=7
 KEEP_WEEKLY=4
 KEEP_MONTHLY=6
@@ -126,6 +182,10 @@ WAIT_FOR_BACKUP_S=7200      # wait up to 2 h for a running backup.sh
 # Optional upload cap in KiB/s (restic --limit-upload), e.g. for a big first
 # upload while the home uplink is in use. Empty = no limit.
 LIMIT_UPLOAD_KIB="${OFFSITE_LIMIT_UPLOAD_KIB:-}"
+
+# K3S_VOLUMES (namespace/pvc), shared with backup.sh.
+# shellcheck source=lib/k3s-volumes.sh
+source "$(dirname "$(readlink -f "$0")")/lib/k3s-volumes.sh"
 
 log()   { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 error() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: $*" >&2; }
@@ -155,6 +215,153 @@ build_mounts() {
         fi
     done
     MOUNTS+=(-v "${EXCLUDE_FILE}:/etc/restic/excludes.txt:ro")
+    if [[ -n "$HA_MOUNT_DIR" ]]; then
+        MOUNTS+=(-v "${HA_MOUNT_DIR}:/src/ha-backups:ro")
+    fi
+}
+HA_MOUNT_DIR=""   # set by ha_backup_targets when HA backups are included
+
+# --- NAS or fallback ----------------------------------------------------------
+nas_present() { mountpoint -q "$NAS_MOUNT" && [[ -d "$NAS_BACKUP" ]]; }
+
+# set_mode nas|fallback: where the sources come from (header "NAS fallback").
+# Fallback maps each local folder to its path in the NAS copy.
+set_mode() {
+    MODE="$1"
+    if [[ "$MODE" == nas ]]; then
+        REQUIRED_SOURCES=("${NAS_BACKUP}:/src/nas")
+        DUMPS_HOST_DIR="${NAS_BACKUP}/databases"
+        PG_DUMPS_HOST_DIR="${NAS_BACKUP}/latest/k3s-pg-dumps"
+        SNAP_TAG="$SNAPSHOT_TAG"
+        return 0
+    fi
+    SNAP_TAG="$FALLBACK_TAG"
+    DUMPS_HOST_DIR="${FALLBACK_DIR}/databases"
+    PG_DUMPS_HOST_DIR="${SRV_ROOT}/data/k3s-pg-dumps"
+    REQUIRED_SOURCES=(
+        "${DUMPS_HOST_DIR}:/src/nas/databases"
+        "${PG_DUMPS_HOST_DIR}:/src/nas/latest/k3s-pg-dumps"
+        "${SRV_ROOT}/data/ai-context:/src/nas/latest/ai-context"
+        "${SRV_ROOT}/storage/seafile:/src/nas/latest/seafile"
+        "${PROJECT_DIR}:/src/nas/latest/config/83rr-poweredge"
+        "${SRV_ROOT}/data/k3s-state-backup:/src/nas/latest/k3s-state"
+    )
+    [[ -d "${HOME}/letsencrypt" ]] && REQUIRED_SOURCES+=("${HOME}/letsencrypt:/src/nas/latest/config/letsencrypt")
+    # Root-only file (fstab's CIFS login); the container runs as root here,
+    # and so does this existence check (mcheli can't look into /root).
+    if docker run --rm --user 0:0 --network none -v /root:/r:ro --entrypoint test \
+            "$RESTIC_IMAGE" -f /r/.nas-credentials 2>/dev/null; then
+        REQUIRED_SOURCES+=("/root/.nas-credentials:/src/nas/latest/config/nas-credentials")
+    fi
+    local item ns pvc pv path
+    for item in "${K3S_VOLUMES[@]}"; do
+        ns="${item%%/*}"; pvc="${item#*/}"
+        pv=$("${KUBECTL[@]}" -n "$ns" get pvc "$pvc" -o jsonpath='{.spec.volumeName}' 2>/dev/null) || pv=""
+        path=""
+        [[ -z "$pv" ]] || path=$("${KUBECTL[@]}" get pv "$pv" -o jsonpath='{.spec.hostPath.path}{.spec.local.path}' 2>/dev/null) || path=""
+        if [[ -z "$path" ]]; then
+            die "k3s volume ${ns}/${pvc}: PVC or its host path not found"
+        fi
+        REQUIRED_SOURCES+=("${path}:/src/nas/latest/k3s-volumes/${ns}_${pvc}")
+    done
+}
+
+# Fresh dumps for a fallback run in FALLBACK_DIR/databases, named like
+# backup.sh's databases/ series so newest_dumps and the restore test work
+# unchanged: Seafile's MariaDB and the Tallied roles are dumped now; the
+# CloudNativePG apps' newest nightly dumps are hard-linked (same file system).
+fallback_prepare_dumps() {
+    local d="${FALLBACK_DIR}/databases" ts
+    ts=$(date +%Y-%m-%d_%H-%M-%S)
+    (umask 077; mkdir -p "$d")
+    chmod 0700 "$FALLBACK_DIR" "$d"
+    find "$d" -maxdepth 1 -type f -delete
+    log "fallback: dumping Seafile's MariaDB and the Tallied roles to ${d}"
+    "${KUBECTL[@]}" -n seafile exec deploy/seafile-db -- sh -c \
+        'exec mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" --all-databases --single-transaction --quick --lock-tables=false' \
+        2>/dev/null | gzip > "${d}/seafile_${ts}.sql.gz.partial" \
+        || die "fallback: Seafile MariaDB dump failed"
+    mv "${d}/seafile_${ts}.sql.gz.partial" "${d}/seafile_${ts}.sql.gz"
+    "${KUBECTL[@]}" -n tallied exec tallied-db-1 -c postgres -- pg_dumpall -U postgres --globals-only \
+        2>/dev/null | gzip > "${d}/tallied_globals_${ts}.sql.gz.partial" \
+        || die "fallback: Tallied roles dump failed"
+    mv "${d}/tallied_globals_${ts}.sql.gz.partial" "${d}/tallied_globals_${ts}.sql.gz"
+    # series:namespace for the CloudNativePG nightly dumps.
+    local pair series ns f stamp
+    for pair in tallied:tallied tasks:tasks cookbook:cookbook energy_monitor:energy-monitor deptrack:deptrack; do
+        series="${pair%%:*}"; ns="${pair#*:}"
+        f=$(find "${PG_DUMPS_HOST_DIR}/${ns}" -maxdepth 1 -type f -name '*.sql.gz' ! -name 'roles_*' \
+                -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)
+        [[ -n "$f" ]] || die "fallback: no CloudNativePG dump in ${PG_DUMPS_HOST_DIR}/${ns}"
+        stamp=$(basename "$f" .sql.gz); stamp="${stamp: -19}"
+        ln "$f" "${d}/${series}_${stamp}.sql.gz"
+    done
+}
+
+# Newest HA_BACKUPS_KEEP Home Assistant backups (+ their _meta.json), as
+# container paths in HA_TARGETS. Never fails the run: a missing share or a
+# stale newest backup is a ntfy warning (the rest of the off-site copy matters more).
+HA_TARGETS=()
+ha_backup_targets() {
+    HA_TARGETS=() HA_MOUNT_DIR=""
+    # The automount mounts on first access; a dead NAS must not hang the run.
+    if ! timeout 90 test -d "$HA_BACKUP_DIR" 2>/dev/null; then
+        WARNINGS+=("Home Assistant backups: ${HA_BACKUP_DIR} not reachable, none sent off-site")
+        return 0
+    fi
+    local f age_h files=()
+    mapfile -t files < <(timeout 90 find "$HA_BACKUP_DIR" -maxdepth 1 -type f -name '*.tar' -printf '%T@ %f\n' \
+        | sort -rn | head -n "$HA_BACKUPS_KEEP" | cut -d' ' -f2-)
+    if [[ ${#files[@]} -eq 0 ]]; then
+        WARNINGS+=("Home Assistant backups: no .tar in ${HA_BACKUP_DIR}")
+        return 0
+    fi
+    age_h=$(( ($(date +%s) - $(stat -c %Y "${HA_BACKUP_DIR}/${files[0]}")) / 3600 ))
+    if [[ $age_h -gt $HA_BACKUP_MAX_AGE_H ]]; then
+        WARNINGS+=("Home Assistant backups: the newest (${files[0]}) is ${age_h} h old")
+    fi
+    HA_MOUNT_DIR="$HA_BACKUP_DIR"
+    for f in "${files[@]}"; do
+        HA_TARGETS+=("/src/ha-backups/${f}")
+        [[ -f "${HA_BACKUP_DIR}/${f%.tar}_meta.json" ]] && HA_TARGETS+=("/src/ha-backups/${f%.tar}_meta.json")
+    done
+    log "Home Assistant: the newest ${#files[@]} backups (newest ${age_h} h old)"
+}
+
+# --- ntfy (warnings and the fallback alert) ------------------------------------
+WARNINGS=()
+# ntfy_push PRIORITY TAG TITLE MESSAGE. The token goes to curl in a header
+# file (never on a command line or in the log). Never fails the run.
+ntfy_push() {
+    local token hdr body url sent=false
+    token=$(grep -E '^NTFY_PUBLISH_TOKEN=' "$ENV_DOTFILE" 2>/dev/null | tail -n 1 | cut -d= -f2-) || token=""
+    token="${token%\"}"; token="${token#\"}"; token="${token%\'}"; token="${token#\'}"
+    if [[ -z "$token" ]]; then
+        log "NTFY_PUBLISH_TOKEN not found; push \"$3\" not sent"
+        return 0
+    fi
+    hdr=$(umask 077; mktemp)
+    printf 'Authorization: Bearer %s\n' "$token" > "$hdr"
+    unset token
+    body=$(python3 -c 'import json, sys; print(json.dumps({"topic": "homelab", "priority": int(sys.argv[1]), "tags": [sys.argv[2], "offsite-backup"], "title": sys.argv[3], "message": sys.argv[4]}))' \
+        "$1" "$2" "$3" "$4")
+    for url in "${NTFY_URLS[@]}"; do
+        if curl -fsS -o /dev/null --max-time 15 -H @"$hdr" -H 'Content-Type: application/json' -d "$body" "$url" 2>/dev/null; then
+            sent=true
+            log "ntfy: \"$3\" sent"
+            break
+        fi
+    done
+    rm -f "$hdr"
+    [[ "$sent" == true ]] || log "ntfy: could not send \"$3\""
+    return 0
+}
+
+send_warnings() {
+    [[ ${#WARNINGS[@]} -gt 0 ]] || return 0
+    local w
+    for w in "${WARNINGS[@]}"; do log "WARNING: ${w}"; done
+    ntfy_push 3 warning "off-site backup: ${#WARNINGS[@]} warning(s)" "$(printf '%s\n' "${WARNINGS[@]}")"
 }
 
 check_env_file() {
@@ -181,16 +388,23 @@ container_name() {
 # restic ARGS... — run restic as the invoking user (all sources are readable
 # by mcheli; files it restores stay removable without sudo).
 restic() {
-    local name
+    local name user cache
     name=$(container_name "${1:-restic}")
-    mkdir -p "$CACHE_DIR"
+    # Fallback mode reads root-owned files (PVCs, Seafile): root in the
+    # container, with its own cache so mcheli's cache never gets root files.
+    if [[ "$RESTIC_AS_ROOT" == 1 ]]; then
+        user="0:0" cache="$FALLBACK_CACHE_DIR"
+    else
+        user="$(id -u):$(id -g)" cache="$CACHE_DIR"
+    fi
+    mkdir -p "$cache"
     docker run --rm \
         --name "$name" \
         --hostname "$SNAPSHOT_HOST" \
-        --user "$(id -u):$(id -g)" \
+        --user "$user" \
         --env-file "$ENV_FILE" \
         -e RESTIC_CACHE_DIR=/cache \
-        -v "${CACHE_DIR}:/cache" \
+        -v "${cache}:/cache" \
         "${EXTRA_DOCKER_ARGS[@]}" \
         "${MOUNTS[@]}" \
         "$RESTIC_IMAGE" "${RESTIC_GLOBAL_FLAGS[@]}" "$@"
@@ -234,11 +448,11 @@ newest_dumps() {
     local svc f age_h now
     now=$(date +%s)
     for svc in "${DB_SERVICES[@]}"; do
-        f=$(find "${NAS_BACKUP}/databases" -maxdepth 1 -type f -regextype posix-extended \
+        f=$(find "${DUMPS_HOST_DIR}" -maxdepth 1 -type f -regextype posix-extended \
                 -regex ".*/${svc}_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}\.sql\.gz" \
                 -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d' ' -f2-)
         if [[ -z "$f" ]]; then
-            error "no ${svc} dump in ${NAS_BACKUP}/databases"
+            error "no ${svc} dump in ${DUMPS_HOST_DIR}"
             return 1
         fi
         age_h=$(( (now - $(stat -c %Y "$f")) / 3600 ))
@@ -250,7 +464,7 @@ newest_dumps() {
         echo "/src/nas/databases/$(basename "$f")"
     done
     local dir ns
-    for dir in "${NAS_BACKUP}/latest/k3s-pg-dumps"/*/; do
+    for dir in "${PG_DUMPS_HOST_DIR}"/*/; do
         [[ -d "$dir" ]] || continue
         ns=$(basename "$dir")
         [[ " ${K3S_DUMPS_COVERED[*]} " == *" ${ns} "* ]] && continue
@@ -265,15 +479,29 @@ newest_dumps() {
 }
 
 backup_targets() {
-    local t
+    local t spec
     TARGETS=()
-    for t in "${NAS_TARGETS[@]}"; do
-        if [[ -e "${NAS_BACKUP}/${t}" ]]; then
-            TARGETS+=("/src/nas/${t}")
-        else
-            die "${NAS_BACKUP}/${t} not found (has backup.sh run?)"
-        fi
-    done
+    if [[ "$MODE" == nas ]]; then
+        for t in "${NAS_TARGETS[@]}"; do
+            if [[ -e "${NAS_BACKUP}/${t}" ]]; then
+                TARGETS+=("/src/nas/${t}")
+            else
+                die "${NAS_BACKUP}/${t} not found (has backup.sh run?)"
+            fi
+        done
+        # The newest pre-upgrade copy (NAS-only data; DR gap 8).
+        t=$(find "$NAS_BACKUP" -maxdepth 1 -type d -name 'pre-upgrade-*' -printf '%f\n' | sort | tail -n 1)
+        [[ -z "$t" ]] || TARGETS+=("/src/nas/${t}")
+    else
+        # Every mapped folder except the two dump folders (newest_dumps picks
+        # single files from those).
+        for spec in "${REQUIRED_SOURCES[@]}"; do
+            t="${spec#*:}"
+            [[ "$t" == /src/nas/databases || "$t" == /src/nas/latest/k3s-pg-dumps ]] && continue
+            TARGETS+=("$t")
+        done
+    fi
+    TARGETS+=("${HA_TARGETS[@]}")
     local dumps
     dumps=$(newest_dumps) || die "database dumps missing"
     mapfile -t -O "${#TARGETS[@]}" TARGETS <<< "$dumps"
@@ -286,7 +514,6 @@ backup_targets() {
 
 # shellcheck disable=SC2054  # "host,tags" is one restic argument
 BACKUP_FLAGS=(
-    --tag "$SNAPSHOT_TAG"
     # Daily dump file names differ, so group by host+tag (not paths) to find
     # the parent snapshot; otherwise every run would re-read everything.
     --group-by host,tags
@@ -294,6 +521,23 @@ BACKUP_FLAGS=(
     --ignore-inode
     --exclude-caches
     --exclude-file /etc/restic/excludes.txt
+)
+# What backup.sh's rsyncs leave out of the folders a fallback reads directly
+# (the NAS copy never has them): checkout build and VCS folders, Seafile's
+# logs, basic-memory's live index (rebuilt from the notes on start).
+FALLBACK_EXCLUDES=(
+    --exclude '/src/nas/latest/config/83rr-poweredge/**/node_modules'
+    --exclude '/src/nas/latest/config/83rr-poweredge/**/venv'
+    --exclude '/src/nas/latest/config/83rr-poweredge/**/.git'
+    --exclude '/src/nas/latest/config/83rr-poweredge/**/*.pyc'
+    --exclude '/src/nas/latest/config/83rr-poweredge/**/.nuxt'
+    --exclude '/src/nas/latest/config/83rr-poweredge/**/.output'
+    --exclude '/src/nas/latest/config/83rr-poweredge/infrastructure/openclaw/openclaw-home/plugin-skills'
+    --exclude '/src/nas/latest/seafile/**/logs'
+    --exclude '/src/nas/latest/ai-context/state/basic-memory/config/memory.db*'
+    --exclude '/src/nas/latest/ai-context/state/basic-memory/config/fastembed_cache'
+    --exclude '/src/nas/latest/ai-context/state/basic-memory/.backup-tmp'
+    --exclude '/src/nas/latest/k3s-state/.tmp.*'
 )
 
 # --- subcommands --------------------------------------------------------------
@@ -310,13 +554,30 @@ cmd_init() {
 
 cmd_backup() {
     check_env_file
-    mountpoint -q "$NAS_MOUNT" || die "NAS is not mounted at ${NAS_MOUNT}"
-    wait_for_nas_backup
+    local extra=()
+    if nas_present; then
+        set_mode nas
+        wait_for_nas_backup
+    else
+        error "NAS is not mounted at ${NAS_MOUNT}: backing up from the server's own folders (tag ${FALLBACK_TAG})"
+        set_mode fallback
+        RESTIC_AS_ROOT=1
+        fallback_prepare_dumps
+        extra=("${FALLBACK_EXCLUDES[@]}")
+    fi
+    [[ "$MODE" == nas ]] && ha_backup_targets
     build_mounts
     backup_targets
-    log "backing up ${#TARGETS[@]} paths"
+    log "backing up ${#TARGETS[@]} paths (mode ${MODE}, tag ${SNAP_TAG})"
     restic unlock    # removes stale locks only
-    restic backup "${BACKUP_FLAGS[@]}" "${TARGETS[@]}"
+    restic backup --tag "$SNAP_TAG" "${BACKUP_FLAGS[@]}" "${extra[@]}" "${TARGETS[@]}"
+    if [[ "$MODE" == fallback ]]; then
+        local note=""
+        [[ "$NAS_MOUNT" == /mnt/nas ]] || note=" (test: the NAS check was pointed at ${NAS_MOUNT} by OFFSITE_NAS_MOUNT; the NAS itself is fine)"
+        ntfy_push 4 rotating_light "off-site backup ran WITHOUT the NAS" \
+            "The NAS is not mounted at ${NAS_MOUNT}, so tonight's off-site copy to R2 was made straight from the server's own folders (restic tag ${FALLBACK_TAG}). The NAS copy itself is not being made: check the NAS.${note}"
+    fi
+    send_warnings
 }
 
 cmd_forget() {
@@ -325,7 +586,8 @@ cmd_forget() {
     local prune=()
     [[ "${1:-}" == "--prune" ]] && prune=(--prune)
     log "forget: keep ${KEEP_DAILY} daily, ${KEEP_WEEKLY} weekly, ${KEEP_MONTHLY} monthly${prune:+ (and prune)}"
-    restic forget --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG" --group-by host,tags \
+    # Each tag (nightly, nas-fallback) is its own group with the same policy.
+    restic forget --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG" --tag "$FALLBACK_TAG" --group-by host,tags \
         --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" \
         "${prune[@]}"
 }
@@ -346,8 +608,38 @@ cmd_snapshots() {
 # Restore a few files from the latest snapshot and compare them with the
 # sources: the newest Tasks dump and one Seafile block (both never change once
 # written, so a mismatch means the backup is wrong, not that the file moved on).
+# host_path CONTAINER_PATH -> the host file it was read from (longest mapped
+# prefix in REQUIRED_SOURCES; /src/ha-backups from the HA folder).
+host_path() {
+    local p="$1" spec host ctr best_host="" best_len=0
+    for spec in "${REQUIRED_SOURCES[@]}"; do
+        host="${spec%%:*}"; ctr="${spec#*:}"
+        if [[ "$p" == "$ctr" || "$p" == "$ctr/"* ]] && [[ ${#ctr} -gt $best_len ]]; then
+            best_host="${host}${p#"$ctr"}" best_len=${#ctr}
+        fi
+    done
+    if [[ -z "$best_host" && "$p" == /src/ha-backups/* ]]; then
+        best_host="${HA_BACKUP_DIR}${p#/src/ha-backups}"
+    fi
+    printf '%s' "$best_host"
+}
+
+# sha256 of a source file; files only root can read (Seafile's blocks in a
+# fallback) are hashed in a throwaway root container, read-only.
+source_sha256() {
+    if [[ -r "$1" ]]; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        docker run --rm --user 0:0 --network none -v "$1:/f:ro" --entrypoint sha256sum \
+            "$RESTIC_IMAGE" /f | cut -d' ' -f1
+    fi
+}
+
 cmd_restore_test() {
     check_env_file
+    # Test the newest snapshot of the mode this run would back up in: the
+    # NAS copy when it is mounted, else the fallback (tag nas-fallback).
+    if nas_present; then set_mode nas; else set_mode fallback; fi
     build_mounts
     local work
     work=$(mktemp -d "${PROJECT_DIR}/logs/.offsite-restore.XXXXXX")
@@ -359,7 +651,7 @@ cmd_restore_test() {
 
     local snap_json samples
     snap_json="${work}/ls.json"
-    restic ls --json --recursive --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG" latest \
+    restic ls --json --recursive --host "$SNAPSHOT_HOST" --tag "$SNAP_TAG" latest \
         /src/nas/databases /src/nas/latest/seafile/seafile/seafile-data/storage/blocks \
         > "$snap_json"
     samples=$(python3 - "$snap_json" <<'PY'
@@ -391,19 +683,19 @@ PY
     for f in "${files[@]}"; do include+=(--include "$f"); done
 
     EXTRA_DOCKER_ARGS=(-v "${work}:/restore")
-    restic restore --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG" latest \
+    restic restore --host "$SNAPSHOT_HOST" --tag "$SNAP_TAG" latest \
         --target /restore "${include[@]}"
     EXTRA_DOCKER_ARGS=()
 
     local failed=0 src got want
     for f in "${files[@]}"; do
-        src="${NAS_BACKUP}${f#/src/nas}"
+        src=$(host_path "$f")
         if [[ ! -f "${work}${f}" ]]; then
             error "restore-test: ${f} was not restored"
             failed=1
             continue
         fi
-        want=$(sha256sum "$src" | cut -d' ' -f1)
+        want=$(source_sha256 "$src")
         got=$(sha256sum "${work}${f}" | cut -d' ' -f1)
         if [[ "$want" == "$got" ]]; then
             log "restore-test: OK ${f#/src/nas/} ($(stat -c %s "${work}${f}") bytes)"
@@ -415,6 +707,42 @@ PY
     [[ $failed -eq 0 ]] || die "restore-test failed"
     RESTORE_TEST_OK=1
     log "restore-test passed"
+}
+
+# db-4h: the newest CloudNativePG dump of each DB4H_NAMESPACES app (written
+# every 4 hours) and a fresh pg_dumpall --globals-only of tallied-db, then
+# forget all but the last DB4H_KEEP_LAST db-4h snapshots (the Sunday prune
+# frees their data). Small: under 1 MB a run.
+cmd_db_4h() {
+    check_env_file
+    local stage="${FALLBACK_DIR}/db-4h" ts ns f age_h now targets=()
+    ts=$(date +%Y-%m-%d_%H-%M-%S)
+    now=$(date +%s)
+    (umask 077; mkdir -p "$stage")
+    chmod 0700 "$FALLBACK_DIR" "$stage"
+    find "$stage" -maxdepth 1 -type f -delete
+    "${KUBECTL[@]}" -n tallied exec tallied-db-1 -c postgres -- pg_dumpall -U postgres --globals-only \
+        2>/dev/null | gzip > "${stage}/tallied_globals_${ts}.sql.gz.partial" \
+        || die "Tallied roles dump failed"
+    mv "${stage}/tallied_globals_${ts}.sql.gz.partial" "${stage}/tallied_globals_${ts}.sql.gz"
+    targets+=("/src/db-4h/tallied_globals_${ts}.sql.gz")
+    for ns in "${DB4H_NAMESPACES[@]}"; do
+        f=$(find "${SRV_ROOT}/data/k3s-pg-dumps/${ns}" -maxdepth 1 -type f -name '*.sql.gz' ! -name 'roles_*' \
+                -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)
+        [[ -n "$f" ]] || die "no dump in ${SRV_ROOT}/data/k3s-pg-dumps/${ns}"
+        age_h=$(( (now - $(stat -c %Y "$f")) / 3600 ))
+        [[ $age_h -le $DB4H_MAX_AGE_H ]] || WARNINGS+=("db-4h: the newest ${ns} dump is ${age_h} h old ($(basename "$f"))")
+        targets+=("/src/k3s-pg-dumps/${ns}/$(basename "$f")")
+    done
+    REQUIRED_SOURCES=("${SRV_ROOT}/data/k3s-pg-dumps:/src/k3s-pg-dumps" "${stage}:/src/db-4h")
+    OPTIONAL_SOURCES=()
+    build_mounts
+    log "db-4h: backing up ${#targets[@]} dump files"
+    restic unlock
+    restic backup --tag "$DB4H_TAG" --group-by host,tags --exclude-caches "${targets[@]}"
+    restic forget --host "$SNAPSHOT_HOST" --tag "$DB4H_TAG" --group-by host,tags --keep-last "$DB4H_KEEP_LAST"
+    send_warnings
+    log "db-4h: done"
 }
 
 # --- textfile metrics (node-exporter) -----------------------------------------
@@ -452,7 +780,7 @@ write_restore_test_metrics() {
 cmd_metrics() {
     check_env_file
     local snaps_json stats_json values
-    snaps_json=$(restic snapshots --json --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG")
+    snaps_json=$(restic snapshots --json --host "$SNAPSHOT_HOST" --tag "$SNAPSHOT_TAG" --tag "$FALLBACK_TAG")
     stats_json=$(restic stats --json --mode raw-data)
     values=$(python3 -c '
 import json, sys
@@ -463,7 +791,7 @@ print(len(snaps), int(stats["total_size"]))
     local count bytes
     read -r count bytes <<< "$values"
     {
-        echo "# HELP homelab_offsite_snapshots Snapshots in the off-site restic repository (host ${SNAPSHOT_HOST}, tag ${SNAPSHOT_TAG})."
+        echo "# HELP homelab_offsite_snapshots Snapshots in the off-site restic repository (host ${SNAPSHOT_HOST}, tags ${SNAPSHOT_TAG} and ${FALLBACK_TAG})."
         echo "# TYPE homelab_offsite_snapshots gauge"
         echo "homelab_offsite_snapshots ${count}"
         echo "# HELP homelab_offsite_repo_bytes Bytes stored in the off-site restic repository (raw-data: compressed, deduplicated)."
@@ -480,6 +808,9 @@ print(len(snaps), int(stats["total_size"]))
 # same sources with the same excludes and reports what the first backup would
 # add. Never contacts R2 and needs no credentials file.
 cmd_measure() {
+    nas_present || die "measure reads the NAS copy; ${NAS_MOUNT} is not mounted"
+    set_mode nas
+    ha_backup_targets
     build_mounts
     backup_targets
     log "measuring ${#TARGETS[@]} paths (dry run, local throwaway repository)"
@@ -500,7 +831,7 @@ cmd_measure() {
 emit_heartbeat() {
     local now_iso payload
     now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-    payload="{\"@timestamp\":\"${now_iso}\",\"container_name\":\"offsite-backup-heartbeat\",\"event_type\":\"offsite_backup_completed\",\"level\":\"INFO\",\"msg\":\"83rr-poweredge off-site backup completed successfully\"}"
+    payload="{\"@timestamp\":\"${now_iso}\",\"container_name\":\"offsite-backup-heartbeat\",\"event_type\":\"offsite_backup_completed\",\"level\":\"INFO\",\"mode\":\"${MODE:-nas}\",\"msg\":\"83rr-poweredge off-site backup completed successfully${MODE:+ (${MODE})}\"}"
     # OpenSearch in k3s (NodePort 30162) since 2026-12-07.
     if curl -sf -m 20 -X POST \
         "${OPENSEARCH_URL:-http://192.168.1.179:30162}/logs-homelab-$(date -u +%Y.%m.%d)/_doc" \
@@ -543,24 +874,32 @@ main() {
         heartbeat)    emit_heartbeat ;;
         metrics)      cmd_metrics ;;
         nightly)      cmd_nightly ;;
+        db-4h)        cmd_db_4h ;;
         *)            usage ;;
     esac
 }
 
 cmd="${1:-}"
 case "$cmd" in
-    init|backup|forget|check|restore-test|snapshots|measure|heartbeat|metrics|nightly) ;;
+    init|backup|forget|check|restore-test|snapshots|measure|heartbeat|metrics|nightly|db-4h) ;;
     *) usage ;;
 esac
 
 mkdir -p "${PROJECT_DIR}/logs"
 # One run at a time (cron and a by-hand run must not overlap).
 exec 9>"$LOCK_FILE"
-flock -n 9 || die "another offsite-backup.sh run holds ${LOCK_FILE}"
+if [[ "$cmd" == "db-4h" ]]; then
+    # The 05:45 run usually meets the nightly (05:00): wait for it.
+    flock -w 5400 9 || die "another offsite-backup.sh run held ${LOCK_FILE} for 90 min"
+else
+    flock -n 9 || die "another offsite-backup.sh run holds ${LOCK_FILE}"
+fi
 
-if [[ "$cmd" == "nightly" ]]; then
-    # Newest run only: the log is replaced each night.
-    main "$@" 2>&1 | tee "$LOG_FILE"
+if [[ "$cmd" == "nightly" || "$cmd" == "db-4h" ]]; then
+    # Newest run only: the log is replaced each run (db-4h has its own).
+    log_file="$LOG_FILE"
+    [[ "$cmd" == "db-4h" ]] && log_file="${PROJECT_DIR}/logs/offsite-backup-db.log"
+    main "$@" 2>&1 | tee "$log_file"
     exit "${PIPESTATUS[0]}"
 fi
 main "$@"

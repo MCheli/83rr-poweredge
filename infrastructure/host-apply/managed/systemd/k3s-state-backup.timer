@@ -1,0 +1,12 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Daily at 01:45 UTC: 15 minutes before backup.sh (02:00) copies the result.
+[Unit]
+Description=Daily copy of the k3s cluster state for the backups
+
+[Timer]
+OnCalendar=*-*-* 01:45:00 UTC
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

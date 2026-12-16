@@ -1,0 +1,123 @@
+#!/bin/bash
+# k3s-state-backup: a consistent copy of the k3s cluster state for the backups
+# (DR gap 12, 2026-12-16). Installed by host-apply as
+# /usr/local/lib/host-apply/bin/k3s-state-backup and run as root by
+# k3s-state-backup.service (timer: daily 01:45 UTC, before backup.sh at 02:00).
+#
+# Writes OUT_DIR (default /data/k3s-state-backup, root:mcheli 0750; files
+# root:mcheli 0640, so backup.sh and offsite-backup.sh, running as mcheli, can
+# copy them and nobody else can read them):
+#   state.db            the k3s SQLite datastore (kine), copied with SQLite's
+#                       online backup API (a consistent snapshot while k3s runs)
+#                       and checked with PRAGMA quick_check
+#   token               the k3s server token (k3s needs it to read a restored
+#                       datastore: docs.k3s.io/datastore/backup-restore)
+#   tls.tar             the cluster CA and certificates (server/tls), so a
+#                       restored datastore keeps the same CA
+#   secrets.json        every Secret no controller owns (no ownerReferences;
+#                       service-account tokens and Helm release records left
+#                       out), metadata trimmed to name/namespace/labels/
+#                       annotations: the file a rebuilt cluster takes the
+#                       cluster-only Secrets back from (docs/BACKUP_RESTORE.md)
+#   MANIFEST            file names, sizes, Secret count, time (no values)
+# Each file is written to a temporary name in OUT_DIR and renamed, so a reader
+# never sees half a file. It never prints a Secret's value: only counts and
+# names of files go to stdout.
+#
+# These files are as sensitive as the cluster itself (every Secret in clear):
+# they go only where the repo's .env already goes (the NAS copy and the
+# restic-encrypted R2 copy).
+
+set -euo pipefail
+umask 077
+
+DATA_DIR="${K3S_DATA_DIR:-/data/k3s}"
+OUT_DIR="${K3S_STATE_OUT_DIR:-/data/k3s-state-backup}"
+READER_GROUP="${K3S_STATE_GROUP:-mcheli}"
+K3S_BIN="${K3S_BIN:-/usr/local/bin/k3s}"
+
+log() { echo "k3s-state-backup: $*"; }
+die() { echo "k3s-state-backup: ERROR: $*" >&2; exit 1; }
+
+DB="${DATA_DIR}/server/db/state.db"
+[[ -f "$DB" ]] || die "${DB} not found"
+[[ -f "${DATA_DIR}/server/token" ]] || die "${DATA_DIR}/server/token not found"
+[[ -d "${DATA_DIR}/server/tls" ]] || die "${DATA_DIR}/server/tls not found"
+
+install -d -m 0750 -o root -g "$READER_GROUP" "$OUT_DIR"
+# Leftovers of an interrupted run.
+find "$OUT_DIR" -maxdepth 1 -name '.tmp.*' -delete
+
+publish() {  # publish TMP NAME: make TMP the new OUT_DIR/NAME
+    chown "root:${READER_GROUP}" "$1"
+    chmod 0640 "$1"
+    mv -f "$1" "${OUT_DIR}/$2"
+}
+
+# 1. Datastore: SQLite online backup (one step, so one consistent read
+#    transaction; k3s keeps writing to its WAL meanwhile).
+tmp="${OUT_DIR}/.tmp.state.db"
+python3 - "$DB" "$tmp" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=60)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+src.close()
+ok = dst.execute("PRAGMA quick_check").fetchone()[0]
+dst.execute("PRAGMA journal_mode=DELETE")
+dst.close()
+if ok != "ok":
+    sys.exit(f"quick_check on the copy: {ok}")
+PY
+publish "$tmp" state.db
+
+# 2. Server token and TLS (plain file copies; they change only on rotation).
+tmp="${OUT_DIR}/.tmp.token"
+cp "${DATA_DIR}/server/token" "$tmp"
+publish "$tmp" token
+tmp="${OUT_DIR}/.tmp.tls.tar"
+tar -C "${DATA_DIR}/server" -cf "$tmp" tls
+publish "$tmp" tls.tar
+
+# 3. Secrets no controller makes (the ones a rebuild can't get back otherwise).
+tmp="${OUT_DIR}/.tmp.secrets.json"
+"$K3S_BIN" kubectl get secrets -A -o json | python3 -c '
+import json, sys
+items = json.load(sys.stdin)["items"]
+skip_types = {"kubernetes.io/service-account-token", "helm.sh/release.v1"}
+keep = []
+for s in items:
+    md = s["metadata"]
+    if md.get("ownerReferences") or s.get("type") in skip_types:
+        continue
+    ann = {k: v for k, v in (md.get("annotations") or {}).items()
+           if k != "kubectl.kubernetes.io/last-applied-configuration"}
+    out = {"apiVersion": "v1", "kind": "Secret",
+           "metadata": {"name": md["name"], "namespace": md["namespace"]},
+           "type": s.get("type", "Opaque")}
+    if md.get("labels"):
+        out["metadata"]["labels"] = md["labels"]
+    if ann:
+        out["metadata"]["annotations"] = ann
+    for k in ("data", "immutable"):
+        if k in s:
+            out[k] = s[k]
+    keep.append(out)
+json.dump({"apiVersion": "v1", "kind": "List", "items": keep}, open(sys.argv[1], "w"), indent=1)
+print(len(keep), len(items))
+' "$tmp" > "${OUT_DIR}/.tmp.count"
+read -r kept total < "${OUT_DIR}/.tmp.count"
+rm -f "${OUT_DIR}/.tmp.count"
+[[ "$kept" -gt 0 ]] || die "no Secrets exported"
+publish "$tmp" secrets.json
+
+# 4. Manifest (names and sizes only).
+tmp="${OUT_DIR}/.tmp.MANIFEST"
+{
+    echo "written $(date -u +%Y-%m-%dT%H:%M:%SZ) by k3s-state-backup on $(hostname)"
+    "$K3S_BIN" --version 2>/dev/null | head -n 1
+    echo "secrets.json: ${kept} of ${total} Secrets (those without an owner)"
+    (cd "$OUT_DIR" && stat -c '%n %s bytes' state.db token tls.tar secrets.json)
+} > "$tmp"
+publish "$tmp" MANIFEST
+log "done: state.db $(stat -c %s "${OUT_DIR}/state.db") bytes, ${kept} of ${total} Secrets exported, token and tls.tar copied to ${OUT_DIR}"
