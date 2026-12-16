@@ -22,8 +22,15 @@ REPO = Path(__file__).resolve().parent.parent
 
 DOCKER_STUB = """#!/bin/bash
 printf '%s\\0' "$@" >> "$STUB_LOG/docker.calls"; printf '\\n' >> "$STUB_LOG/docker.calls"
-# the existence check for /root/.nas-credentials: say it isn't there
-for a in "$@"; do [[ "$a" == "-f" ]] && exit 1; done
+# root_missing_paths: "... sh -c SCRIPT check PATH...": print the missing ones
+# (/root/.nas-credentials never exists here).
+seen=0
+for a in "$@"; do
+  if [[ $seen == 1 ]]; then
+    [[ -e "$a" && "$a" != /root/* ]] || echo "$a"
+  fi
+  [[ "$a" == "check" ]] && seen=1
+done
 exit 0
 """
 
@@ -113,6 +120,10 @@ class OffsiteFallbackTest(unittest.TestCase):
         self.assertIn(f"{self.srv}/data/k3s/storage/pv-ntfy-data:/src/nas/latest/k3s-volumes/ntfy_ntfy-data:ro", mounts)
         self.assertIn(f"{self.srv}/data/k3s-state-backup:/src/nas/latest/k3s-state:ro", mounts)
         self.assertTrue(any(m.endswith(":/cache") and "restic-offsite-fallback" in m for m in mounts))
+        # sources were checked as root, never bind-mounted directly for the check
+        checks = [c for c in self.docker_runs() if "check" in c]
+        self.assertTrue(checks)
+        self.assertNotIn(f"{self.srv}/data/k3s/storage/pv-ntfy-data:/h{self.srv}/data/k3s/storage/pv-ntfy-data:ro", checks[-1])
         self.assertIn("/src/nas/databases/tasks_2026-12-16_09-30-01.sql.gz", c)
         self.assertIn("/src/nas/databases/energy_monitor_2026-12-16_09-30-01.sql.gz", c)
         self.assertTrue(any(a.startswith("/src/nas/databases/seafile_") for a in c))
@@ -136,7 +147,8 @@ class OffsiteFallbackTest(unittest.TestCase):
         shutil.rmtree(self.srv / "data/k3s/storage/pv-ntfy-data")
         r = self.run_script("backup")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("ntfy-data", r.stderr)
+        self.assertIn("source(s) not found", r.stderr)
+        self.assertIn("pv-ntfy-data", r.stderr)
 
     @unittest.skipUnless("--timeout" in subprocess.run(["flock", "--help"], capture_output=True, text=True).stdout
                          + subprocess.run(["flock", "--help"], capture_output=True, text=True).stderr,

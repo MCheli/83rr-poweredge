@@ -203,7 +203,9 @@ build_mounts() {
     MOUNTS=()
     for spec in "${REQUIRED_SOURCES[@]}"; do
         host="${spec%%:*}"
-        [[ -d "$host" ]] || die "source ${host} not found"
+        # Fallback sources were checked as root (root_missing_paths): the
+        # PVC folders and /root are not visible to mcheli.
+        [[ "$SOURCES_CHECKED_AS_ROOT" == 1 || -d "$host" ]] || die "source ${host} not found"
         MOUNTS+=(-v "${spec}:ro")
     done
     for spec in "${OPTIONAL_SOURCES[@]}"; do
@@ -220,6 +222,23 @@ build_mounts() {
     fi
 }
 HA_MOUNT_DIR=""   # set by ha_backup_targets when HA backups are included
+SOURCES_CHECKED_AS_ROOT=0
+
+# root_missing_paths PATH... -> prints each PATH that doesn't exist, checked
+# by root in a throwaway container (no network; the top-level folders mounted
+# read-only), because mcheli can't look into /data/k3s/storage or /root.
+# Mounting the parents, never the paths themselves: docker would create a
+# missing bind-mount source as an empty root-owned folder.
+root_missing_paths() {
+    local p top tops=() mounts=()
+    for p in "$@"; do
+        top="/$(cut -d/ -f2 <<< "$p")"
+        [[ " ${tops[*]} " == *" ${top} "* ]] || tops+=("$top")
+    done
+    for top in "${tops[@]}"; do mounts+=(-v "${top}:/h${top}:ro"); done
+    docker run --rm --user 0:0 --network none "${mounts[@]}" --entrypoint sh "$RESTIC_IMAGE" \
+        -c 'for p; do [ -e "/h$p" ] || echo "$p"; done' check "$@"
+}
 
 # --- NAS or fallback ----------------------------------------------------------
 nas_present() { mountpoint -q "$NAS_MOUNT" && [[ -d "$NAS_BACKUP" ]]; }
@@ -237,6 +256,7 @@ set_mode() {
     fi
     SNAP_TAG="$FALLBACK_TAG"
     DUMPS_HOST_DIR="${FALLBACK_DIR}/databases"
+    (umask 077; mkdir -p "$DUMPS_HOST_DIR")   # filled by fallback_prepare_dumps
     PG_DUMPS_HOST_DIR="${SRV_ROOT}/data/k3s-pg-dumps"
     REQUIRED_SOURCES=(
         "${DUMPS_HOST_DIR}:/src/nas/databases"
@@ -247,11 +267,11 @@ set_mode() {
         "${SRV_ROOT}/data/k3s-state-backup:/src/nas/latest/k3s-state"
     )
     [[ -d "${HOME}/letsencrypt" ]] && REQUIRED_SOURCES+=("${HOME}/letsencrypt:/src/nas/latest/config/letsencrypt")
-    # Root-only file (fstab's CIFS login); the container runs as root here,
-    # and so does this existence check (mcheli can't look into /root).
-    if docker run --rm --user 0:0 --network none -v /root:/r:ro --entrypoint test \
-            "$RESTIC_IMAGE" -f /r/.nas-credentials 2>/dev/null; then
+    # Root-only file (fstab's CIFS login); the container runs as root here.
+    if [[ -z "$(root_missing_paths /root/.nas-credentials)" ]]; then
         REQUIRED_SOURCES+=("/root/.nas-credentials:/src/nas/latest/config/nas-credentials")
+    else
+        log "fallback: /root/.nas-credentials not found, left out"
     fi
     local item ns pvc pv path
     for item in "${K3S_VOLUMES[@]}"; do
@@ -264,6 +284,11 @@ set_mode() {
         fi
         REQUIRED_SOURCES+=("${path}:/src/nas/latest/k3s-volumes/${ns}_${pvc}")
     done
+    local spec hosts=() missing
+    for spec in "${REQUIRED_SOURCES[@]}"; do hosts+=("${spec%%:*}"); done
+    missing=$(root_missing_paths "${hosts[@]}") || die "fallback: could not check the sources as root"
+    [[ -z "$missing" ]] || die "fallback: source(s) not found: $(tr '\n' ' ' <<< "$missing")"
+    SOURCES_CHECKED_AS_ROOT=1
 }
 
 # Fresh dumps for a fallback run in FALLBACK_DIR/databases, named like
