@@ -1,0 +1,21 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Makes sure the claude-agent login (the Claude Code agent sessions' account)
+# exists with its docker group and ssh key, at boot and whenever host-apply
+# changes this unit file (try-restart; a change to the program alone takes
+# effect at the next boot or with `sudo systemctl restart claude-agent-account`).
+# Its sudo rule is
+# /etc/sudoers.d/claude-agent (full passwordless sudo, Mark's decision
+# 2026-12-16, Tasks #436/#448). Remove: drop both from managed/ by PR (the
+# account itself stays until someone runs userdel).
+[Unit]
+Description=claude-agent login account (user, docker group, ssh key)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=local-fs.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/host-apply/bin/claude-agent-account
+
+[Install]
+WantedBy=multi-user.target

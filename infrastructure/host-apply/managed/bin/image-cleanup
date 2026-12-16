@@ -1,0 +1,346 @@
+#!/usr/bin/python3
+"""image-cleanup: weekly removal of unused container images on 83rr-poweredge.
+
+Installed by host-apply as /usr/local/lib/host-apply/bin/image-cleanup and run
+as root by image-cleanup.service (image-cleanup.timer, weekly). Approved by
+Mark on 2026-12-16 ("Figure out how to make it so that you don't have to ask me
+about that again"; Tasks #290/#385). Everything it does goes to stdout, i.e.
+the journal (journalctl -u image-cleanup), which Fluent Bit ships to OpenSearch.
+
+Docker (no app runs under Docker since the k3s move; it builds the server-built
+images and runs one-off containers such as the off-site backup's restic):
+  - stopped containers (exited/created/dead) created more than --container-age
+    hours ago (default 24, so a `docker run --rm` that is just starting is never
+    touched); running containers are never removed
+  - images that no container uses, created more than --image-age hours ago
+    (default 168) and whose repository is not in the keep list (--keep,
+    default: restic/restic, which offsite-backup.sh runs every 4 hours)
+  - build cache older than --image-age hours
+  - anonymous unused volumes only: `docker volume prune` without --all never
+    removes a named volume, and Docker never removes a volume a container uses
+  - unused networks older than --container-age hours
+
+containerd (k3s): images that are
+  - not used by any container in the CRI (running or exited),
+  - not referenced by any Pod, Deployment, StatefulSet, DaemonSet, CronJob or
+    Job in the cluster (so CronJob images and scaled-to-zero apps stay),
+  - not pinned (the pause image), and
+  - pullable again: an image without a registry digest (one imported with
+    `k3s ctr images import`) is never removed, since nothing could bring it back.
+  Old ReplicaSets are not counted: the digests Image Updater replaced are
+  exactly what this removes. If the cluster can't be listed, the containerd
+  part removes nothing and the run fails.
+
+The local registry (127.0.0.1:5000, homelab-k8s apps/registry) keeps its data
+in the PVC registry-data; nothing here touches PVCs or volumes in use.
+
+  image-cleanup [--dry-run] [--image-age H] [--container-age H] [--keep REPO]...
+                [--skip-docker] [--skip-containerd]
+
+Exit 0 when every step worked, 1 when any step failed (cron-notify.sh then
+sends one ntfy push).
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+DOCKER = os.environ.get("IMAGE_CLEANUP_DOCKER", "/usr/bin/docker")
+K3S = os.environ.get("IMAGE_CLEANUP_K3S", "/usr/local/bin/k3s")
+# k3s runs with --data-dir /data/k3s, so `k3s crictl` doesn't find its config
+# by itself.
+CRI_CONFIG = os.environ.get("CRI_CONFIG_FILE", "/data/k3s/agent/etc/crictl.yaml")
+WORKLOAD_KINDS = "pods,deployments,statefulsets,daemonsets,cronjobs,jobs"
+
+failures = []
+
+
+def log(msg):
+    print(f"image-cleanup: {msg}", flush=True)
+
+
+def fail(msg):
+    failures.append(msg)
+    print(f"image-cleanup: ERROR: {msg}", flush=True)
+
+
+def run(cmd, check=True):
+    env = dict(os.environ, CRI_CONFIG_FILE=CRI_CONFIG)
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd[:4])}: exit {r.returncode}: {r.stderr.strip()[:300]}")
+    return r
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def parse_docker_time(s):
+    """'2026-12-12 14:22:21 +0000 UTC' or RFC 3339 with nanoseconds."""
+    s = s.strip()
+    if len(s) > 10 and s[10] == "T":
+        base = s[:19]
+        return dt.datetime.strptime(base, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    return dt.datetime.strptime(s[:25], "%Y-%m-%d %H:%M:%S %z")
+
+
+def human(n):
+    n = float(n)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return f"{n:.1f} {unit}"
+        n /= 1000
+    return f"{n:.1f} TB"
+
+
+# ---------------------------------------------------------------- Docker
+
+def docker_usage():
+    r = run([DOCKER, "system", "df", "--format", "{{json .}}"])
+    out = []
+    for line in r.stdout.splitlines():
+        d = json.loads(line)
+        out.append(f"{d['Type']} {d['TotalCount']} ({d['Size']})")
+    return ", ".join(out)
+
+
+def docker_containers(dry, max_age_h):
+    ids = run([DOCKER, "ps", "-aq", "--no-trunc", "--filter", "status=exited",
+               "--filter", "status=created", "--filter", "status=dead"]).stdout.split()
+    removed = 0
+    for cid in ids:
+        info = json.loads(run([DOCKER, "inspect", cid]).stdout)[0]
+        age_h = (now() - parse_docker_time(info["Created"])).total_seconds() / 3600
+        name = info["Name"].lstrip("/")
+        if age_h < max_age_h:
+            log(f"docker: keep container {name} (stopped, created {age_h:.0f} h ago)")
+            continue
+        if dry:
+            log(f"docker: would remove container {name} ({info['State']['Status']})")
+        else:
+            r = run([DOCKER, "rm", cid], check=False)
+            if r.returncode != 0:
+                fail(f"docker rm {name}: {r.stderr.strip()[:200]}")
+                continue
+            log(f"docker: removed container {name}")
+        removed += 1
+    return removed
+
+
+def docker_images(dry, max_age_h, keep):
+    used = set()
+    for cid in run([DOCKER, "ps", "-aq", "--no-trunc"]).stdout.split():
+        r = run([DOCKER, "inspect", "-f", "{{.Image}}", cid], check=False)
+        if r.returncode == 0:
+            used.add(r.stdout.strip())
+    images = {}
+    for line in run([DOCKER, "image", "ls", "--no-trunc", "--format", "{{json .}}"]).stdout.splitlines():
+        d = json.loads(line)
+        img = images.setdefault(d["ID"], {"refs": [], "repos": set(), "created": d["CreatedAt"], "size": d["Size"]})
+        if d["Repository"] != "<none>":
+            img["repos"].add(d["Repository"])
+            if d["Tag"] != "<none>":
+                img["refs"].append(f"{d['Repository']}:{d['Tag']}")
+            elif d.get("Digest", "<none>") != "<none>":
+                img["refs"].append(f"{d['Repository']}@{d['Digest']}")
+    removed = 0
+    for iid, img in sorted(images.items(), key=lambda kv: kv[1]["created"]):
+        names = ", ".join(img["refs"]) or iid[7:19]
+        if iid in used:
+            log(f"docker: keep image {names} (used by a container)")
+            continue
+        if img["repos"] & keep:
+            log(f"docker: keep image {names} (keep list)")
+            continue
+        age_h = (now() - parse_docker_time(img["created"])).total_seconds() / 3600
+        if age_h < max_age_h:
+            log(f"docker: keep image {names} (created {age_h:.0f} h ago)")
+            continue
+        if dry:
+            log(f"docker: would remove image {names} ({img['size']})")
+            removed += 1
+            continue
+        # Every tag at once, no --force: Docker refuses an image a container uses.
+        r = run([DOCKER, "rmi"] + (sorted(set(img["refs"])) or [iid]), check=False)
+        if r.returncode != 0:
+            fail(f"docker rmi {names}: {r.stderr.strip()[:200]}")
+            continue
+        log(f"docker: removed image {names} ({img['size']})")
+        removed += 1
+    return removed
+
+
+def docker_cleanup(args):
+    log(f"docker before: {docker_usage()}")
+    n_c = docker_containers(args.dry_run, args.container_age)
+    n_i = docker_images(args.dry_run, args.image_age, set(args.keep))
+    if args.dry_run:
+        log("docker: would prune dangling images, build cache older than "
+            f"{args.image_age} h, anonymous unused volumes, unused networks")
+    else:
+        for cmd in (["image", "prune", "-f"],
+                    ["builder", "prune", "-f", "--filter", f"until={args.image_age}h"],
+                    ["volume", "prune", "-f"],  # anonymous volumes only (no --all)
+                    ["network", "prune", "-f", "--filter", f"until={args.container_age}h"]):
+            r = run([DOCKER] + cmd, check=False)
+            if r.returncode != 0:
+                fail(f"docker {' '.join(cmd[:2])}: {r.stderr.strip()[:200]}")
+                continue
+            last = (r.stdout.strip().splitlines() or [""])[-1]
+            log(f"docker {cmd[0]} prune: {last or 'nothing to remove'}")
+    log(f"docker: {n_c} container(s), {n_i} image(s) {'to remove' if args.dry_run else 'removed'}")
+    log(f"docker after: {docker_usage()}")
+
+
+# ---------------------------------------------------------------- containerd
+
+def normalize(ref):
+    """An image reference as the CRI stores it: (name:tag or None, name@digest or None)."""
+    digest = None
+    if "@" in ref:
+        ref, digest = ref.split("@", 1)
+    name, tag = ref, None
+    last = ref.rsplit("/", 1)[-1]
+    if ":" in last:
+        name, tag = ref.rsplit(":", 1)
+    first = name.split("/", 1)[0]
+    if "/" not in name:
+        name = f"docker.io/library/{name}"
+    elif not ("." in first or ":" in first or first == "localhost"):
+        name = f"docker.io/{name}"
+    if tag is None and digest is None:
+        tag = "latest"
+    return (f"{name}:{tag}" if tag else None, f"{name}@{digest}" if digest else None)
+
+
+def referenced_images():
+    r = run([K3S, "kubectl", "get", WORKLOAD_KINDS, "-A", "-o", "json"])
+    items = json.loads(r.stdout)["items"]
+    refs = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            for key in ("containers", "initContainers", "ephemeralContainers"):
+                for c in o.get(key) or []:
+                    if isinstance(c, dict) and c.get("image"):
+                        refs.add(c["image"])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    for it in items:
+        walk(it.get("spec", {}))
+        # What the kubelet actually resolved (a tag can point at a new digest).
+        for cs in (it.get("status", {}).get("containerStatuses") or []) + \
+                  (it.get("status", {}).get("initContainerStatuses") or []):
+            for k in ("image", "imageID"):
+                if cs.get(k):
+                    refs.add(cs[k])
+    if not items or not refs:
+        raise RuntimeError("the cluster listed no workloads; refusing to remove anything")
+    tags, digests = set(), set()
+    for ref in refs:
+        t, d = normalize(ref)
+        if t:
+            tags.add(t)
+        if d:
+            digests.add(d)
+    return len(items), tags, digests
+
+
+def containerd_usage():
+    r = run([K3S, "crictl", "imagefsinfo"])
+    fs = json.loads(r.stdout)["status"]["imageFilesystems"][0]
+    return int(fs["usedBytes"]["value"])
+
+
+def containerd_cleanup(args):
+    before = containerd_usage()
+    images = json.loads(run([K3S, "crictl", "images", "-o", "json"]).stdout)["images"]
+    log(f"containerd before: {len(images)} images, image filesystem {human(before)}")
+    n_items, tags, digests = referenced_images()
+    in_use = set()
+    for c in json.loads(run([K3S, "crictl", "ps", "-a", "-o", "json"]).stdout)["containers"]:
+        for v in (c.get("imageRef"), (c.get("image") or {}).get("image")):
+            if v:
+                in_use.add(v)
+    log(f"containerd: {n_items} workloads reference {len(tags) + len(digests)} image refs; "
+        f"{len(in_use)} image(s) used by containers")
+    removed, freed_est, kept = 0, 0, 0
+    for img in images:
+        names = img.get("repoTags") or img.get("repoDigests") or [img["id"]]
+        label = names[0]
+        if img["id"] in in_use or any(d in in_use for d in img.get("repoDigests") or []):
+            kept += 1
+            continue
+        if img.get("pinned"):
+            log(f"containerd: keep {label} (pinned)")
+            kept += 1
+            continue
+        if not img.get("repoDigests"):
+            log(f"containerd: keep {label} (no registry digest: imported, can't be pulled again)")
+            kept += 1
+            continue
+        if set(img.get("repoTags") or []) & tags or set(img["repoDigests"]) & digests:
+            kept += 1
+            continue
+        if args.dry_run:
+            log(f"containerd: would remove {label} ({human(img['size'])})")
+        else:
+            r = run([K3S, "crictl", "rmi", img["id"]], check=False)
+            if r.returncode != 0:
+                fail(f"crictl rmi {label}: {r.stderr.strip()[:200]}")
+                continue
+            log(f"containerd: removed {label} ({human(img['size'])})")
+        removed += 1
+        freed_est += int(img["size"])
+    after = containerd_usage()
+    log(f"containerd: kept {kept}, {'would remove' if args.dry_run else 'removed'} {removed} "
+        f"(about {human(freed_est)} of image size)")
+    log(f"containerd after: image filesystem {human(after)} (was {human(before)})")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--dry-run", action="store_true", help="list what would go, remove nothing")
+    p.add_argument("--image-age", type=float, default=168, help="Docker images/build cache: minimum age in hours (168)")
+    p.add_argument("--container-age", type=float, default=24, help="stopped Docker containers/networks: minimum age in hours (24)")
+    p.add_argument("--keep", action="append",
+                   default=os.environ.get("IMAGE_CLEANUP_KEEP", "restic/restic").split(),
+                   help="Docker repository never removed (repeatable; default restic/restic)")
+    p.add_argument("--skip-docker", action="store_true")
+    p.add_argument("--skip-containerd", action="store_true")
+    args = p.parse_args()
+
+    log(f"start{' (dry run)' if args.dry_run else ''}; keep list: {' '.join(sorted(set(args.keep)))}")
+    if not args.skip_docker:
+        if shutil.which(DOCKER) or os.path.exists(DOCKER):
+            try:
+                docker_cleanup(args)
+            except Exception as e:  # noqa: BLE001 - one part failing must not stop the other
+                fail(f"docker: {e}")
+        else:
+            log("docker: not installed, skipped")
+    if not args.skip_containerd:
+        try:
+            containerd_cleanup(args)
+        except Exception as e:  # noqa: BLE001
+            fail(f"containerd: {e}")
+    r = run(["df", "-h", "--output=target,used,avail,pcent", "/data"], check=False)
+    log("disk: " + " | ".join(" ".join(line.split()) for line in r.stdout.strip().splitlines()))
+    if failures:
+        log(f"done with {len(failures)} error(s)")
+        return 1
+    log("done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

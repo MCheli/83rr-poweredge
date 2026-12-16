@@ -38,7 +38,8 @@ make status && make health
 cd ~/83rr-poweredge
 git pull --ff-only && git status            # shared checkout: never reset others' edits
 crontab -l | diff - infrastructure/cron/crontab   # before installing a crontab change
-# install scripts under infrastructure/*/install.sh need root: Mark
+# install scripts under infrastructure/*/install.sh need root: a claude-agent session (full sudo) or Mark;
+# new root-level host changes go into infrastructure/host-apply by PR instead
 ```
 
 ### Quick Commands Reference (on the server, in ~/83rr-poweredge)
@@ -193,10 +194,10 @@ The server checkout is shared: never `git checkout --`/reset a file another sess
 ## Important Warnings
 
 ### NEVER DO
-- ❌ Delete PVCs, namespaces, CNPG clusters or Docker volumes without a verified backup and Mark's yes
+- ❌ Delete PVCs, namespaces, CNPG clusters or other data without a verified backup and Mark's yes
+  (claude-agent has full sudo on the R630: careful with destructive commands)
 - ❌ `kubectl apply/edit/patch` objects Argo CD manages
 - ❌ Print or commit Secret values (`kubectl get secret -o yaml/json`, `.data`); this repo is public
-- ❌ Start a Compose rollback (`make k8s-rollback`) without Mark: data comes back as of the cutover
 - ❌ Expose admin interfaces publicly without authentication
 - ❌ Ignore SSL certificate expiration warnings (Let's Encrypt)
 - ❌ Remove IP-based access control from LAN services

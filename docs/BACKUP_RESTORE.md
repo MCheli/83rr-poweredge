@@ -33,7 +33,7 @@ Rewritten 2026-12-16 for k3s; the Compose-era procedure is in git history.
 | `latest/config/` | the server checkout (with `.env`, nginx certs, `.htpasswd`, openclaw state), `~/letsencrypt`, `/root/.nas-credentials` | secrets in clear, like `latest/k3s-state` |
 | `latest/seafile/` | `/storage/seafile` | Seafile libraries (blocks) and seahub data |
 | `latest/ai-context/`, `latest/ai-context-db/memory.db.gz` | `/data/ai-context`; basic-memory's index via the SQLite backup API | the notes and RAW vaults with their git history |
-| `latest/docker-volumes/` | the old Compose volumes | frozen rollback copies as of each app's cutover (until Tasks #290); not current data |
+| `latest/docker-volumes/` | the old Compose volumes (deleted on the server 2026-12-16, Tasks #290) | their last frozen copies as of each app's cutover, no longer updated; not current data |
 | `pre-upgrade-<date>/` | by hand before an upgrade | the newest one also goes off-site |
 
 Home Assistant writes its own encrypted daily backups (14 kept) to another NAS

@@ -66,8 +66,8 @@ class HostApplyTest(unittest.TestCase):
         self.systemd = self.root / "etc/systemd/system"
         for d in (self.sudoers, self.systemd):
             d.mkdir(parents=True)
-        # A file host-apply never installed (like the host's claude-agent).
-        (self.sudoers / "claude-agent").write_text("# not ours\n")
+        # A file host-apply never installed (a hand-made drop-in).
+        (self.sudoers / "hand-made").write_text("# not ours\n")
         self.origin = self.tmp / "origin"
         shutil.copytree(SRC, self.origin / "infrastructure/host-apply")
         # Start from an empty managed/ whatever the repo's own holds right now.
@@ -132,7 +132,7 @@ class HostApplyTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"applied {head}: ", r.stdout)
         self.assertEqual(self.last_applied(), head)
-        self.assertEqual(sorted(os.listdir(self.sudoers)), ["claude-agent"])
+        self.assertEqual(sorted(os.listdir(self.sudoers)), ["hand-made"])
         # Self-update put the runner's own files under the prefix.
         self.assertTrue((self.root / "usr/local/sbin/host-apply").exists())
         self.assertTrue((self.root / "etc/systemd/system/host-apply.timer").exists())
@@ -158,8 +158,8 @@ class HostApplyTest(unittest.TestCase):
         r = self.run_apply()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(dest.exists())
-        self.assertEqual(sorted(os.listdir(self.sudoers)), ["claude-agent"])
-        self.assertEqual((self.sudoers / "claude-agent").read_text(), "# not ours\n")
+        self.assertEqual(sorted(os.listdir(self.sudoers)), ["hand-made"])
+        self.assertEqual((self.sudoers / "hand-made").read_text(), "# not ours\n")
         self.assertNotIn("sudoers zz-canary", self.manifest())
 
     def test_unverified_commit_is_refused(self):
@@ -186,12 +186,12 @@ class HostApplyTest(unittest.TestCase):
         self.assertNotEqual(old, new)
 
     def test_unmanaged_file_of_same_name_is_left_alone(self):
-        self.put("sudoers.d/claude-agent", "# ours?\n")
+        self.put("sudoers.d/hand-made", "# ours?\n")
         self.commit("collide")
         r = self.run_apply()
         self.assertEqual(r.returncode, 1)
         self.assertIn("was not installed by host-apply", r.stdout)
-        self.assertEqual((self.sudoers / "claude-agent").read_text(), "# not ours\n")
+        self.assertEqual((self.sudoers / "hand-made").read_text(), "# not ours\n")
         self.assertIsNone(self.last_applied())
 
     def test_invalid_sudoers_is_not_installed(self):

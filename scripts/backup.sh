@@ -21,13 +21,15 @@
 #   - OpenSearch's data (90 days of logs) and Fluent Bit's tail positions —
 #     logs and ephemeral state.
 #   - Docker and containerd images — reproducible from ghcr.io / dockerhub
-#     (the locally built ones from this repo).
+#     (the locally built ones from this repo); image-cleanup.timer (host-apply)
+#     removes the unused ones weekly.
 #
 # What runs where (k3s since the 2026-12 move, MCheli/homelab-k8s): app
 # databases are dumped from their CloudNativePG pods (or the Compose container
 # when a rollback runs it), the CNPG nightly dumps and the k3s PVCs are
-# mirrored, and the Docker volumes still on disk are mirrored as the frozen
-# rollback copies they are (until Mark agrees to delete them, task #290).
+# mirrored. The old Compose Docker volumes were deleted on 2026-12-16 (Mark's
+# yes, Tasks #290/#385); the NAS keeps their last frozen copies under
+# latest/docker-volumes/, which this script no longer touches.
 # =============================================================================
 
 set -euo pipefail
@@ -147,7 +149,7 @@ record_failure() {
 # With this cap it hits ENOMEM and dies in seconds instead. 8 GiB, in KiB.
 # sudo does not reset RLIMIT_AS, so the rsync child inherits this limit.
 # Idle I/O class too (inherited through sudo the same way, so the sudoers
-# rule still sees the bare rsync command): the PVCs and Docker volumes share
+# rule still sees the bare rsync command): the PVCs share
 # /data (sdg) with k3s's SQLite datastore, and a full-speed ARK mirror once
 # stalled it for a minute (2026-12-09 02:25 UTC: leader-election restarts).
 # mq-deadline honours the class and ages idle requests after 10 s, so the
@@ -402,11 +404,13 @@ backup_k3s_volumes() {
             continue
         fi
         mkdir -p "${dest_root}/${ns}_${pvc}"
-        # Same leading args as backup_docker_volumes: the NOPASSWD rule in
-        # /etc/sudoers.d/backup matches `/usr/bin/rsync -aL --delete *`.
-        # steamapps/compatdata: ARK's Proton prefix (asa-data), never with -L
-        # (its dosdevices/z: -> / recursed the whole host, incident 2026-05-17;
-        # see backup_docker_volumes).
+        # Keep `-aL --delete` as the literal leading args: the NOPASSWD rule
+        # in /etc/sudoers.d/backup matches `/usr/bin/rsync -aL --delete *`.
+        # steamapps/compatdata: ARK's Proton prefix (asa-data), purely
+        # regenerable Wine state, never with -L: its dosdevices/z: -> /
+        # recursed the whole filesystem and OOM-killed the host (incident
+        # 2026-05-17), and its dangling symlinks make rsync exit 23. The real
+        # ARK data (ShooterGame/Saved/...) lives outside it.
         # mirror_rsync: exit 0/24 ok, anything else retried once (NAS checked
         # first); the 2026-12-15 failure was one SMB drop during ARK's .pak.
         if mirror_rsync "k3s volume ${ns}/${pvc}" \
@@ -421,7 +425,6 @@ backup_k3s_volumes() {
     success "k3s volumes backed up: ${dest_root}"
 }
 
-# Backup Docker volumes
 # k3s cluster state (DR gap 12, 2026-12-16): k3s-state-backup.service (root,
 # host-apply, 01:45 UTC) writes a consistent copy of the SQLite datastore, the
 # server token, the TLS folder and the Secrets no controller owns to
@@ -455,87 +458,6 @@ backup_k3s_state() {
         return 0
     fi
     success "k3s state copied (${age_h} h old)"
-}
-
-backup_docker_volumes() {
-    log "Backing up Docker volumes..."
-    local volumes_dir="${BACKUP_ROOT}/latest/docker-volumes"
-
-    # List of important volumes to backup (arguments, if given, replace it:
-    # for a by-hand run of selected volumes)
-    local volumes=(
-        # Grafana and Prometheus run in k3s since 2026-12-07 (live data:
-        # backup_k3s_volumes); these are the rollback copies as of the cutover.
-        "83rr-poweredge_grafana_data"
-        "83rr-poweredge_prometheus_data"
-        # Minecraft, Plex and ARK run in k3s since 2026-12-07 (live data:
-        # backup_k3s_volumes); these three are the rollback copies as of the cutover.
-        "83rr-poweredge_minecraft_data_local"
-        "83rr-poweredge_plex_config"
-        "83rr-poweredge_tallied_db_data"
-        "83rr-poweredge_tasks_db_data"
-        "83rr-poweredge_cookbook_db_data"
-        "83rr-poweredge_knowledge_data"         # Knowledge rollback copy as of its 2026-12-07 k3s cutover (live: knowledge/knowledge-data)
-        "83rr-poweredge_energy_monitor_db_data"
-        "83rr-poweredge_energy_monitor_data"
-        "83rr-poweredge_asa_server_files"
-        "83rr-poweredge_uptime_kuma_data"       # monitors, notifications, status page (SQLite)
-        # ntfy and Dependency-Track run in k3s since 2026-12-07 (live data:
-        # backup_k3s_volumes); these two Compose volumes are the rollback copies
-        # as of the cutover.
-        "83rr-poweredge_ntfy_data"              # ntfy users, access rules, tokens (user.db)
-        "83rr-poweredge_deptrack_data"          # Dependency-Track KEK keyset (decrypts DB secrets) + file storage
-    )
-    if [[ $# -gt 0 ]]; then
-        volumes=("$@")
-    fi
-
-    if [[ "$DRY_RUN" == true ]]; then
-        echo "  Would backup volumes to ${volumes_dir}:"
-        for vol in "${volumes[@]}"; do
-            echo "    - ${vol}"
-        done
-        return
-    fi
-
-    mkdir -p "${volumes_dir}"
-
-    for vol in "${volumes[@]}"; do
-        local vol_path="/var/lib/docker/volumes/${vol}/_data"
-        local dest="${volumes_dir}/${vol}"
-
-        if [[ -d "${vol_path}" ]] || sudo test -d "${vol_path}" 2>/dev/null; then
-            log "  Backing up volume: ${vol}"
-            mkdir -p "${dest}"
-            # -L derefs symlinks (CIFS can't store them). The ASA volume
-            # carries a Proton/Wine prefix at steamapps/compatdata/<id>/ —
-            # purely regenerable Wine state (registry, fake C: drive, fonts,
-            # system DLLs). With -L its `dosdevices/z: -> /` recursed the
-            # whole filesystem infinitely and OOM-killed the host (incident
-            # 2026-05-17); it also holds hundreds of dangling symlinks that
-            # make rsync exit 23. The real ARK data (ShooterGame/Saved/...)
-            # lives OUTSIDE compatdata, so exclude the whole prefix — same
-            # "regenerable cache" rationale as the other excluded asa_* vols.
-            # --safe-links + the 8 GiB safe_rsync cap are belt-and-suspenders.
-            # NOTE: keep `-aL --delete` as the literal leading args — the
-            # NOPASSWD rule in /etc/sudoers.d/backup matches
-            # `/usr/bin/rsync -aL --delete *`, so any flag inserted before
-            # --delete breaks passwordless sudo for the (mcheli) cron run.
-            local rsync_opts=(-aL --delete --safe-links
-                --exclude 'steamapps/compatdata')
-            # rsync exit 24 = source files vanished mid-copy (benign on live
-            # volumes/DBs). mirror_rsync treats 0 and 24 as success and retries
-            # anything else once (lib/backup-mirror.sh).
-            if ! mirror_rsync "${vol}" sudo rsync "${rsync_opts[@]}" "${vol_path}/" "${dest}/"; then
-                record_failure "Docker volume: ${vol} (rsync exit ${MIRROR_RC})"
-                continue
-            fi
-        else
-            log "  Volume not found, skipping: ${vol}"
-        fi
-    done
-
-    success "Docker volumes backed up"
 }
 
 # Backup configuration files
@@ -917,7 +839,6 @@ main() {
     step_begin "k3s Postgres dumps";  backup_k3s_pg_dumps;   step_end
     step_begin "k3s volumes";         backup_k3s_volumes;    step_end
     step_begin "k3s cluster state";   backup_k3s_state;      step_end
-    step_begin "Docker volumes";      backup_docker_volumes; step_end
 
     # Create daily snapshot
     step_begin "Daily snapshot"; create_snapshot "daily"; step_end
