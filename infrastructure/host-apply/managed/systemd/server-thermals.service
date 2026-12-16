@@ -1,0 +1,40 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Every-minute read-only fan/temperature/power reading from the R630's iDRAC
+# over in-band IPMI (server-thermals.timer): writes logs/textfile/server-thermals.prom
+# (homelab_ipmi_*, Grafana System Metrics "Fans, temperatures and power").
+# Not wrapped in cron-notify on purpose: a one-minute job would push on every
+# IPMI hiccup; a failed read shows as homelab_ipmi_read_ok 0 and a failed unit.
+# Never sets a fan or thermal setting. Approved by Mark on 2026-12-16.
+# Remove: drop it from managed/ by PR.
+[Unit]
+Description=R630 fans, temperatures and power from the iDRAC (read-only, textfile metrics)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/host-apply/bin/server-thermals --textfile-dir /home/mcheli/83rr-poweredge/logs/textfile --state-dir /var/lib/server-thermals
+TimeoutStartSec=2min
+Nice=10
+IOSchedulingClass=idle
+# Root for /dev/ipmi0, but the rest of the system is read-only to it: it may
+# write only the textfile directory and its own state directory (the SDR cache),
+# and the only device it may open is the IPMI one.
+StateDirectory=server-thermals
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mcheli/83rr-poweredge/logs/textfile
+DevicePolicy=closed
+DeviceAllow=char-ipmidev rw
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes

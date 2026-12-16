@@ -1,0 +1,230 @@
+#!/usr/bin/python3 -I
+"""server-thermals: the R630's fans, temperatures and power from its iDRAC, every minute.
+
+Installed by host-apply as /usr/local/lib/host-apply/bin/server-thermals and run as
+root by server-thermals.service (timer: every minute). Read-only: it asks the iDRAC
+for sensor readings over the in-band IPMI driver (/dev/ipmi0) and never sends a
+command that sets anything (no fan or thermal setting is touched).
+
+    server-thermals [--textfile-dir DIR] [--state-dir DIR] [--ipmitool PATH]
+
+Two ipmitool calls per run:
+  ipmitool -S CACHE sdr elist full   fans (RPM), temperatures (inlet, exhaust, both
+                                     CPUs), PSU current and voltage, iDRAC power sensor
+  ipmitool dcmi power reading        instantaneous power draw (watts)
+The SDR repository (the sensor list) is cached in STATE_DIR/sdr.cache: a read with
+the cache takes ~0.1 s instead of ~1.5 s. The cache is rebuilt when it is a day
+old, and once more when a read through it fails (a firmware update can change it).
+
+Writes DIR/server-thermals.prom atomically (temp file in DIR, then rename):
+
+    homelab_ipmi_read_ok                          1 fans and temperatures read, 0 not
+    homelab_ipmi_fan_rpm{sensor}                  Fan1A .. Fan7B
+    homelab_ipmi_temperature_celsius{sensor}      Inlet Temp, Exhaust Temp, CPU1 Temp, CPU2 Temp
+    homelab_ipmi_power_watts{source}              dcmi (or sdr when DCMI gives nothing)
+    homelab_ipmi_current_amps{sensor}             PSU input current
+    homelab_ipmi_voltage_volts{sensor}            PSU input voltage
+    homelab_ipmi_fans_found
+    homelab_ipmi_run_duration_seconds
+    homelab_ipmi_last_run_timestamp_seconds
+
+The iDRAC names both CPU sensors "Temp"; their entity (3.1, 3.2) gives CPU1/CPU2.
+Exit 0 when fans and temperatures were read and the file written, 1 otherwise
+(systemd then shows the unit failed until the next good run; no push: a one-minute
+job would page on every IPMI hiccup), 2 usage.
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+TEXTFILE_DIR = "/home/mcheli/83rr-poweredge/logs/textfile"
+STATE_DIR = "/var/lib/server-thermals"
+IPMITOOL = "/usr/bin/ipmitool"
+CACHE_MAX_AGE = 86400
+TIMEOUT = 30
+
+UNITS = {  # reading unit in `sdr elist` -> kind
+    "RPM": "fan",
+    "degrees C": "temperature",
+    "Watts": "power",
+    "Amps": "current",
+    "Volts": "voltage",
+}
+READING = re.compile(r"^(-?\d+(?:\.\d+)?)\s+(.+)$")
+DCMI_NOW = re.compile(r"Instantaneous power reading:\s*(\d+(?:\.\d+)?)\s*Watts")
+
+
+def ipmi(ipmitool, args, timeout=TIMEOUT):
+    """Run ipmitool; return (exit code, stdout). Never raises."""
+    try:
+        p = subprocess.run([ipmitool, *args], capture_output=True, text=True,
+                           timeout=timeout, check=False)
+        return p.returncode, p.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return -1, f"ipmitool did not answer: {e}"
+
+
+def parse_sdr(text):
+    """Parse `sdr elist full` lines: name | id | status | entity | reading.
+
+    Returns {kind: {sensor: value}} for readings with a known unit; "No Reading",
+    "Disabled" and percent sensors are skipped.
+    """
+    out = {k: {} for k in UNITS.values()}
+    for line in text.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) != 5:
+            continue
+        name, _sid, _status, entity, reading = parts
+        m = READING.match(reading)
+        if not name or not m or m.group(2) not in UNITS:
+            continue
+        kind = UNITS[m.group(2)]
+        if name == "Temp" and entity.startswith("3."):  # processor entity, instance N
+            name = f"CPU{entity.split('.', 1)[1]} Temp"
+        if name in out[kind]:
+            name = f"{name} ({entity})"
+        out[kind][name] = float(m.group(1))
+    return out
+
+
+def read_sdr(ipmitool, cache, max_age, now):
+    """Read the SDR through the cache, rebuilding it when old or when a read fails."""
+    def fresh():
+        try:
+            return now - os.stat(cache).st_mtime < max_age
+        except OSError:
+            return False
+
+    def rebuild():
+        tmp = cache + ".new"
+        try:
+            os.unlink(tmp)  # a leftover from a killed run
+        except OSError:
+            pass
+        rc, _ = ipmi(ipmitool, ["sdr", "dump", tmp], timeout=120)
+        if rc == 0 and os.path.exists(tmp):
+            os.replace(tmp, cache)
+            return True
+        for f in (tmp, cache):
+            try:
+                os.unlink(f)
+            except OSError:
+                pass
+        return False
+
+    for attempt in (1, 2):
+        if not fresh() or attempt == 2:
+            rebuild()
+        args = (["-S", cache] if fresh() else []) + ["sdr", "elist", "full"]
+        rc, out = ipmi(ipmitool, args)
+        sensors = parse_sdr(out) if rc == 0 else None
+        if sensors and sensors["fan"] and sensors["temperature"]:
+            return sensors, ""
+        why = f"sdr elist exit {rc}" if rc else "sdr elist gave no fan or temperature"
+    return parse_sdr(out) if rc == 0 else {k: {} for k in UNITS.values()}, why
+
+
+def read_dcmi(ipmitool):
+    rc, out = ipmi(ipmitool, ["dcmi", "power", "reading"])
+    m = DCMI_NOW.search(out) if rc == 0 else None
+    # A DCMI reading of 0 W means "not activated / no reading", not a dark server.
+    return float(m.group(1)) if m and float(m.group(1)) > 0 else None
+
+
+def esc(v):
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def num(v):
+    return str(int(v)) if float(v).is_integer() else repr(round(v, 3))
+
+
+def render(s, power, power_source, read_ok, duration, now):
+    out = []
+
+    def metric(name, help_, rows):
+        out.append(f"# HELP {name} {help_}")
+        out.append(f"# TYPE {name} gauge")
+        for labels, value in rows:
+            lab = ",".join(f'{k}="{esc(v)}"' for k, v in labels.items())
+            out.append(f"{name}{{{lab}}} {num(value)}" if lab else f"{name} {num(value)}")
+
+    def per_sensor(kind):
+        return [({"sensor": n}, v) for n, v in sorted(s[kind].items())]
+
+    metric("homelab_ipmi_read_ok", "1 if the iDRAC's fan and temperature sensors were read.",
+           [({}, read_ok)])
+    metric("homelab_ipmi_fan_rpm", "Fan speed from the iDRAC (IPMI SDR).", per_sensor("fan"))
+    metric("homelab_ipmi_temperature_celsius",
+           "Temperature from the iDRAC (inlet, exhaust, CPU1/CPU2).", per_sensor("temperature"))
+    metric("homelab_ipmi_power_watts", "Power draw of the server (DCMI instantaneous, else the SDR sensor).",
+           [({"source": power_source}, power)] if power is not None else [])
+    metric("homelab_ipmi_current_amps", "PSU input current from the iDRAC.", per_sensor("current"))
+    metric("homelab_ipmi_voltage_volts", "PSU input voltage from the iDRAC.", per_sensor("voltage"))
+    metric("homelab_ipmi_fans_found", "Fans with an RPM reading.", [({}, len(s["fan"]))])
+    metric("homelab_ipmi_run_duration_seconds", "How long the last server-thermals run took.",
+           [({}, round(duration, 3))])
+    metric("homelab_ipmi_last_run_timestamp_seconds", "When server-thermals last finished.", [({}, now)])
+    return "\n".join(out) + "\n"
+
+
+def write_atomic(directory, name, text):
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(directory, name))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Read-only iDRAC fans/temperatures/power; writes node-exporter textfile metrics.")
+    ap.add_argument("--textfile-dir", default=TEXTFILE_DIR)
+    ap.add_argument("--state-dir", default=STATE_DIR, help="where the SDR cache lives")
+    ap.add_argument("--ipmitool", default=IPMITOOL)
+    ap.add_argument("--cache-max-age", type=int, default=CACHE_MAX_AGE, help="seconds (default 1 day)")
+    args = ap.parse_args(argv)
+
+    start = time.monotonic()
+    now = int(time.time())
+    problems = []
+    try:
+        os.makedirs(args.state_dir, exist_ok=True)
+    except OSError as e:
+        problems.append(f"state dir {args.state_dir}: {e}")
+    sensors, why = read_sdr(args.ipmitool, os.path.join(args.state_dir, "sdr.cache"),
+                            args.cache_max_age, now)
+    read_ok = int(not why)
+    if why:
+        problems.append(why)
+    power, source = read_dcmi(args.ipmitool), "dcmi"
+    if power is None:
+        power = sensors["power"].get("Pwr Consumption")
+        source = "sdr"
+    duration = time.monotonic() - start
+    try:
+        write_atomic(args.textfile_dir, "server-thermals.prom",
+                     render(sensors, power, source, read_ok, duration, now))
+    except OSError as e:
+        problems.append(f"could not write {args.textfile_dir}/server-thermals.prom: {e}")
+    for p in problems:
+        print(f"PROBLEM: {p}", file=sys.stderr)
+    fans = sensors["fan"].values()
+    temps = " ".join(f"{n}={num(v)}" for n, v in sorted(sensors["temperature"].items()))
+    print(f"server-thermals: {len(fans)} fans {num(min(fans)) if fans else '-'}-{num(max(fans)) if fans else '-'} RPM, "
+          f"{temps or 'no temperatures'}, power={num(power) if power is not None else '-'} W ({source}), "
+          f"{duration:.2f} s, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
