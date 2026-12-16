@@ -93,7 +93,7 @@ Per-app manifests: homelab-k8s `apps/<namespace>`. The column "notes" keeps what
 | seafile (+ MariaDB, Redis, notification) | 30201 web, 30202 notification | `/storage/seafile` hostPath; digests in homelab-k8s `apps/seafile/kustomization.yaml`; upgrades: dump first (`docs/seafile-upgrade-2026-11.md` for the 12/13 changes) |
 | plex | hostNetwork (32400) | config PVC `plex-config`, `/storage/media` read-only; digest-pinned, must stay ≥ 1.43.3.10861; unauthenticated public requests get 401 (the edge's pod address is outside `allowedNetworks`) |
 | minecraft | hostPort 25565 | Paper, world on PVC `minecraft-data`; DNS-only record |
-| asa (ARK) | hostPort 7777/udp | PVC `asa-data`; passwords from Secret `asa-env` rendered into `GameUserSettings.ini` from the template in `infrastructure/asa/config/`; ignores SIGTERM, so saves go over RCON first |
+| asa (ARK) | hostPort 7777/udp | PVC `asa-data`; passwords from Secret `asa-env` rendered into `GameUserSettings.ini` from the template in `infrastructure/asa/config/`; SIGTERM never reaches ARK, so the pod's preStop hook saves over RCON on every stop; off by default (scaled to 0, games portal) |
 | ntfy | 30105 | all alerts (topic `homelab`, deny-all auth); `server.yml` ConfigMap; user/ACL admin `kubectl -n ntfy exec deploy/ntfy -- ntfy user|access|token ...` |
 | uptime-kuma | 30164 | https://status.markcheli.com; monitors/notification/status page from `scripts/setup_uptime_kuma.py`; ARK is a push monitor |
 | prometheus, node-exporter | 30160; DaemonSet | 30-day TSDB on PVC; scrapes kube-state-metrics (30910), node-exporter (plus cron textfile metrics in `logs/textfile/`), the kubelet's cAdvisor (job `cadvisor`) and the edge's exporter |

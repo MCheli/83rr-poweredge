@@ -15,17 +15,20 @@
 #              lazy umount as the fallback; never blocks. Unmounted first, while
 #              the NAS is still up. Mount state is read from /proc/mounts, which
 #              never touches the (maybe dead) share.
-#   asa        ARK ignores SIGTERM under Proton, so the shutdown's stop ends in
-#              SIGKILL. RCON Broadcast + SaveWorld first, then wait until the
-#              .ark file is rewritten (about 4 s on 2026-11-25).
+#   asa        RCON Broadcast + SaveWorld, then wait until the .ark file is
+#              rewritten (about 4 s on 2026-11-25, 3 s on 2026-12-16). The pod's
+#              own preStop hook (homelab-k8s apps/asa) saves too, but only if
+#              k3s gets to stop the pod before the halt; this does not rely on it.
 #   minecraft  RCON say + `save-all flush` (synchronous). SIGTERM at shutdown
 #              then stops it the normal way.
 # Both game servers run in k3s since 2026-12-07 (namespaces asa, minecraft):
 # the RCON commands go through `k3s kubectl exec`, or `docker exec` when the
 # Compose container runs instead (after a rollback).
-# Nothing is stopped here: a manual `docker stop` would mark an unless-stopped
-# container as stopped by hand, and scaling a Deployment to 0 would keep it
-# off when the R630 boots after the outage.
+# Since 2026-12-16 both games are OFF by default (scaled to 0; the games
+# portal, games.markcheli.com, scales them to 1 on demand). A game scaled to 0
+# has no pod and nothing to save: it is skipped with "off (scaled to 0)".
+# Nothing is stopped or scaled here: scaling to 0 would keep a game off when
+# the R630 boots after the outage even if someone was playing.
 #
 # Hard cap: DEADLINE seconds for the whole script (both callers also wrap it
 # in `timeout 120`). Every step is best effort: a missing container, docker,
@@ -71,6 +74,13 @@ where() {
     fi
 }
 running() { [[ -n "$(where "$1")" ]]; }
+# why_not_running NAME: the log reason when NAME has no Ready pod.
+why_not_running() {
+    local want
+    want=$(timeout "$(left 10)" "${K3S_KUBECTL[@]}" -n "$1" get deploy "$1" -o jsonpath='{.spec.replicas}' 2>/dev/null) ||
+        { echo "no Deployment (or k3s unreachable)"; return; }
+    if [[ "$want" == 0 ]]; then echo "off (scaled to 0)"; else echo "pod not Ready (still starting?)"; fi
+}
 # gexec SECONDS NAME CMD...: run CMD in the game server, wherever it runs,
 # killed after SECONDS.
 gexec() {
@@ -103,7 +113,7 @@ unmount_nas() {
 
 save_ark() {
     local before after t
-    if ! running asa; then log "asa: not running, skipped"; return; fi
+    if ! running asa; then log "asa: $(why_not_running asa), skipped"; return; fi
     before=$(gexec "$(left 10)" asa stat -c %Y "$ARK_SAVE" 2>/dev/null || echo 0)
     gexec "$(left 10)" asa asa-ctrl rcon --exec "Broadcast $MSG" >/dev/null 2>&1 || true
     if ! gexec "$(left 30)" asa asa-ctrl rcon --exec SaveWorld >/dev/null 2>&1; then
@@ -123,7 +133,7 @@ save_ark() {
 }
 
 save_minecraft() {
-    if ! running minecraft; then log "minecraft: not running, skipped"; return; fi
+    if ! running minecraft; then log "minecraft: $(why_not_running minecraft), skipped"; return; fi
     gexec "$(left 10)" minecraft rcon-cli say "$MSG" >/dev/null 2>&1 || true
     if gexec "$(left 45)" minecraft rcon-cli save-all flush >/dev/null 2>&1; then
         log "minecraft: world saved (save-all flush)"

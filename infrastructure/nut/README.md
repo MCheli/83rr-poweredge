@@ -46,13 +46,14 @@ The UPS is named **`ups`** (it was `cp1500` until 2026-11-25) because DSM's
      share is gone, and concurrent runs wait for each other (`flock`).
    - **Game worlds:** `pre-shutdown.sh` saves ARK (`asa`: RCON `Broadcast`, then
      `SaveWorld`, then waits until the `.ark` file has been rewritten; about 4 s) and
-     Minecraft (RCON `say`, then `save-all flush`). ARK ignores SIGTERM under Proton,
-     so the shutdown's `docker stop` always ends in SIGKILL (docker.service stops
-     after 90 s). Without the save, everything since the last autosave (every ~2 h 15 min)
-     would be lost. Minecraft stops cleanly on SIGTERM; the flush just makes sure
-     nothing depends on its 10 s stop timeout.
-   - It saves but does **not** `docker stop` them: a manual stop marks an
-     `unless-stopped` container as stopped by hand, and Docker would then leave it off
+     Minecraft (RCON `say`, then `save-all flush`), through `k3s kubectl exec`. A halt
+     doesn't promise that k3s stops the pods first (the asa pod's preStop hook would
+     save too), and without a save everything since the last autosave (every ~2 h
+     15 min) would be lost.
+   - **Games off by default** (since 2026-12-16, the games portal starts them on
+     demand): a game scaled to 0 has no pod and is logged as `off (scaled to 0),
+     skipped`; one whose pod isn't Ready yet as `pod not Ready (still starting?)`.
+   - It saves but does **not** stop or scale them: scaling to 0 would keep a game off
      when the R630 boots after the outage.
    - Every step is best effort (a missing container or an RCON failure is logged under
      `nut-pre-shutdown` and skipped) and the script always exits 0, so the shutdown
