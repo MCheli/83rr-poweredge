@@ -3,4 +3,3 @@
 # line disables and stops the unit. Only units host-apply installed qualify.
 smart-health.timer
 k3s-state-backup.timer
-mnt-critical.automount
