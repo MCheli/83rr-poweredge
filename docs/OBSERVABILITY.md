@@ -212,6 +212,11 @@ namespace for the pod's network counters. From the host:
 `curl http://192.168.1.179:30160/api/v1/query?query=up`; from the LAN, the UI.
 `infrastructure/monitoring/prometheus.yml` here is only the Compose rollback's copy.
 
+**node-exporter built-ins** used by rules besides the usual CPU/memory/filesystem: the
+mdadm collector (on by default, `/proc/mdstat`): `node_md_state{device,state}`,
+`node_md_disks{state="active|failed|spare"}`, `node_md_disks_required`,
+`node_md_blocks`, `node_md_blocks_synced`.
+
 **Textfile metrics**: node-exporter reads `logs/textfile/*.prom` (hostPath into
 the DaemonSet), written by cron scripts (alert metrics, cron job results,
 Dependency-Track gauges). The list of files and metrics is under "Alerting" below.
@@ -299,6 +304,9 @@ to the same contact point.
 | UPS on battery (`hl-ups-on-battery`) | `homelab_ups_on_battery > 0` | 1 m | warning (backstop; NUT sends the loud push itself) |
 | Alert metrics stale (`hl-alert-metrics-stale`) | `logs/textfile/homelab-alerts.prom` missing or > 10 min old | 5 m | warning |
 | node-exporter textfile parse error (`hl-textfile-error`) | `node_textfile_scrape_error > 0` | 10 m | warning |
+| RAID array degraded (`hl-md-degraded`) | md0 (`/storage`, RAID 5 over the six SSDs) has a member missing (`node_md_disks_required` − `node_md_disks{state="active"}`) or marked failed (`node_md_disks{state="failed"}`); text says how to replace the disk | 1 m | critical |
+| RAID array inactive or not reported (`hl-md-inactive`) | `node_md_state{device="md0",state="inactive"}` is 1; no data (md0 not assembled) alerts too | 5 m | critical |
+| RAID array resync or rebuild running (`hl-md-resync`) | `node_md_state` is `resync`, `recovering` or `check` (the monthly scrub too), with % done | 1 m | warning |
 | Disk SMART health failed (`hl-smart-health-failed`) | a disk read by `smart-health` and not PASSED | 1 m | critical |
 | Disk SMART check blind (`hl-smart-disks-missing`) | fewer than 8 disks read, or the last run > 2 h 10 min old; no data (file gone) alerts too | 10 m | critical |
 | Disk bad-sector counters rising (`hl-smart-counters-rising`) | SMART attribute 5, 187, 197 or 198 higher than 6 h ago | 1 m | critical |
@@ -372,6 +380,11 @@ sends "recovered". New cron jobs must be added the same way:
   succeed. Poll `http://192.168.1.179:30105/<topic>/json?poll=1`, then delete the
   temporary objects and `ntfy access --reset` both ACLs. All three arrived within a
   minute.
+- RAID rules (2026-12-16): a temporary copy of `hl-md-degraded` with the threshold
+  at `> -1` (true on a healthy array) in its own rule group, made through the
+  provisioning API with `X-Disable-Provenance: true`, went through the real policy to
+  `ntfy-high` and reached `homelab` at priority 4 thirty seconds after it fired; then
+  `DELETE /api/v1/provisioning/alert-rules/<uid>`. Never test by failing a disk.
 
 ---
 
