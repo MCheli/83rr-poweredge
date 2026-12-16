@@ -15,10 +15,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Jobs run on the self-hosted runners on Mark's R630 (label r630, free). A pull request
+# from a fork runs on GitHub's runners instead, so an outside contributor's code never
+# runs on the server (MCheli/.github README, "Runs, permissions and cost").
 jobs:
   unit:
     name: Unit tests and lockfile
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'r630' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +31,12 @@ jobs:
         with:
           version: "0.13.13"
           enable-cache: true
+      # make ships with GitHub's ubuntu-latest image but not with the self-hosted runner image.
+      - name: Install make
+        run: |
+          command -v make >/dev/null && exit 0
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 make
       # uv.lock and requirements.txt in step with pyproject.toml.
       - run: make check-lock
       # Python from .python-version (3.12, the server's), venv at ./venv.
@@ -36,12 +45,18 @@ jobs:
 
   shellcheck:
     name: Shellcheck (host-apply)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'r630' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # shellcheck ships with the ubuntu-latest image. Only the root runner and
-      # what it runs; the older scripts are not shellcheck-clean yet.
+      # shellcheck ships with GitHub's ubuntu-latest image but not with the self-hosted
+      # runner image; there it comes from Ubuntu's own package (same 24.04 version).
+      - name: Install shellcheck
+        run: |
+          command -v shellcheck >/dev/null && exit 0
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 shellcheck
+      # Only the root runner and what it runs; the older scripts are not shellcheck-clean yet.
       - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh
