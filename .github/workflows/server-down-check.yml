@@ -2,9 +2,14 @@
 # Every alert route of the homelab runs on the server itself, so a dead server,
 # power cut or internet outage would tell nobody. This runs on GitHub's runners:
 # it fetches three public sites that only the server's edge nginx serves. Only if
-# ALL of them fail does the job fail, and GitHub emails the workflow's owner about
-# the failed scheduled run (docs/OBSERVABILITY.md, "Off-site server check").
-# Not a PR check: schedule and manual runs only. No actions, just curl.
+# ALL of them fail is the server called down. Then:
+#   1. one issue labelled `server-down` is opened, assigned to and mentioning MCheli
+#      (a "participating" notification, which reaches Mark's inbox; Actions
+#      failure emails don't). While it is open, later failing runs add nothing.
+#   2. the job fails (GitHub's failed-run notification, if Mark has it on).
+# The first passing run after that comments "Back up at <time>" and closes it.
+# docs/OBSERVABILITY.md, "Off-site server check". Not a PR check: schedule and
+# manual runs only. No actions, just curl and the runner's gh.
 name: server-down-check
 
 on:
@@ -13,11 +18,12 @@ on:
   workflow_dispatch:
     inputs:
       force_failure:
-        description: "Check an unreachable host instead, to test the failure email"
+        description: "Check an unreachable host instead, to test the issue and failure route"
         type: boolean
         default: false
 
-permissions: {}
+permissions:
+  issues: write
 
 concurrency:
   group: server-down-check
@@ -28,8 +34,15 @@ jobs:
     name: Server reachable from outside
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      LABEL: server-down
+      ISSUE_TITLE: "Home server is not answering (outside check)"
     steps:
       - name: Fetch the public sites
+        id: probe
         env:
           FORCE_FAILURE: ${{ inputs.force_failure && 'true' || 'false' }}
         run: |
@@ -42,18 +55,53 @@ jobs:
             urls="https://server-down-check.invalid/"
           fi
           up=0
+          report=""
           for url in $urls; do
             code=$(curl -sS -o /dev/null -w '%{http_code}' \
               --max-time 20 --retry 2 --retry-delay 10 --retry-all-errors \
               -A "server-down-check (GitHub Actions)" "$url" 2>/dev/null) || true
             code=${code:-000}
             echo "$url -> $code"
+            report="${report}- ${url} -> ${code}"$'\n'
             case "$code" in
               2??|3??) up=$((up + 1)) ;;
             esac
           done
+          printf '%s' "$report" > "$RUNNER_TEMP/report.md"
           if [ "$up" -eq 0 ]; then
+            echo "down=true" >> "$GITHUB_OUTPUT"
             echo "::error::No public site answered: the home server, its power or its internet line is down."
-            exit 1
+          else
+            echo "down=false" >> "$GITHUB_OUTPUT"
+            echo "$up site(s) up: server reachable."
           fi
-          echo "$up site(s) up: server reachable."
+
+      - name: Open or close the server-down issue
+        env:
+          DOWN: ${{ steps.probe.outputs.down }}
+          FORCED: ${{ inputs.force_failure && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          now=$(date -u '+%Y-%m-%d %H:%M UTC')
+          open=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+          if [ "$DOWN" = "true" ]; then
+            if [ -n "$open" ]; then
+              echo "Issue #$open already open: nothing new sent."
+              exit 0
+            fi
+            gh label create "$LABEL" --color B60205 \
+              --description "Opened by server-down-check when the home server stops answering" 2>/dev/null || true
+            note=""
+            if [ "$FORCED" = "true" ]; then
+              note=$'\n**This is a test** (manual run with `force_failure`): nothing is down. The next normal run closes it.\n'
+            fi
+            body=$(printf '@MCheli the home server is not answering from outside the house.\n%s\nChecked at %s; every site failed:\n\n%s\nRun: %s\n\nLikely the R630, its power or the internet line. Nightly backups stop while it is down. The first passing run closes this issue.\n' \
+              "$note" "$now" "$(cat "$RUNNER_TEMP/report.md")" "$RUN_URL")
+            gh issue create --title "$ISSUE_TITLE" --label "$LABEL" --assignee MCheli --body "$body"
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "Back up at $now: $(tr '\n' ' ' < "$RUNNER_TEMP/report.md")($RUN_URL)"
+          fi
+
+      - name: Fail the run when the server is down
+        if: steps.probe.outputs.down == 'true'
+        run: exit 1
