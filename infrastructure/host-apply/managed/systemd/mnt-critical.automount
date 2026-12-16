@@ -1,0 +1,13 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Mounts /mnt/critical (mnt-critical.mount, read-only) on first access and
+# again after a NAS outage; unmounts after 10 idle minutes.
+[Unit]
+Description=Automount for the NAS share Critical (read-only)
+Documentation=https://github.com/MCheli/83rr-poweredge/blob/main/docs/offsite-backup.md
+
+[Automount]
+Where=/mnt/critical
+TimeoutIdleSec=600
+
+[Install]
+WantedBy=remote-fs.target
