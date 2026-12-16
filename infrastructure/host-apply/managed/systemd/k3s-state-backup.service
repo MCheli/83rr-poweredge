@@ -17,6 +17,9 @@ Environment=CRON_NOTIFY_STATE_DIR=/var/lib/k3s-state-backup
 Environment=CRON_NOTIFY_TEXTFILE_DIR=/home/mcheli/83rr-poweredge/logs/textfile
 Environment="CRON_NOTIFY_LOG_HINT=journalctl -u k3s-state-backup"
 Environment=KUBECACHEDIR=/tmp/kube-cache
+# The output folder must exist before the sandbox below is set up ("+": runs
+# outside it).
+ExecStartPre=+/usr/bin/install -d -m 0750 -o root -g mcheli /data/k3s-state-backup
 ExecStart=/usr/local/lib/host-apply/cron-notify.sh k3s-state-backup /usr/local/lib/host-apply/bin/k3s-state-backup
 TimeoutStartSec=15min
 Nice=10
