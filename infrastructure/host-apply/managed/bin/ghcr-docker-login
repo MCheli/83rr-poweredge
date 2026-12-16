@@ -1,0 +1,65 @@
+#!/bin/bash
+# ghcr-docker-login: keep mcheli's docker login for ghcr.io equal to the
+# cluster's pull secret (2026-12-16, Tasks #297/#299). Installed by host-apply as
+# /usr/local/lib/host-apply/bin/ghcr-docker-login and run as root by
+# ghcr-docker-login.service (timer: hourly and 5 minutes after boot).
+#
+# Source: the kubernetes.io/dockerconfigjson Secret ghcr-credentials/ghcr-pull,
+# which External Secrets builds from 1Password (vault Agents, "GitHub token -
+# server image pulls (read:packages)"; homelab-k8s
+# apps/external-secrets-stores/ghcr-pull.yaml). Nobody edits the token on the
+# host any more: rotate it in 1Password.
+#
+# Target: /home/mcheli/.docker/config.json, entry auths["ghcr.io"] only (any
+# other key in the file is kept). docker (sbom-scan.sh, k3s-roll.sh's
+# `docker buildx imagetools inspect`) reads it as mcheli.
+#
+# The file is read and written as mcheli (setpriv), never as root, so a link
+# planted in ~/.docker can't make root write somewhere else. The token goes
+# through pipes only: never an argument (visible in /proc), never printed. Its
+# output is "unchanged" or "updated" plus a 12-character sha256 prefix.
+
+set -euo pipefail
+umask 077
+
+NS="${GHCR_SECRET_NAMESPACE:-ghcr-credentials}"
+NAME="${GHCR_SECRET_NAME:-ghcr-pull}"
+TARGET_USER="${GHCR_TARGET_USER:-mcheli}"
+K3S_BIN="${K3S_BIN:-/usr/local/bin/k3s}"
+
+log() { echo "ghcr-docker-login: $*"; }
+die() { echo "ghcr-docker-login: ERROR: $*" >&2; exit 1; }
+
+home=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+[[ -n "$home" && -d "$home" ]] || die "no home folder for ${TARGET_USER}"
+dir="${home}/.docker"
+file="${dir}/config.json"
+as_user() { setpriv --reuid="$TARGET_USER" --regid="$TARGET_USER" --init-groups -- "$@"; }
+
+# The new ghcr.io entry, from the Secret (jsonpath of the data key, decoded).
+new=$("$K3S_BIN" kubectl -n "$NS" get secret "$NAME" -o 'jsonpath={.data.\.dockerconfigjson}') \
+    || die "can't read Secret ${NS}/${NAME}"
+[[ -n "$new" ]] || die "Secret ${NS}/${NAME} has no .dockerconfigjson"
+new=$(base64 -d <<<"$new" | jq -ce '.auths["ghcr.io"] | select(type == "object" and (.auth // "") != "")') \
+    || die "Secret ${NS}/${NAME} has no usable auths[\"ghcr.io\"]"
+
+# The current file, read as the user ({} if it doesn't exist yet).
+as_user mkdir -p "$dir"
+cur=$(as_user sh -c 'cat "$1" 2>/dev/null || echo "{}"' sh "$file")
+jq -e 'type == "object"' >/dev/null <<<"$cur" || die "${file} is not a JSON object; left alone"
+
+h_new=$(jq -cS . <<<"$new" | sha256sum | cut -c1-12)
+h_cur=$(jq -cS '.auths["ghcr.io"] // {}' <<<"$cur" | sha256sum | cut -c1-12)
+if [[ "$h_new" == "$h_cur" ]]; then
+    log "unchanged (ghcr.io entry sha256 ${h_new})"
+    exit 0
+fi
+
+# Merge: both documents on stdin (jq -s), so nothing secret is in argv.
+merged=$(printf '%s\n%s\n' "$cur" "$new" | jq -s '.[1] as $n | .[0] | .auths = ((.auths // {}) + {"ghcr.io": $n})')
+jq -e '.auths["ghcr.io"].auth' >/dev/null <<<"$merged" || die "merge failed; ${file} left alone"
+
+# Write a temporary file next to it and rename (a reader never sees half a file).
+printf '%s\n' "$merged" | as_user sh -c 'umask 077; cat > "$1.tmp" && chmod 600 "$1.tmp" && mv -f "$1.tmp" "$1"' sh "$file" \
+    || die "writing ${file} failed"
+log "updated ${file} (ghcr.io entry sha256 ${h_cur} -> ${h_new})"

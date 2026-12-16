@@ -84,8 +84,9 @@ ssh 83rr-poweredge
 cd ~/83rr-poweredge && git pull
 
 # 1. Image access: the package is private. Works if the server's docker is already logged in
-#    to ghcr.io (watchtower reads ~/.docker/config.json). If this fails with "denied",
-#    `docker login ghcr.io -u MCheli` with a classic PAT that has only read:packages.
+#    to ghcr.io. ~/.docker/config.json is written by host-apply's ghcr-docker-login from
+#    the 1Password read:packages token (never `docker login` by hand); if "denied", run
+#    `sudo systemctl start ghcr-docker-login.service` and check `journalctl -u ghcr-docker-login`.
 docker pull ghcr.io/mcheli/house-transcriber:latest
 
 # 2. Reachability from a container on the infrastructure network (expect 200/401 for HA,
