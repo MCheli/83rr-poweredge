@@ -82,7 +82,12 @@ the `pg-tld-login` monitor).
 grok branch per log format: nginx (combined + XFF + host/upstream/timing),
 uvicorn/asgi apps, gunicorn, Watchtower, OpenSearch and Dashboards, Seafile, Fluent
 Bit, fail2ban, and Postgres (`*-db`). Levels are normalised to upper case (`WARN` →
-`WARNING`); lines no branch matches get a level from a fallback regex.
+`WARNING`); lines no branch matches get a level from a fallback regex (the first
+CRITICAL/FATAL/ERROR/WARNING/INFO/DEBUG/TRACE word). Agent pods (k8s namespace
+`agents`) are the exception: their JSON transcript lines and `AGENT_RESULT` lines
+quote tool output and code, so they skip the fallback and have no level, except an
+`AGENT_RESULT {"status":"failed"...}` line (a run that failed), which is `ERROR`.
+Their `[agent-runner]` lines still use the fallback (since 2026-12-16).
 
 **Retention**: ISM policy `ism_policy_homelab_logs.json`, hot for 7 days, then
 read-only, deleted at 90 days (about 90 daily indices at any time).

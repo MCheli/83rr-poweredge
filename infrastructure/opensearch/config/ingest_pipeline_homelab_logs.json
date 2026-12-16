@@ -335,12 +335,21 @@
     },
 
     {
+      "set": {
+        "if": "ctx.level == null && ctx.k8s_namespace == 'agents' && ctx.log != null && ctx.log.startsWith('AGENT_RESULT {\"status\":\"failed\"')",
+        "field": "level",
+        "value": "ERROR",
+        "description": "Agent pods (k8s namespace agents): a run that ended failed is an error. Their other lines carry no level of their own"
+      }
+    },
+
+    {
       "script": {
-        "if": "ctx.level == null && ctx.log != null",
+        "if": "ctx.level == null && ctx.log != null && !(ctx.k8s_namespace == 'agents' && (ctx.log.startsWith('{') || ctx.log.startsWith('AGENT_RESULT ')))",
         "lang": "painless",
         "source": "def m = /\\b(CRITICAL|FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\\b/.matcher(ctx.log); if (m.find()) { ctx.level = m.group(1); }",
         "ignore_failure": true,
-        "description": "Fallback: extract a log-level word from the raw log if no parser matched"
+        "description": "Fallback: extract a log-level word from the raw log if no parser matched. Skipped for agent pods' JSON transcript lines and AGENT_RESULT lines: they quote tool output and code, so a level word in them is text, not the line's level"
       }
     },
 
