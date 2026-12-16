@@ -1,0 +1,24 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Grows the root LV on the OS SSD to 600 GiB (online, never shrinks) so pod
+# emptyDir scratch, mainly the GitHub Actions runners' Docker-in-Docker
+# storage, has room off /data. Runs at boot and when host-apply changes this
+# unit file; a change to the program alone runs at the next boot or with
+# `sudo systemctl restart root-grow`. `journalctl -u root-grow`.
+[Unit]
+Description=Grow the root volume for pod scratch space (runner Docker storage)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=CRON_NOTIFY_ENV_FILE=/home/mcheli/83rr-poweredge/.env
+Environment=CRON_NOTIFY_STATE_DIR=/var/lib/root-grow
+Environment=CRON_NOTIFY_TEXTFILE_DIR=/home/mcheli/83rr-poweredge/logs/textfile
+Environment="CRON_NOTIFY_LOG_HINT=journalctl -u root-grow"
+ExecStart=/usr/local/lib/host-apply/cron-notify.sh root-grow /usr/local/lib/host-apply/bin/root-grow
+StateDirectory=root-grow
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

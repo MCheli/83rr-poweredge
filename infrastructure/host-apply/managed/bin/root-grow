@@ -1,0 +1,50 @@
+#!/bin/bash
+# root-grow: give the OS disk's root volume room for pod scratch space
+# (2026-12-16). Installed by host-apply as /usr/local/lib/host-apply/bin/root-grow
+# and run as root by root-grow.service (at boot, when host-apply changes the
+# unit file, or by hand: sudo systemctl restart root-grow).
+#
+# Why: the kubelet keeps emptyDir volumes under /var/lib/kubelet, on the root
+# filesystem. The root LV is 100 GiB of a 1 TB SSD that is otherwise idle,
+# while /data (k3s datastore, app databases, local-path volumes) is a separate
+# 1 TB SSD. On Dec 16 the GitHub Actions runners kept their Docker-in-Docker
+# storage and checkouts on /data; a burst of ~12 runner pods wrote 50-90 MB/s
+# there, the disk sat at ~99% busy and other apps missed health checks. The
+# runners now use emptyDir (homelab-k8s arc-runner-sets.yaml), so their writes
+# land on the OS SSD instead, and the root volume needs the space.
+#
+# Idempotent: grows the root LV (and its filesystem, online) up to
+# TARGET_GIB, keeping KEEP_FREE_GIB of the volume group free; never shrinks.
+set -euo pipefail
+
+TARGET_GIB=600
+KEEP_FREE_GIB=20
+
+log() { echo "root-grow: $*"; }
+fail() { log "$*; nothing changed"; exit 1; }
+
+src=$(findmnt -no SOURCE /)
+fstype=$(findmnt -no FSTYPE /)
+case "$fstype" in
+    ext4|xfs) ;;
+    *) fail "root is $fstype, not ext4 or xfs" ;;
+esac
+lv_path=$(lvs --noheadings -o lv_path "$src" 2>/dev/null | xargs || true)
+[[ -n "$lv_path" ]] || fail "root ($src) is not an LVM logical volume"
+vg=$(lvs --noheadings -o vg_name "$lv_path" | xargs)
+size_g=$(lvs --noheadings --units g --nosuffix -o lv_size "$lv_path" | xargs)
+free_g=$(vgs --noheadings --units g --nosuffix -o vg_free "$vg" | xargs)
+cur=${size_g%.*}
+free=${free_g%.*}
+log "root $lv_path ($fstype) ${cur} GiB; volume group $vg has ${free} GiB free on: $(pvs --noheadings -o pv_name -S vg_name="$vg" | xargs)"
+
+if (( cur >= TARGET_GIB )); then
+    log "ok: root is already ${cur} GiB (target ${TARGET_GIB})"
+    exit 0
+fi
+want=$(( TARGET_GIB - cur ))
+avail=$(( free - KEEP_FREE_GIB ))
+(( avail > 0 )) || fail "volume group $vg has only ${free} GiB free (keeping ${KEEP_FREE_GIB})"
+(( want <= avail )) || want=$avail
+lvextend --resizefs -L "+${want}G" "$lv_path"
+log "grew $lv_path by ${want} GiB: $(df -h / | tail -1)"
