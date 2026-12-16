@@ -281,7 +281,7 @@ silent and only show in the ntfy app. Only things that need action soon use 4+.
 | Cron jobs | `scripts/cron-notify.sh` wrapping every crontab line | "cron job failed: NAME" once per failure streak; "recovered" on the next success | 4 failed, 2 recovered |
 | NUT (UPS) | `infrastructure/nut/upssched-cmd` | on battery, low battery, shutdown, back on mains | 2–5 (`infrastructure/nut/README.md`) |
 | Dependency-Track | `scripts/sbom-scan.sh`, `scripts/deptrack-setup.sh` | new HIGH/CRITICAL CVEs | 3 |
-| Off-site server check | `.github/workflows/server-down-check.yml` (GitHub Actions) | server, its power or its internet line gone: **email from GitHub**, not ntfy (see below) | email |
+| Off-site server check | `.github/workflows/server-down-check.yml` (GitHub Actions) | server, its power or its internet line gone: a GitHub **issue** assigned to Mark (email), not ntfy (see below) | email |
 
 ### Off-site server check (GitHub Actions)
 
@@ -290,25 +290,39 @@ the UPS or a dead internet line would alert nobody (and the nightly backups woul
 stop silently). `.github/workflows/server-down-check.yml` runs on GitHub's runners
 every 30 minutes (`17,47 * * * *`) and fetches `www`, `cookbook` and `tasks`
 `.markcheli.com` with curl (20 s timeout, 2 retries). Only a 2xx/3xx counts as up
-(Cloudflare answers 52x itself when the origin is gone); the job fails only when
-**all three** fail, so one broken app doesn't page. A failed scheduled run makes
-GitHub **email** the workflow's notification owner; no ntfy, no third-party
-service. The aim is knowing within hours, not minutes: GitHub may start scheduled
-runs late, and a long outage sends one email per failed run (every 30 minutes).
+(Cloudflare answers 52x itself when the origin is gone); the server counts as down
+only when **all three** fail, so one broken app doesn't page. No ntfy, no
+third-party service, no actions (the runner's `gh` with the job's `GITHUB_TOKEN`,
+`permissions: issues: write`). The aim is knowing within hours, not minutes:
+GitHub may start scheduled runs late.
 
-- **Who gets the email** (GitHub docs, "Notifications for workflow runs"): the user
-  who created the scheduled workflow; it moves to whoever later edits the `cron`
-  line, or re-enables the workflow after it was disabled. Here that is Mark's
-  account `MCheli` (created by PR #213). Delivery needs Actions notifications on
-  (email) in his GitHub notification settings. Keep cron-line edits to Mark's
-  account, or the emails go to someone else.
+When it is down:
+
+1. **An issue** "Home server is not answering (outside check)", label
+   `server-down`, opened by `github-actions[bot]`, **assigned to MCheli** and
+   **@MCheli** in the body, with the time, each site's status code and the run link.
+   Assignment and mentions are "participating" notifications (GitHub docs,
+   "Configuring notifications"), which reach Mark's inbox. While such an issue is
+   open, later failing runs add nothing, so a long outage sends **one** email.
+2. **The run fails**, as a second route. GitHub sends a failed scheduled run to the
+   user who created the workflow (MCheli; it moves to whoever later edits the `cron`
+   line or re-enables the workflow), but only if Actions notifications are on in that
+   user's settings. On 2026-12-16 the forced-failure run's email never reached Mark's
+   inbox (none had in 14 days), so this route is assumed off; the issue is the one
+   that counts.
+
+The first passing run after that comments "Back up at <time>" with the status codes
+and closes the issue. Don't close it by hand while the server is still down: the
+next failing run would open a new one.
+
 - **60-day rule**: GitHub disables scheduled workflows in a public repo after 60
   days without repository activity. This repo has commits most days, so it does not
   bite; if the repo ever goes quiet, push a commit or re-enable the workflow
-  (Actions tab) and note that re-enabling makes that user the recipient.
+  (Actions tab), which makes that user the failed-run recipient.
 - **Test the route**: `gh workflow run server-down-check.yml -R MCheli/83rr-poweredge -f force_failure=true`
-  checks a `.invalid` host and must fail (and email); without the input it must pass.
-  First proven 2026-12-16 (see History).
+  checks a `.invalid` host: the run fails and opens a test issue (marked as a test).
+  A normal run afterwards (`gh workflow run server-down-check.yml -R MCheli/83rr-poweredge`)
+  must pass and close it. Proven 2026-12-16 (see History).
 - It is not a PR or required check: `schedule` and `workflow_dispatch` only.
 
 ### Grafana rules (Prometheus)
@@ -466,5 +480,9 @@ clients get a trusted certificate too.
 - 2026-12-16: off-site server check (DR gap 18): a GitHub Actions workflow fetches three
   public sites every 30 minutes and GitHub emails Mark when all fail; proven with one
   normal and one forced-failure manual run right after the merge (PR #213).
+- 2026-12-16 (later): the failed-run email never reached Mark (Actions emails are
+  off), so a down server now also opens one `server-down` issue assigned to and
+  mentioning MCheli, closed by the next passing run; proven with a forced-failure
+  run and a normal run (PR #214).
 
 **Last updated**: 2026-12-16
