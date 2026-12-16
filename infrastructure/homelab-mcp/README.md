@@ -31,8 +31,8 @@ were MCheli/homelab-k8s `apps/homelab-mcp` (removed in the same cutover). To bri
 it back, restore this folder from that commit, rebuild with
 `scripts/k8s-image.sh` from the same commit, and revert the homelab-k8s cutover PRs.
 
-Leftovers on the server after the cutover: the Docker volume
-`83rr-poweredge_homelab_mcp_data` and the NAS copies of the old OAuth store
-(`k3s-volumes/homelab-mcp_homelab-mcp-data`, `docker-volumes/...`); delete them
-with the other rollback volumes (Tasks #290). The `HOMELAB_MCP_*` values in `.env`
+Leftovers after the cutover: the Docker volume `83rr-poweredge_homelab_mcp_data`
+was deleted on the server on 2026-12-16 with the other Compose volumes (Tasks
+#290); the NAS still holds copies of the old OAuth store
+(`k3s-volumes/homelab-mcp_homelab-mcp-data`, `docker-volumes/...`). The `HOMELAB_MCP_*` values in `.env`
 other than `HOMELAB_MCP_ALLOWED_EMAILS` are unused and can go then too.

@@ -9,10 +9,10 @@ NGINX serves as the main reverse proxy and SSL termination point for all service
 > `apps/edge/conf.d/`, where vhosts are edited now. Its image is built from
 > `Dockerfile.edge` here (nothing baked in; `make k8s-image i=nginx-edge`);
 > certificates and htpasswd are Secrets, refreshed by `scripts/renew-letsencrypt-certs.sh`.
-> Everything below describes the Compose container, which is now the stopped
-> rollback (`make k8s-rollback a=edge` = `docker start nginx`), and this
-> folder's `conf.d/production.conf` is its copy **as of the edge move
-> (2026-12-07)**, not kept in step. Both go with the Docker volumes (Tasks #290).
+> Everything below describes the old Compose container, deleted on 2026-12-16
+> with the other Compose leftovers (Tasks #290; there is no Compose rollback
+> any more), and this folder's `conf.d/production.conf` is its copy **as of the
+> edge move (2026-12-07)**, not kept in step: history only.
 
 ## Overview
 

@@ -10,10 +10,16 @@ rules); `README.md` is the overview. This file follows them as of 2026-12-07 (k3
 - **Local IP**: 192.168.1.179 (ssh alias `83rr-poweredge`, user `mcheli`)
 - **Public IP**: 173.48.155.66 (Cloudflare proxies the public sites)
 - **Platform**: single-node **k3s** v1.37 (own containerd, data in `/data/k3s`), deployed by **Argo CD**
-- **Docker**: installed but runs **no containers**; it builds the server-built images and holds the
-  stopped Compose rollback copies until Mark deletes their volumes (Tasks #290)
-- **sudo**: no passwordless sudo for agents since 2026-12-07; only narrow NOPASSWD rules (backup,
-  apt-get update/upgrade, ufw status, fail2ban status). Steps that need root go to Mark.
+- **Docker**: installed but runs **no app**; it builds the server-built images and runs one-off jobs
+  (restic). The Compose leftovers (containers, images, volumes) were deleted 2026-12-16 (Tasks #290);
+  `image-cleanup.timer` (host-apply) removes unused Docker and containerd images weekly.
+- **sudo / agent access**: the `claude-agent` login (k3s agent pods, `ssh r630`) has **full
+  passwordless sudo** on the R630, kept by Mark's decision 2026-12-16 (Tasks #436/#448), defined in
+  host-apply (`managed/sudoers.d/claude-agent`, `claude-agent-account.service`); every sudo command
+  is logged to `/var/log/sudo-claude-agent.log`. You have root there: **be careful with destructive
+  commands** (check what they touch, dry-run first, the NEVER rules still apply) and put lasting root
+  changes into host-apply by PR. `mcheli` (Mac mini sessions) has no passwordless sudo beyond the
+  narrow rules (backup, apt-get update/upgrade, ufw status, fail2ban status).
 
 ### Where things live
 - **Kubernetes manifests**: private GitOps repo **MCheli/homelab-k8s** (`apps/<app>/`, one Argo CD
@@ -79,11 +85,11 @@ rules); `README.md` is the overview. This file follows them as of 2026-12-07 (k3
   applies `main` within 3 minutes. Never `kubectl apply/edit/patch` what Argo CD manages (self-heal
   reverts it).
 - **Host config**: edit here, merge with `~/.local/bin/gh-safe-merge MCheli/83rr-poweredge <PR> --squash`,
-  `git pull --ff-only` in the server checkout, then the component's install script (root: Mark) or
+  `git pull --ff-only` in the server checkout, then the component's install script (root: a `claude-agent` session or Mark) or
   `crontab` (diff with `crontab -l` first).
-- **Compose**: rollback only, until the old Docker volumes are deleted (Tasks #290):
-  `make k8s-rollback a=edge` first, then `make k8s-rollback a=<app>`; data comes back as of the app's
-  cutover, so it is Mark's decision.
+- **Compose**: no rollback any more; its containers, images and volumes were deleted 2026-12-16
+  (Tasks #290) and `make k8s-rollback` refuses to run. Roll back inside k3s (Argo CD history,
+  a revert PR in homelab-k8s) or restore from the backups (`docs/BACKUP_RESTORE.md`).
 
 ## Common Tasks (on the server, in ~/83rr-poweredge)
 

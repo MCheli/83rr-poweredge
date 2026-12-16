@@ -5,11 +5,11 @@ How to operate the 83RR PowerEdge homelab (Dell PowerEdge R630, Ubuntu 24.04, `8
 ## 🎯 Current Architecture (k3s, since December 2026)
 
 - **Everything runs in k3s** (v1.37, single node, own containerd, data in `/data/k3s`), deployed by **Argo CD** from the private GitOps repo **MCheli/homelab-k8s** (clone on the Mac mini: `~/repos/homelab-k8s`). What is on its `main` is what runs. The move from Docker Compose happened in eight phases on 2026-12-07/08; phase 9 pruned this repo.
-- **Docker runs no containers.** It stays installed to build the server-built images and for the rollback copies: every old Compose service is defined under the profile `legacy-k8s-moved` (stopped) and its Docker volume holds its data as of its cutover. Those definitions, the volumes, `scripts/k8s-rollback.sh` and the Compose-era config copies go once Mark OKs deleting the volumes (**Tasks #290**). Never delete a Docker volume before that.
+- **Docker runs no app.** It stays installed to build the server-built images (`make k8s-image`) and for one-off containers (the off-site backup's restic). The old Compose containers, images and volumes, the rollback copies, were deleted on 2026-12-16 (Mark's yes, Tasks #290/#385): there is no rollback to Compose any more (`scripts/k8s-rollback.sh` refuses to run; the Compose definitions and the Compose-era config copies are still in the repo for a later cleanup). The NAS keeps the volumes' last frozen copies under `latest/docker-volumes/`. Unused images are removed weekly by `image-cleanup.timer` (host-apply, below).
 - **Edge**: the same nginx and vhosts as before, as the k3s Deployment `edge/nginx` on hostPorts 80/443 (vhosts in homelab-k8s `apps/edge/conf.d/production.conf`, certificates as TLS Secrets, `reloader` and NGINX-exporter sidecars).
 - **TLS**: Cloudflare Origin certificate for public sites (to 2040); Let's Encrypt for `*.ops` and `status` (renewed daily). **DNS**: Cloudflare.
 - **This repo** holds the host config (cron, backups, UPS, fail2ban, firewall guards, sysctl, sudoers, LE renewal, Home Assistant jobs), the OpenSearch config, the sources of the server-built images, the tests and the rollback copies. Kubernetes manifests are **not** here.
-- **No passwordless sudo for agents** since the move ended (2026-12-07, phase 9; the temporary `/etc/sudoers.d/91-claude-k8s-move` was removed). Routine work needs none: kubectl, docker, the crontab, the scripts. Steps that need root (installing host config with `infrastructure/*/install.sh`, copying Docker volume data in a rollback, `sudo k3s ctr`) go to Mark. The narrow standing rules in `/etc/sudoers.d/` stay: `backup` (`backup.sh`'s `rsync -aL --delete`, `mount /mnt/nas`, `test -d`), `nut-pre-shutdown` (user nut), `fail2ban-status` (read-only jail status), `claude-weekly-sweep` (`apt-get update`/`-y upgrade`, `ufw status`, read-only `smartctl --scan`/`-H -A` once `scripts/one-time/mark-sudo-batch-2026-12-11.sh` has run; source `infrastructure/sudoers/claude-weekly-sweep`) and `no-mail` (sources in the repo: `scripts/backup-sudoers`, `infrastructure/{sudoers,fail2ban,nut}/`).
+- **Agent access: `claude-agent` has full passwordless sudo on the R630**, kept by Mark's decision on 2026-12-16 (Tasks #436/#448) and defined in host-apply (`infrastructure/host-apply/managed/`: `sudoers.d/claude-agent`, `claude-agent-account.service` for the user, its `docker` group and ssh key). It is the login of the k3s agent pods (Session dispatch, `ssh r630`); every sudo command is logged to `/var/log/sudo-claude-agent.log`. **You have root there: be careful with destructive commands** (deleting data, volumes, PVCs, databases, firewall or sshd changes, reboots): check what a command touches first, prefer dry runs, and the NEVER rules below still apply. Root changes that should last go into host-apply by PR, not by hand. The `mcheli` login (used from the Mac mini, `ssh 83rr-poweredge`) has no passwordless sudo: from there, root steps go through host-apply or a `claude-agent` session. The narrow standing rules in `/etc/sudoers.d/` stay: `backup` (`backup.sh`'s `rsync -aL --delete`, `mount /mnt/nas`, `test -d`), `nut-pre-shutdown` (user nut), `fail2ban-status` (read-only jail status), `claude-weekly-sweep` (`apt-get update`/`-y upgrade`, `ufw status`, read-only `smartctl --scan`/`-H -A`; source `infrastructure/sudoers/claude-weekly-sweep`) and `no-mail` (sources in the repo: `scripts/backup-sudoers`, `infrastructure/{sudoers,fail2ban,nut}/`). (The temporary move-era rule `91-claude-k8s-move` was removed on 2026-12-07; that is not about `claude-agent`.)
 
 ### Core principles
 - Config changes are **PRs to homelab-k8s**; Argo CD applies `main` within 3 minutes (hard refresh: `kubectl -n argocd annotate application <app> argocd.argoproj.io/refresh=hard --overwrite`). Never `kubectl apply/edit/patch` an object Argo CD manages: self-heal reverts it. Exceptions on purpose: the single-writer apps' Applications ignore `replicas`, so `kubectl scale` sticks there.
@@ -57,13 +57,13 @@ make nginx-test / nginx-reload   # in the edge pod (the reloader does this by it
 - **App code**: merge in the app repo; CI pushes `:latest`; Image Updater rolls it within ~2 minutes (Recreate apps have a few seconds of downtime: the single-writer SQLite apps, the edge, Seafile, the game servers).
 - **Config** (env, resources, vhosts, Grafana rules/dashboards, Prometheus scrape config, a new app): PR to homelab-k8s. Patterns: `docs/app-pattern.md` (stateless app) and `docs/postgres.md` (app with a database, the restore test every database passed) there.
 - **Vhosts**: homelab-k8s `apps/edge/conf.d/production.conf`. The reloader sidecar runs `nginx -t` and reloads within ~15 s; a failing config is refused and logged `RELOAD REFUSED` (`make k8s-logs a=edge d=nginx`, container `reloader`). Every `*.ops` server block must keep `allow 192.168.1.0/24; deny all;`. An edge pod restart (image or pod-spec change) is a few seconds without any site, since hostPorts allow one pod at a time.
-- **Host config** (crontab, NUT, fail2ban, nodeport-guard, sysctl, sudoers, logrotate, systemd): edit here, merge, `git pull --ff-only` in the server checkout, then the component's install script (needs root: Mark) or `crontab` (no root; diff with `crontab -l` first, `infrastructure/cron/README.md`).
+- **Host config** (crontab, NUT, fail2ban, nodeport-guard, sysctl, sudoers, logrotate, systemd): edit here, merge, `git pull --ff-only` in the server checkout, then the component's install script (needs root: a `claude-agent` session or Mark; new root-level changes go into host-apply instead) or `crontab` (no root; diff with `crontab -l` first, `infrastructure/cron/README.md`).
 
 ### Merging changes
 Pull requests are merged with the approved helper on the Mac mini: `~/.local/bin/gh-safe-merge MCheli/83rr-poweredge <PR> --squash` (refuses failing checks, and pending ones unless `--auto`; merge once CodeQL has passed; a raw `gh pr merge` is refused there). homelab-k8s has no CI: `gh-safe-merge MCheli/homelab-k8s <PR> --squash`. Then `git pull --ff-only` in the server checkout (`~/83rr-poweredge`) and check `git status` is clean. The server checkout is shared: never `git checkout --`/reset a file another session may have edited live; `git diff` first.
 
-### Rollback to Compose (until #290)
-`make k8s-rollback a=edge` first for any app nginx serves (`docker start nginx`: Docker's DNAT for 80/443 wins over the edge's hostPorts at once; the Docker nginx serves this repo's `infrastructure/nginx/conf.d/production.conf`, a copy as of 2026-12-07 that is not kept in step), then `make k8s-rollback a=APP` (= `scripts/k8s-rollback.sh APP`: pods to 0 where two writers would clash, the Compose service from the `legacy-k8s-moved` profile, the app's nginx backend swapped back, `nginx -t`, reload). Data comes back **as of the app's cutover**. Rolling forward again is described in the script's header. A rollback is a deliberate decision with data loss for stateful apps: ask Mark first.
+### Rollback to Compose (retired 2026-12-16)
+None any more: the Compose containers, images and volumes were deleted on 2026-12-16 (Tasks #290/#385), and `make k8s-rollback` refuses to run. Roll back inside k3s: Argo CD history or a PR reverting the homelab-k8s change; for data, the backups (`docs/BACKUP_RESTORE.md`).
 
 ### Troubleshoot a service
 ```bash
@@ -120,9 +120,11 @@ The AI Context notes: every AI note write goes through basic-memory (claude.ai v
 ### Host-level config (not containers)
 - **host-apply (root changes by PR)** - `infrastructure/host-apply/`: sudoers drop-ins, systemd units and apt packages under `managed/` are applied by the server itself (timer every 5 minutes, root) from a verified `main`, touching only files it installed (manifest). New root-level host changes go there as a PR instead of a hand-run script; programs that its units run go in `managed/bin/` (installed root-owned in `/usr/local/lib/host-apply/bin/`). Log `/var/log/host-apply.log`; `sudo host-apply --dry-run`. README there.
 - **k3s state copy** - `k3s-state-backup.timer` (host-apply, root, daily 01:45): see Backups below. **`/mnt/critical`** - `mnt-critical.automount` (host-apply): the NAS share Critical read-only, for the Home Assistant backups' off-site copy.
+- **Image cleanup** - `image-cleanup.timer` (host-apply, root, Sundays 07:10 UTC): removes stopped Docker containers (>24 h), Docker images no container uses (>7 days old, restic kept), old build cache, anonymous unused Docker volumes (never named ones), and k3s containerd images that no container uses and no workload references (pinned and imported images kept). The registry's PVC is never touched. `journalctl -u image-cleanup`; `sudo /usr/local/lib/host-apply/bin/image-cleanup --dry-run` shows what it would remove. The kubelet's own image GC only starts at 85 % disk (`imageGCHighThresholdPercent`), so this is what keeps containerd small.
+- **claude-agent account** - `claude-agent-account.service` + `sudoers.d/claude-agent` (host-apply): the agent login and its full sudo (see Agent access above).
 - **SMART disk check** - `smart-health.timer` (host-apply, root, hourly): reads the 8 disks' SMART data → `logs/textfile/smart-health.prom` (Grafana `hl-smart-*`) and `cron-smart-health.prom` (weekly report). smartd still only mails root (unread). `journalctl -u smart-health`.
 
-Plain files with an install header, installed by hand with root (Mark):
+Plain files with an install header, installed by hand with root (a `claude-agent` session or Mark; candidates to move into host-apply):
 - **NUT (UPS shutdown)** - `infrastructure/nut/`: CyberPower CP1500PFCRM2U on USB (UPS `ups`), upsd on localhost and the LAN for the Synology NAS. After 5 minutes on battery (or low battery) `pre-shutdown.sh` unmounts `/mnt/nas` and saves the ARK and Minecraft worlds over RCON (`k3s kubectl exec`), then forced shutdown takes the NAS and the R630 down; HA wakes both with Wake-on-LAN when mains is back. The real test cuts mains and needs Mark's yes. `sudo infrastructure/nut/install.sh --check`.
 - **fail2ban** - `infrastructure/fail2ban/`: `sshd` and `postgresql-tallied` (mangle PREROUTING, ports 5432 and 30243). Bans go to OpenSearch and ntfy.
 - **nodeport-guard** - `infrastructure/nodeport-guard/`: a mangle chain (systemd timer, every minute) that keeps Docker containers other than nginx away from basic-memory's NodePort and pod/service addresses (only matters during a Compose rollback). `sudo k8s-nodeport-guard --status`.
@@ -185,7 +187,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 ### NEVER
 1. Commit without running the tests (`make test` on the server; unit tests under `scripts/test_*.py`: `make test-unit`).
 2. Ignore or dismiss 4XX/5XX responses as "expected".
-3. Delete Docker volumes (Tasks #290 is Mark's), PVCs, or CNPG clusters without a verified backup and Mark's yes.
+3. Delete PVCs, CNPG clusters or other data without a verified backup and Mark's yes (full sudo makes this easier to do by accident, not more allowed).
 4. `kubectl apply/edit` objects Argo CD manages, or change production config outside a PR.
 5. Print, log or commit a secret value (no `kubectl get secret -o yaml/json`, no `.data`): check a Secret exists with `kubectl get secret <name>` only. This repo is **public**: no tokens, and no addresses beyond those already in it.
 6. Assume a service works: verify.
@@ -213,7 +215,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 ~/83rr-poweredge/
 ├── CLAUDE.md, README.md, Makefile
 ├── .env / .env.example            # secrets (gitignored) / their names
-├── docker-compose.yml, docker-compose.prod.yml   # rollback definitions only (profile legacy-k8s-moved, #290)
+├── docker-compose.yml, docker-compose.prod.yml   # old Compose definitions (profile legacy-k8s-moved), unused since 2026-12-16
 ├── docs/                          # BACKUP_RESTORE, OBSERVABILITY, SECURITY_PLAN, offsite-backup, upgrades, ...
 ├── infrastructure/
 │   ├── cron/ fail2ban/ nut/ nodeport-guard/ sysctl/ sudoers/ systemd/ logrotate/ samba/   # host config
@@ -227,7 +229,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 └── scripts/                       # see scripts/README.md
     ├── test_infrastructure.py     # ⭐ main test
     ├── backup.sh, offsite-backup.sh, cron-notify.sh, renew-letsencrypt-certs.sh, sbom-scan.sh, ...
-    ├── k8s-rollback.sh            # rollback to Compose (until #290)
+    ├── k8s-rollback.sh            # retired 2026-12-16 (refuses to run)
     ├── k8s-image.sh               # build + push server-built images
     ├── k3s-roll.sh, tasks-deploy.sh, cookbook-deploy.sh
     ├── kuma-maintenance.py, kuma-push-ark.sh, setup_uptime_kuma.py, logq.sh, alert-test.sh
@@ -248,7 +250,7 @@ Maintain `scripts/README.md` whenever a script is added, significantly changed, 
 4. `make nginx-test` passes; no `RELOAD REFUSED` in the reloader's log.
 5. All Prometheus targets up (prometheus, cadvisor, node-exporter, nginx-exporter, kube-state-metrics).
 6. Logs arriving in OpenSearch (Fluent Bit); no errors in recent app logs.
-7. `docker ps` empty (anything there is a rollback in progress).
+7. `docker ps` empty apart from a one-off job (restic during the off-site backup).
 8. Last night's backup and off-site run succeeded (no ntfy alert).
 
 ## 📖 Additional Documentation
@@ -263,5 +265,5 @@ Maintain `scripts/README.md` whenever a script is added, significantly changed, 
 
 ---
 
-**Last Updated**: December 10, 2026 (control page, server-site and public names checked against homelab-k8s; homelab-mcp and Obsidian Sync retired)
-**Architecture**: k3s + Argo CD, NGINX edge in k3s, Cloudflare in front; Docker Compose kept only as the rollback until Tasks #290
+**Last Updated**: December 16, 2026 (Docker leftovers deleted, weekly image cleanup; claude-agent's full sudo kept and moved into host-apply)
+**Architecture**: k3s + Argo CD, NGINX edge in k3s, Cloudflare in front; Docker only builds images and runs one-off jobs (Compose leftovers deleted 2026-12-16)

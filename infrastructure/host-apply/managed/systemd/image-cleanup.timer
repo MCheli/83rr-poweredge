@@ -1,0 +1,14 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Runs image-cleanup.service every Sunday at 07:10 UTC (after the nightly NAS
+# and off-site backups); a run missed while the host was off happens at the
+# next start (Persistent=true).
+[Unit]
+Description=Weekly removal of unused container images
+
+[Timer]
+OnCalendar=Sun *-*-* 07:10:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

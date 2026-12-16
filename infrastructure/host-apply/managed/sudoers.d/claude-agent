@@ -1,0 +1,12 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# claude-agent: the login the Claude Code agent sessions use on this server
+# (k3s "agents" pods of the Session dispatch connector, ssh as claude-agent).
+# Full passwordless sudo, KEPT BY MARK'S DECISION on 2026-12-16 (Tasks #436 /
+# #448: "keep full sudo", "as long as the agent knows it has full sudo").
+# First set up by hand on 2026-12-11; moved here so it is reviewed code and
+# survives a rebuild. The account itself (user, docker group, ssh key) comes
+# from claude-agent-account.service. Every command is logged to
+# /var/log/sudo-claude-agent.log. Agents must still be careful with
+# destructive commands (CLAUDE.md "Agent access").
+claude-agent ALL=(ALL) NOPASSWD:ALL
+Defaults:claude-agent logfile=/var/log/sudo-claude-agent.log

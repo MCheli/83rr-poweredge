@@ -6,11 +6,14 @@
 #   scripts/k8s-rollback.sh <app>     # pod(s) to 0 where needed, Compose service up, nginx back
 #   make k8s-rollback a=<app>         # same thing
 #
-# Every moved app's Compose service stays defined, stopped, under the profile
-# legacy-k8s-moved, and its Docker volume holds its data AS OF ITS CUTOVER
-# (2026-12-07/08): rolling back a stateful app loses what changed since. This
-# script, those definitions and the volumes go together once Mark OKs deleting
-# the volumes (Tasks #290); after that there is no rollback to Compose.
+# RETIRED 2026-12-16: the old Compose containers, images and Docker volumes
+# were deleted on Mark's yes (Tasks #290/#385), so there is no rollback to
+# Compose any more: this script refuses to run (a Compose service started now
+# would come up on empty volumes). Roll back inside k3s instead (Argo CD
+# history, a PR reverting homelab-k8s, or the backups in docs/BACKUP_RESTORE.md).
+# The Compose definitions and this script are left for a later cleanup PR.
+#
+# What it did, while the volumes existed:
 #
 # Only the Docker nginx reaches Compose containers by name, so for any app with
 # a vhost the edge rolls back first (`edge`: Docker's DNAT for 80/443 wins over
@@ -27,9 +30,12 @@
 # `git checkout infrastructure/nginx/conf.d/production.conf`, and for the edge
 # `docker stop nginx` (the k3s edge's hostPorts take 80/443 back).
 #
-# Steps marked "sudo" need root (copying Docker volume data); agents have no
-# sudo on the server since the move ended, so Mark runs those.
 set -uo pipefail
+if [[ "${K8S_ROLLBACK_FORCE:-}" != "yes-the-volumes-are-gone" ]]; then
+    echo "k8s-rollback.sh: retired on 2026-12-16 - the Compose containers, images and Docker volumes were deleted (Tasks #290)." >&2
+    echo "Roll back inside k3s instead (Argo CD history / revert the homelab-k8s PR / docs/BACKUP_RESTORE.md)." >&2
+    exit 2
+fi
 cd "$(dirname "$0")/.." || exit 1
 DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile legacy-k8s-moved"
 DC_AI="docker compose -f infrastructure/ai-context/docker-compose.yml --profile legacy-k8s-moved"

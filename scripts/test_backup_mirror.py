@@ -123,7 +123,7 @@ class BackupUsesMirrorRsyncTest(unittest.TestCase):
     def test_every_mirror_goes_through_mirror_rsync(self):
         src = BACKUP.read_text()
         self.assertIn('/lib/backup-mirror.sh"', src)
-        for fn in ("backup_k3s_volumes", "backup_docker_volumes", "backup_ai_context"):
+        for fn in ("backup_k3s_volumes", "backup_ai_context"):
             m = re.search(r"^%s\(\) \{\n(.*?)^\}" % fn, src, re.S | re.M)
             self.assertIsNotNone(m, fn)
             body = m.group(1)

@@ -27,7 +27,7 @@ help:
 	@echo "  make k8s-psql a=APP      - psql as postgres in an app's CloudNativePG database"
 	@echo "  make k8s-dump a=APP      - Run the app's nightly pg_dump job now"
 	@echo "  make k8s-image i=NAME    - Build + push a server-built image (nginx-edge)"
-	@echo "  make k8s-rollback a=APP  - Back to the old Compose service (edge first; until Tasks #290)"
+	@echo "  make k8s-rollback a=APP  - RETIRED 2026-12-16 (Compose volumes deleted, Tasks #290): refuses to run"
 	@echo "  make deploy-tasks / deploy-cookbook - DB backup, newest image now, checks"
 	@echo "  make purge-cache s=NAME  - Purge Cloudflare's cache for a site (cookbook, personal-website, ...)"
 	@echo ""
@@ -179,7 +179,7 @@ grafana-reload:
 UV := $(shell command -v uv 2>/dev/null)
 REQ_HEADER := \# generated from uv.lock by `make lock`; edit pyproject.toml instead
 UV_EXPORT := uv export --frozen --no-dev --no-hashes --no-emit-project --no-header
-UNIT_TESTS := scripts/test_ha_*.py scripts/test_deptrack_*.py scripts/test_host_apply.py scripts/test_smart_health.py scripts/ai-context/test_*.py scripts/test_crontab.py scripts/test_backup_steps.py scripts/test_backup_mirror.py scripts/test_offsite_backup.py
+UNIT_TESTS := scripts/test_ha_*.py scripts/test_deptrack_*.py scripts/test_host_apply.py scripts/test_image_cleanup.py scripts/test_smart_health.py scripts/ai-context/test_*.py scripts/test_crontab.py scripts/test_backup_steps.py scripts/test_backup_mirror.py scripts/test_offsite_backup.py
 export UV_PROJECT_ENVIRONMENT := venv
 
 setup:

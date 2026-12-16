@@ -1,0 +1,58 @@
+#!/bin/bash
+# claude-agent-account: make sure the claude-agent login exists as reviewed
+# code says (Tasks #436 / #448, Mark's decision 2026-12-16: keep full sudo).
+# Installed by host-apply as /usr/local/lib/host-apply/bin/claude-agent-account
+# and run as root by claude-agent-account.service (at boot, when host-apply
+# changes the unit file, or by hand: sudo systemctl restart claude-agent-account).
+# Idempotent; only adds, never removes:
+#   - user claude-agent (own group, home /home/claude-agent, bash), password
+#     locked (ssh key login only; sshd has PasswordAuthentication no)
+#   - supplementary group docker (when Docker is installed)
+#   - the agent pods' public key in ~/.ssh/authorized_keys (other keys kept)
+# Its sudo rule is managed/sudoers.d/claude-agent (full passwordless sudo).
+
+set -euo pipefail
+
+USER_NAME=claude-agent
+# Public key of the agent pods (Session dispatch k3s sessions). Not a secret.
+PUBKEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ6yKR0G40c5dPAPI2JVcSP8KSIXnC+AYQKB6K2NDV2S claude-agent'
+
+log() { echo "claude-agent-account: $*"; }
+
+if ! getent passwd "$USER_NAME" >/dev/null; then
+    useradd --create-home --user-group --shell /bin/bash "$USER_NAME"
+    log "created user $USER_NAME"
+fi
+home=$(getent passwd "$USER_NAME" | cut -d: -f6)
+group=$(id -gn "$USER_NAME")
+
+# Key login only: lock the password (no-op if already locked).
+if [[ "$(passwd -S "$USER_NAME" | awk '{print $2}')" != "L" ]]; then
+    usermod --lock "$USER_NAME"
+    log "locked the password of $USER_NAME"
+fi
+
+if getent group docker >/dev/null; then
+    if ! id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; then
+        usermod --append --groups docker "$USER_NAME"
+        log "added $USER_NAME to group docker"
+    fi
+else
+    log "group docker does not exist (Docker not installed); skipped"
+fi
+
+install -d -m 0700 -o "$USER_NAME" -g "$group" "$home/.ssh"
+keys="$home/.ssh/authorized_keys"
+if [[ ! -f "$keys" ]]; then
+    install -m 0600 -o "$USER_NAME" -g "$group" /dev/null "$keys"
+fi
+key_body=$(awk '{print $2}' <<<"$PUBKEY")
+if ! awk '{print $2}' "$keys" | grep -qxF "$key_body"; then
+    printf '%s\n' "$PUBKEY" >>"$keys"
+    log "added the agent key to $keys"
+fi
+chown "$USER_NAME:$group" "$keys"
+chmod 0600 "$keys"
+
+[[ -f /etc/sudoers.d/claude-agent ]] || log "WARNING: /etc/sudoers.d/claude-agent missing (host-apply installs it from managed/sudoers.d)"
+log "ok: $(id "$USER_NAME")"

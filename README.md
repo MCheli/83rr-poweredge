@@ -14,7 +14,7 @@ Until December 2026 everything ran in Docker Compose. Over one day (2026-12-07/0
 | OpenSearch index template, ingest pipeline, alert monitors and saved dashboards | this repo, `infrastructure/opensearch/` (applied to the cluster by its scripts) |
 | App images (`ghcr.io/mcheli/*`) | each app's own repo; Argo CD Image Updater rolls a new `:latest` within ~2 minutes |
 | Secrets | Kubernetes Secrets made on the server from `.env` (gitignored; `.env.example` lists the names), never in git |
-| Rollback copies of the old Compose services | `docker-compose.yml` + `docker-compose.prod.yml` (profile `legacy-k8s-moved`, all stopped) and the old Docker volumes, until Tasks #290 |
+| Old Compose definitions | `docker-compose.yml` + `docker-compose.prod.yml` (profile `legacy-k8s-moved`); unused: the containers, images and volumes were deleted on 2026-12-16 (Tasks #290) |
 
 ## The cluster
 
@@ -76,7 +76,7 @@ make k8s-dump a=tasks       # run the nightly dump now
 
 **Backups**: `scripts/backup.sh` runs nightly (02:00 UTC) to the Synology NAS: the CNPG dumps, every PVC that holds state, Seafile's data, the AI Context vaults and the host config; `scripts/offsite-backup.sh` sends an encrypted restic copy to Cloudflare R2 at 05:00 UTC. A failed or missing run alerts through ntfy. What is covered and how to restore: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/offsite-backup.md](docs/offsite-backup.md).
 
-**Rollback to Compose** (only until the old Docker volumes are deleted, Tasks #290): `make k8s-rollback a=edge` first (the Docker nginx takes 80/443 back), then `make k8s-rollback a=<app>`. Data comes back as of the app's cutover. Details in `scripts/k8s-rollback.sh`.
+**Rollback to Compose**: retired on 2026-12-16, when the old Compose containers, images and volumes were deleted (Tasks #290); `make k8s-rollback` refuses to run. Roll back inside k3s (Argo CD history, a revert PR in homelab-k8s) or restore from the backups.
 
 **Alerts**: Grafana rules (targets down, disk, memory, pods restarting or not Ready, stale backup, certificate expiry, UPS on battery), OpenSearch log monitors, Uptime Kuma probes and the cron wrapper all push to ntfy. [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 
