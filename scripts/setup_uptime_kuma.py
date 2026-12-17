@@ -74,6 +74,14 @@ GAMES_MONITORS = [
     ("Minecraft (games portal)", "http://192.168.1.179:30123/api/status/minecraft"),
 ]
 
+# Health dashboard (health.markcheli.com, MCheli/homelab-k8s apps/health),
+# since 2026-12-17. Probed at its k3s NodePort like the games portal, so it
+# works before and without the public DNS record. /api/health touches no
+# database: it says the app process answers.
+HEALTH_MONITORS = [
+    ("Health dashboard", "http://192.168.1.179:30124/api/health"),
+]
+
 # External SaaS dependencies — failing one of these means our alerts may not
 # arrive even if the homelab is fine. Probed at the public API endpoint.
 SAAS_MONITORS = [
@@ -311,6 +319,9 @@ def main() -> int:
         # 2xx only: /api/status answers 503 for "not where it should be".
         games_ids.append(upsert_monitor(n, u, tag_ids["public"], accepted=("200-299",)))
     public_ids.extend(games_ids)
+    print("health dashboard monitors:")
+    for n, u in HEALTH_MONITORS:
+        public_ids.append(upsert_monitor(n, u, tag_ids["public"], accepted=("200-299",)))
     print("game servers (retired, kept paused):")
     game_common = {
         "interval": 60,
