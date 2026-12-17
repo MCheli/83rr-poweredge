@@ -175,7 +175,10 @@ manifest_names() { [[ -f "$MANIFEST" ]] && awk -v k="$1" '$1 == k {print $2}' "$
 # list_dir DIR -> the plain files in DIR (dotfiles such as .gitkeep skipped)
 list_dir() { find "$1" -mindepth 1 -maxdepth 1 -type f ! -name '.*' -printf '%f\n' | LC_ALL=C sort; }
 # list_file FILE -> its lines without comments and blanks
-list_file() { [[ -f "$1" ]] && sed 's/#.*//' "$1" | tr -s '[:space:]' '\n' | grep -v '^$' || true; }
+list_file() {
+  [[ -f "$1" ]] || return 0
+  sed 's/#.*//' "$1" | tr -s '[:space:]' '\n' | grep -v '^$' || true
+}
 
 # install_file SRC DEST MODE -> atomic, root:root (temp name starts with "."
 # so sudo's includedir never reads a half-written file)
