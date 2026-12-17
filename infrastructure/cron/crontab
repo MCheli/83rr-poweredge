@@ -28,8 +28,12 @@
 
 # Alert metrics for Grafana (cert expiry, UPS state): docs/OBSERVABILITY.md#alerting
 * * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh alert-metrics /home/mcheli/83rr-poweredge/scripts/emit_alert_metrics.sh >> /home/mcheli/83rr-poweredge/logs/alert_metrics.log 2>&1
-# Uptime Kuma "ARK Server" push monitor (replaces its docker.sock monitor, 2026-12-07)
-* * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh kuma-push-ark /home/mcheli/83rr-poweredge/scripts/kuma-push-ark.sh >> /home/mcheli/83rr-poweredge/logs/kuma-push-ark.log 2>&1
+# Uptime Kuma "ARK Server" push monitor (replaced its docker.sock monitor, 2026-12-07).
+# Off since 2026-12-16: the games portal's monitors ("ARK (games portal)",
+# scripts/setup_uptime_kuma.py GAMES_MONITORS) took over and "ARK Server" is
+# paused; Kuma answers a push to a paused monitor with 404, so this job would
+# fail every minute ARK is on. Uncomment (and resume the monitor) to bring it back.
+#* * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh kuma-push-ark /home/mcheli/83rr-poweredge/scripts/kuma-push-ark.sh >> /home/mcheli/83rr-poweredge/logs/kuma-push-ark.log 2>&1
 */10 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-unifi-bandwidth-guard /home/mcheli/83rr-poweredge/scripts/ha-unifi-bandwidth-guard.py >/dev/null 2>&1  # HA UniFi RX/TX sensors: keep only the allowlist
 */5 * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-nws-wind-alert /home/mcheli/83rr-poweredge/scripts/ha-nws-wind-alert.py >/dev/null 2>&1  # NWS wind alert for home -> HA helpers (inflatables wind hold)
 * * * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh ha-logs-pull /home/mcheli/83rr-poweredge/scripts/ha-logs-pull.py >/dev/null 2>&1  # HA OS journal (Core, Supervisor, OS) -> logs/home-assistant.log -> Fluent Bit -> OpenSearch (device-homeassistant)

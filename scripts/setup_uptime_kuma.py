@@ -4,7 +4,8 @@ notification (self-hosted ntfy, topic homelab), build a public status page. Idem
 
 This file is the source of truth for Kuma's monitors: a re-run overwrites
 settings edited in the UI, and monitors that exist only in the UI drop off
-the status page. Add new monitors here (including ARK and Minecraft below).
+the status page. Add new monitors here (the games are GAMES_MONITORS; the
+old ARK and Minecraft monitors below stay paused).
 
 Reads creds from ~/83rr-poweredge/.env. Talks to Kuma over Socket.IO via
 the uptime-kuma-api package.
@@ -57,6 +58,20 @@ PUBLIC_MONITORS = [
     # The alert path to the phone (a down ntfy can't page about itself; Kuma's
     # status page still shows it).
     ("ntfy", "https://ntfy.markcheli.com/v1/health"),
+]
+
+# Games portal (games.markcheli.com, MCheli/homelab-k8s apps/games-portal),
+# since 2026-12-16. Probed at its k3s NodePort, so they work before and
+# without the public DNS record. /api/status/<game> answers 200 when the game
+# is where it should be: off on purpose counts as up, and a game turned on
+# gets its start window (ARK 10 min, Minecraft 3); 503 when it isn't (e.g. on
+# but not running, or the cluster can't be read). These replace the "ARK
+# Server" push and "Minecraft Server" GameDig monitors, which would alarm
+# whenever a game is off by choice: those stay defined below but paused.
+GAMES_MONITORS = [
+    ("Games portal", "http://192.168.1.179:30123/api/health"),
+    ("ARK (games portal)", "http://192.168.1.179:30123/api/status/ark"),
+    ("Minecraft (games portal)", "http://192.168.1.179:30123/api/status/minecraft"),
 ]
 
 # External SaaS dependencies — failing one of these means our alerts may not
@@ -232,7 +247,8 @@ def main() -> int:
         tag_once(name, mid, tag_id)
         return mid
 
-    def upsert_monitor(name, url, tag_id, maxretries=PUBLIC_MAXRETRIES):
+    def upsert_monitor(name, url, tag_id, maxretries=PUBLIC_MAXRETRIES,
+                       accepted=("200-299", "300-399")):
         common = {
             "type": MonitorType.HTTP,
             "name": name,
@@ -242,7 +258,7 @@ def main() -> int:
             "maxretries": maxretries,
             "method": "GET",
             "timeout": 30,
-            "accepted_statuscodes": ["200-299", "300-399"],
+            "accepted_statuscodes": list(accepted),
             "ignoreTls": False,
             "notificationIDList": {sg_id: True},
         }
@@ -289,7 +305,13 @@ def main() -> int:
         upsert_monitor(n, u, tag_ids["lan"], maxretries=LAN_MAXRETRIES)
         for n, u in lan_monitors
     ]
-    print("game servers:")
+    print("games portal monitors:")
+    games_ids = []
+    for n, u in GAMES_MONITORS:
+        # 2xx only: /api/status answers 503 for "not where it should be".
+        games_ids.append(upsert_monitor(n, u, tag_ids["public"], accepted=("200-299",)))
+    public_ids.extend(games_ids)
+    print("game servers (retired, kept paused):")
     game_common = {
         "interval": 60,
         "retryInterval": 60,
@@ -303,12 +325,18 @@ def main() -> int:
         "dns_resolve_type": "A",
     }
     # ARK: a push monitor fed every minute by scripts/kuma-push-ark.sh on the
-    # host (container running + 7777/udp bound), since 2026-12-07. It was a
-    # Docker-container monitor, which needed docker.sock inside Kuma; GameDig's
-    # ASA protocol gets 403 from Epic, so it can't be used instead.
+    # host (container running + 7777/udp bound), from 2026-12-07 until
+    # 2026-12-16. It was a Docker-container monitor, which needed docker.sock
+    # inside Kuma; GameDig's ASA protocol gets 403 from Epic, so it can't be
+    # used instead. Since 2026-12-16 both game monitors are paused (the games
+    # are off by default; GAMES_MONITORS above watch them through the portal)
+    # and the push cron is off. Kept, not deleted, so their history stays and
+    # they can come back. An edit leaves a paused monitor paused (Kuma
+    # editMonitor restarts only active ones); pause_monitor below keeps it so.
+    retired_game_ids = []
     ark_token = env.get("KUMA_ARK_PUSH_TOKEN")
     if ark_token:
-        public_ids.append(upsert_raw("ARK Server", {
+        retired_game_ids.append(upsert_raw("ARK Server", {
             **game_common,
             "type": MonitorType.PUSH,
             "name": "ARK Server",
@@ -319,7 +347,7 @@ def main() -> int:
         }, tag_ids["public"]))
     else:
         print("  skipped ARK Server: KUMA_ARK_PUSH_TOKEN not in .env")
-    public_ids.append(upsert_raw("Minecraft Server", {
+    retired_game_ids.append(upsert_raw("Minecraft Server", {
         **game_common,
         "type": MonitorType.GAMEDIG,
         "name": "Minecraft Server",
@@ -327,6 +355,9 @@ def main() -> int:
         "hostname": "minecraft.markcheli.com",
         "port": 25565,
     }, tag_ids["public"]))
+    for mid in retired_game_ids:
+        api.pause_monitor(mid)
+        print(f"  paused (retired): id={mid}")
     print("saas monitors:")
     saas_ids = []
     for n, u in SAAS_MONITORS:
