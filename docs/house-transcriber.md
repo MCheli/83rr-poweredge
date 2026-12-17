@@ -9,6 +9,18 @@ it wrote the same files into the Seafile library through its web API; that path 
 image as the roll-back. Code, model choice and cleanup rules:
 `github.com/MCheli/house-transcriber` (private), README.
 
+**Since 2026-12-16 it transcribes once a night.** The Deployment runs `HT_MODE=spool`: it only
+captures (ffmpeg + Silero VAD, ~0.15 cores) and keeps each speech window **encrypted on this
+server's disk** (AES-256-GCM, PVC `house-transcriber-spool`, local-path under
+`/data/k3s/storage`, outside the vault) with its room, time and the media flag from capture
+time. The CronJob `house-transcriber-batch` runs at **10:30 PM America/New_York** with no network,
+transcribes everything captured before it started (12 processes × 4 Whisper threads, 48 of 56
+logical cores), appends the lines to the usual day files and deletes each piece of audio once
+its lines are fsynced; a killed run resumes without duplicating lines. Why: Whisper bursts of
+3.5-5 cores during the evening spun the fans from ~4,500 to ~9,000 RPM. Transcripts now lag by
+up to a day: speech after 10:30 PM is written the next night. `HT_MODE=realtime` (old
+behaviour, nothing on disk) is the roll-back, with the old limits below.
+
 | | |
 | --- | --- |
 | Image | `ghcr.io/mcheli/house-transcriber:latest` (private package); Argo CD Image Updater deploys new digests |
@@ -16,9 +28,9 @@ image as the roll-back. Code, model choice and cleanup rules:
 | Compose | service `house-transcriber`, profile `legacy-k8s-moved`: rollback only |
 | Network | outbound only (NetworkPolicy): Protect (192.168.1.108:443/7441), HA (192.168.1.121:8123), DNS, HTTPS to the internet (Hugging Face, only for a missing model). No ingress |
 | Ports / nginx | **none** (the R630 is internet-facing; this must stay outbound-only) |
-| Limits | CPU limit 6, memory 6 GiB (4 GB until 2026-12-04, when the working set was 3.3–3.5 GiB); `HT_CPU_THREADS=6` |
-| State | PVC `house-transcriber-models` (Whisper weights only, copied from the old `house_transcriber_models` volume, which is kept) and the hostPath `/data/ai-context/raw/house-transcripts` at `/output` (transcript files). No audio is ever written |
-| Secrets | `house-transcriber-env` (keys `HA_TOKEN`, `PROTECT_API_KEY`) created on the server from the `.env` values below (homelab-k8s `docs/app-pattern.md` "Secrets") |
+| Limits | capture Deployment: CPU limit 1, memory 1.5 GiB (measured 0.15 cores, ~160 MiB). Batch CronJob: CPU limit 48, memory 32 GiB. Realtime mode (roll-back): CPU 6, memory 6 GiB, `HT_CPU_THREADS=6` |
+| State | PVC `house-transcriber-models` (Whisper weights only, copied from the old `house_transcriber_models` volume, which is kept) and the hostPath `/data/ai-context/raw/house-transcripts` at `/output` (transcript files); PVC `house-transcriber-spool` (encrypted speech windows waiting for the nightly batch, emptied every night, not backed up: losing it loses only untranscribed audio) |
+| Secrets | `house-transcriber-env` (keys `HA_TOKEN`, `PROTECT_API_KEY`) created on the server from the `.env` values below (homelab-k8s `docs/app-pattern.md` "Secrets"); `house-transcriber-spool-key` (`HT_SPOOL_KEY`) from External Secrets, 1Password Agents item "house-transcriber spool encryption key", field `key` |
 | Logs | counts, room names, errors. Never transcript text (Fluent Bit ships them to OpenSearch, `container_name: house-transcriber`). `make k8s-logs a=house-transcriber` |
 
 **Rollback to Compose**: first set `replicas: 0` in homelab-k8s
@@ -32,9 +44,12 @@ procedure; it applies only to a rollback.
 - **Allowlist only.** The five indoor cameras are hard-coded by Protect id and MAC in the
   image. Driveway and the Front Door doorbell must never be captured, not even for a test
   (Massachusetts all-party consent).
-- **No raw audio** on disk anywhere.
+- **No plaintext audio** on disk anywhere. Since 2026-12-16 speech windows wait on disk for the
+  nightly batch, but only AES-256-GCM encrypted (no key = no capture), and are deleted once
+  transcribed. Nothing leaves the R630.
 - **Fail closed:** HA toggle `input_boolean.house_transcription` off, unknown, or HA unreachable
-  means every ffmpeg stops within ~3 s and queued audio is discarded.
+  means every ffmpeg stops within ~3 s; spooled speech from the 180 s before is deleted
+  (realtime mode: queued audio is discarded).
 - **No ports, no nginx route.**
 
 ## Credentials (root `.env`, values from 1Password)
@@ -154,6 +169,13 @@ its web API (roll-back mode)`.
   closed` and `docker top` shows no ffmpeg. Turn it on and the five streams reopen.
 - **Load:** `docker stats --no-stream house-transcriber` while people talk; the stats line in
   the log every 10 min gives `cpu_busy` vs wall time.
+
+- **Spool (k3s):** files grow in the spool PVC while people talk (`sudo ls <pv path> | wc -l`;
+  path from `kubectl get pv`), names `<start ms>-<length ms>-<random>.hts`, every one starting
+  with `HTS1` and unreadable without the key.
+- **Batch now (k3s):** `kubectl -n house-transcriber create job --from=cronjob/house-transcriber-batch ht-batch-manual-$(date +%s)`,
+  then `kubectl -n house-transcriber logs -f job/<name>`; the last line is `batch summary:` with
+  audio, wall time, average cores, lines and deleted files.
 
 ## Pause, stop, remove
 
