@@ -34,6 +34,8 @@
 # Logs: stdout (the journal: journalctl -u host-apply) and /var/log/host-apply.log.
 #   6. then refreshes its own files from the same SHA (this script after a
 #      bash -n check, its units, logrotate file and cron-notify.sh copy)
+#   7. checks out that SHA in the checkout's working tree (also put back on a
+#      "no changes" run if it differs): user cron jobs run repo scripts from there
 #
 # Exit: 0 ok / nothing to do, 1 a step failed or the SHA was refused, 2 usage.
 #
@@ -124,6 +126,18 @@ LAST=""
 [[ -s "$LAST_SHA_FILE" ]] && LAST=$(<"$LAST_SHA_FILE")
 
 if [[ "$SHA" == "$LAST" ]] && ! $DRY_RUN; then
+    # The working tree is the verified, applied SHA, and mcheli's cron jobs run
+    # scripts from it (the AI Context jobs, infrastructure/cron/crontab): put it
+    # back if a checkout failed earlier or a tracked file was changed by hand.
+    if [[ "$(git_c rev-parse -q --verify HEAD 2>/dev/null)" != "$SHA" ]] ||
+       [[ -n "$(git_c status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+        if git_c -c advice.detachedHead=false checkout -q --detach --force "$SHA"; then
+            log "working tree of ${CHECKOUT} put back to the applied ${SHA:0:12}"
+        else
+            err "could not put the working tree of ${CHECKOUT} back to ${SHA:0:12}"
+            exit 1
+        fi
+    fi
     log "no changes (origin/${BRANCH} ${SHA:0:12} is already applied)"
     exit 0
 fi

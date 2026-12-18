@@ -142,6 +142,24 @@ class HostApplyTest(unittest.TestCase):
         self.assertEqual(len(self.calls("curl")), 1, "an unchanged SHA must not hit the API")
         self.assertIn("no changes", (self.tmp / "host-apply.log").read_text())
 
+    def test_working_tree_is_kept_at_the_applied_sha(self):
+        # mcheli's cron runs the AI Context scripts from the checkout's working
+        # tree, so a hand edit (or a failed checkout) is put back on the next run.
+        head = sh("git", "rev-parse", "HEAD", cwd=self.origin)
+        self.assertEqual(self.run_apply().returncode, 0)
+        tree = self.tmp / "checkout"
+        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=tree), head)
+        notify = tree / "scripts/cron-notify.sh"
+        original = notify.read_text()
+        notify.write_text("# edited by hand\n")
+        r = self.run_apply()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("put back to the applied", r.stdout)
+        self.assertIn("no changes", r.stdout)
+        self.assertEqual(notify.read_text(), original)
+        r = self.run_apply()
+        self.assertNotIn("put back", r.stdout)
+
     def test_sudoers_add_then_remove_leaves_others_alone(self):
         self.run_apply()
         self.put("sudoers.d/zz-canary", "# canary\n")
