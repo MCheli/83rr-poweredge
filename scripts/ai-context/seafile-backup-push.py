@@ -80,6 +80,11 @@ from pathlib import Path
 API = "/api/v2.1/via-repo-token/"
 # Remote path prefixes that are never written, whatever the config says.
 NEVER_PUSH = ("/04-work", "/05-raw/work-laptop")
+# The one recursive listing of the whole library takes ~60 s on a quiet server and
+# past 120 s when the host is busy (load 20-35 during house-transcriber batches),
+# so it gets its own read timeout; the edge nginx allows 1200 s. The lock keeps a
+# slow run from overlapping the next one.
+LISTING_TIMEOUT = 600.0
 
 
 class Seafile:
@@ -92,13 +97,14 @@ class Seafile:
         self.known_dirs: set[str] = {"/"}
 
     def _request(self, url: str, data: bytes | None = None, method: str | None = None,
-                 headers: dict | None = None, retries: int = 3) -> bytes:
+                 headers: dict | None = None, retries: int = 3,
+                 timeout: float | None = None) -> bytes:
         last: Exception | None = None
         for attempt in range(retries):
             try:
                 req = urllib.request.Request(url, data=data, method=method,
                                              headers={**self.headers, **(headers or {})})
-                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
                     return r.read()
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):
@@ -111,18 +117,19 @@ class Seafile:
             time.sleep(2.0 * (attempt + 1))
         raise RuntimeError(f"request failed after {retries} tries: {type(last).__name__}: {last}")
 
-    def api(self, endpoint: str, params: dict, method: str = "GET", form: dict | None = None):
+    def api(self, endpoint: str, params: dict, method: str = "GET", form: dict | None = None,
+            timeout: float | None = None):
         url = f"{self.base}{API}{endpoint}?{urllib.parse.urlencode(params)}"
         data = urllib.parse.urlencode(form).encode() if form is not None else None
         hdrs = {"Content-Type": "application/x-www-form-urlencoded"} if data else None
-        return json.loads(self._request(url, data, method, hdrs) or b"null")
+        return json.loads(self._request(url, data, method, hdrs, timeout=timeout) or b"null")
 
     def permission(self) -> str | None:
         return self.api("dir/", {"path": "/"}).get("user_perm")
 
     def listing(self) -> dict[str, dict]:
         """Every file in the library: full path -> {id, mtime, size}."""
-        data = self.api("dir/", {"path": "/", "recursive": "1"})
+        data = self.api("dir/", {"path": "/", "recursive": "1"}, timeout=LISTING_TIMEOUT)
         files: dict[str, dict] = {}
         for item in data.get("dirent_list", []):
             parent = norm(item.get("parent_dir") or "/")
