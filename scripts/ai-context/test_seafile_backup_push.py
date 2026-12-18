@@ -7,6 +7,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -69,6 +70,34 @@ class FindDivergedTest(unittest.TestCase):
             "03-diary/unknown.md": "missing on this server",
             "03-diary/foreign-newer.md": "Seafile copy is newer and not ours",
         })
+
+
+class TimeoutTest(unittest.TestCase):
+    """The recursive listing gets LISTING_TIMEOUT; other calls keep the default."""
+
+    def test_listing_uses_long_timeout(self):
+        sf = push.Seafile("https://example.invalid", "t")
+        seen = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"dirent_list": [], "user_perm": "rw"}'
+
+        def fake_urlopen(req, timeout):
+            seen.append(timeout)
+            return Resp()
+
+        with mock.patch.object(push.urllib.request, "urlopen", fake_urlopen):
+            sf.listing()
+            sf.permission()
+        self.assertEqual(seen, [push.LISTING_TIMEOUT, sf.timeout])
+        self.assertGreater(push.LISTING_TIMEOUT, sf.timeout)
 
 
 if __name__ == "__main__":
