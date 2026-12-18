@@ -49,7 +49,7 @@ the repo checkout. This directory only holds the generic service definitions;
 | `/data/ai-context/.secrets/seafile-rw-token` | read-write library token for the backup push (mode 600; the same token house-transcriber used for its Seafile writes) |
 | `/data/ai-context/.secrets/seafile-token` | the read-only library token: the old pull (kept for a roll-back) and the daily work-laptop pull |
 | `/data/ai-context/push-config.json`, `pull-config.json`, `pull-work-config.json` | which folders go where (see each script's docstring) |
-| `/data/ai-context/bin/` | copies of the scripts that cron runs |
+| `/data/ai-context/bin/` | retired: hand-placed script copies cron used to run until 2026-12-18 (they drifted and missed #229's fix, Tasks #507); only `bm.py` is left there, the rest moved to `bin/retired-2026-12-18/`. Cron runs the repo's `scripts/ai-context/` from `/opt/host-apply` (host-apply's root-owned checkout, kept at the verified, applied `main`), so a merged change reaches the jobs within ~5 minutes with no copy step |
 | `/data/ai-context/logs/` | cron logs |
 
 ## Services (k3s since 2026-12-07; `docker-compose.yml` here is the rollback)
@@ -155,12 +155,20 @@ git history if it is ever wanted back.
 
 ## Cron (deploy user)
 
+`mcheli`'s crontab (source: `infrastructure/cron/crontab`, every line through
+`cron-notify.sh`) runs the scripts straight from host-apply's checkout
+`/opt/host-apply/scripts/ai-context/`: root-owned (mcheli can read but not change
+them), updated by host-apply within ~5 minutes of a merge, only to commits GitHub
+verified, and put back on the next run if its working tree ever differs from the
+applied commit. `scripts/test_crontab.py` fails a PR whose crontab runs a script
+that isn't in the repo or runs anything from `/data/ai-context/bin/`.
+
 ```
-#*/30 * * * * python3 /data/ai-context/bin/seafile-pull.py ...                      # disabled 2026-11-23 (cut-over), line kept commented for a roll-back
-*/15 * * * * AUTOCOMMIT_PUSH_REPOS=/data/ai-context/notes /data/ai-context/bin/git-autocommit.sh /data/ai-context/notes /data/ai-context/raw >> /data/ai-context/logs/git-autocommit.log 2>&1
-*/30 * * * * python3 /data/ai-context/bin/seafile-backup-push.py --config /data/ai-context/push-config.json >> /data/ai-context/logs/seafile-backup-push.log 2>&1
-7 * * * * python3 /data/ai-context/bin/recent-ai-changes.py >> /data/ai-context/logs/recent-ai-changes.log 2>&1
-20 4 * * * python3 /data/ai-context/bin/seafile-pull.py --config /data/ai-context/pull-work-config.json >> /data/ai-context/logs/seafile-pull-work.log 2>&1
+#*/30 * * * * python3 /opt/host-apply/scripts/ai-context/seafile-pull.py ...                 # disabled 2026-11-23 (cut-over), line kept commented for a roll-back
+*/15 * * * * AUTOCOMMIT_PUSH_REPOS=/data/ai-context/notes .../cron-notify.sh ai-context-autocommit /opt/host-apply/scripts/ai-context/git-autocommit.sh /data/ai-context/notes /data/ai-context/raw >> /data/ai-context/logs/git-autocommit.log 2>&1
+*/30 * * * * .../cron-notify.sh seafile-backup-push python3 /opt/host-apply/scripts/ai-context/seafile-backup-push.py --config /data/ai-context/push-config.json >> /data/ai-context/logs/seafile-backup-push.log 2>&1
+7 * * * * BM_URL=http://192.168.1.179:30140/mcp .../cron-notify.sh recent-ai-changes python3 /opt/host-apply/scripts/ai-context/recent-ai-changes.py >> /data/ai-context/logs/recent-ai-changes.log 2>&1
+20 4 * * * .../cron-notify.sh seafile-pull-work python3 /opt/host-apply/scripts/ai-context/seafile-pull.py --config /data/ai-context/pull-work-config.json >> /data/ai-context/logs/seafile-pull-work.log 2>&1
 ```
 
 ### Work-laptop copy (since 2026-11-24)

@@ -11,7 +11,7 @@ root script. Approved by Mark on 2026-12-11.
 | `host-apply.service` / `.timer` | `/etc/systemd/system/`, every 5 minutes (`OnCalendar=*:0/5`, `Persistent=true`) |
 | `scripts/cron-notify.sh` | `/usr/local/lib/host-apply/cron-notify.sh` (root-owned copy, the failure alert; managed units may run through it too) |
 | `host-apply.logrotate` | `/etc/logrotate.d/host-apply` |
-| checkout | `/opt/host-apply` (root-owned clone of the public repo over HTTPS, no token) |
+| checkout | `/opt/host-apply` (root-owned clone of the public repo over HTTPS, no token). Its working tree is the last applied (GitHub-verified) commit, checked out after each apply and put back on the next run if it differs; `mcheli`'s AI Context cron jobs run `scripts/ai-context/` from here (`infrastructure/cron/crontab`), so keep it readable and never edit it by hand |
 | state | `/var/lib/host-apply/` (`last-applied-sha`, `manifest`, `notify/`), mode 0700 |
 | log | `/var/log/host-apply.log` and the journal (`journalctl -u host-apply`) |
 
