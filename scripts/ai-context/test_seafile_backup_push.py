@@ -100,5 +100,47 @@ class TimeoutTest(unittest.TestCase):
         self.assertGreater(push.LISTING_TIMEOUT, sf.timeout)
 
 
+class ListingUrlTest(unittest.TestCase):
+    """The listing goes to listing_url (no Cloudflare 100 s cut) and falls back to seafile_url."""
+
+    def _run(self, fail_hosts):
+        sf = push.Seafile("https://files.example.invalid", "t", listing_url="http://127.0.0.1:30201")
+        seen = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"dirent_list": [], "user_perm": "rw"}'
+
+        def fake_urlopen(req, timeout):
+            host = push.urllib.parse.urlsplit(req.full_url).netloc
+            seen.append((host, timeout))
+            if host in fail_hosts:
+                raise push.urllib.error.URLError("refused")
+            return Resp()
+
+        with mock.patch.object(push.urllib.request, "urlopen", fake_urlopen), \
+                mock.patch.object(push.time, "sleep", lambda s: None), \
+                mock.patch.object(push, "log", lambda m: None):
+            sf.listing()
+            sf.permission()
+        return seen
+
+    def test_listing_uses_listing_url_other_calls_do_not(self):
+        self.assertEqual(self._run(set()), [("127.0.0.1:30201", push.LISTING_TIMEOUT),
+                                            ("files.example.invalid", 120.0)])
+
+    def test_listing_falls_back_to_seafile_url(self):
+        seen = self._run({"127.0.0.1:30201"})
+        self.assertEqual(seen[:3], [("127.0.0.1:30201", push.LISTING_TIMEOUT)] * 3)
+        self.assertEqual(seen[3:], [("files.example.invalid", push.LISTING_TIMEOUT),
+                                    ("files.example.invalid", 120.0)])
+
+
 if __name__ == "__main__":
     unittest.main()

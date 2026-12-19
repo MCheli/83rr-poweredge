@@ -258,6 +258,11 @@ dot-paths, gitignored files (the secret-flagged raw dumps) and the configured
 one). Its first run (2026-11-23) uploaded exactly the 2336 notes the
 front-matter normalisation had changed and nothing from `raw/`.
 
+The one recursive library listing goes straight to Seafile's NodePort on the
+server (`http://127.0.0.1:30201`, config `listing_url`; `""` turns it off) and
+falls back to `seafile_url` if that fails: through Cloudflare a listing slower
+than ~100 s is cut with HTTP 524 (2026-12-19, under the house-transcriber batch).
+
 Rotating that token (after a leak, say): in Seafile (files.markcheli.com, as the
 library owner) open the AI Context library → ⋯ → **Advanced** → **API Token**,
 delete the token of app `house-transcriber` (its pre-cut-over name), add the

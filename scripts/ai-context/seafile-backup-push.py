@@ -85,11 +85,18 @@ NEVER_PUSH = ("/04-work", "/05-raw/work-laptop")
 # so it gets its own read timeout; the edge nginx allows 1200 s. The lock keeps a
 # slow run from overlapping the next one.
 LISTING_TIMEOUT = 600.0
+# Through Cloudflare (seafile_url) any response slower than ~100 s is cut with HTTP 524,
+# whatever LISTING_TIMEOUT says (2026-12-19 03:30 UTC, load 58 under house-transcriber-batch).
+# So the read-only listing goes straight to Seafile's NodePort on this host first and falls
+# back to seafile_url if that fails. Config "listing_url" overrides it; "" turns it off.
+DEFAULT_LISTING_URL = "http://127.0.0.1:30201"
 
 
 class Seafile:
-    def __init__(self, base_url: str, token: str, timeout: float = 120.0):
+    def __init__(self, base_url: str, token: str, timeout: float = 120.0,
+                 listing_url: str | None = None):
         self.base = base_url.rstrip("/")
+        self.listing_base = (listing_url or "").rstrip("/") or None
         # Cloudflare's WAF answers 403 to urllib's default User-Agent
         self.headers = {"Authorization": f"Token {token}", "Accept": "application/json",
                         "User-Agent": "seafile-backup-push/1.0 (+homelab cron)"}
@@ -118,8 +125,8 @@ class Seafile:
         raise RuntimeError(f"request failed after {retries} tries: {type(last).__name__}: {last}")
 
     def api(self, endpoint: str, params: dict, method: str = "GET", form: dict | None = None,
-            timeout: float | None = None):
-        url = f"{self.base}{API}{endpoint}?{urllib.parse.urlencode(params)}"
+            timeout: float | None = None, base: str | None = None):
+        url = f"{base or self.base}{API}{endpoint}?{urllib.parse.urlencode(params)}"
         data = urllib.parse.urlencode(form).encode() if form is not None else None
         hdrs = {"Content-Type": "application/x-www-form-urlencoded"} if data else None
         return json.loads(self._request(url, data, method, hdrs, timeout=timeout) or b"null")
@@ -129,7 +136,15 @@ class Seafile:
 
     def listing(self) -> dict[str, dict]:
         """Every file in the library: full path -> {id, mtime, size}."""
-        data = self.api("dir/", {"path": "/", "recursive": "1"}, timeout=LISTING_TIMEOUT)
+        params = {"path": "/", "recursive": "1"}
+        data = None
+        if self.listing_base and self.listing_base != self.base:
+            try:
+                data = self.api("dir/", params, timeout=LISTING_TIMEOUT, base=self.listing_base)
+            except RuntimeError as e:
+                log(f"listing via {self.listing_base} failed ({e}); trying {self.base}")
+        if data is None:
+            data = self.api("dir/", params, timeout=LISTING_TIMEOUT)
         files: dict[str, dict] = {}
         for item in data.get("dirent_list", []):
             parent = norm(item.get("parent_dir") or "/")
@@ -407,7 +422,7 @@ def main() -> int:
     if not token:
         log("ERROR empty token file")
         return 2
-    sf = Seafile(cfg["seafile_url"], token)
+    sf = Seafile(cfg["seafile_url"], token, listing_url=cfg.get("listing_url", DEFAULT_LISTING_URL))
     perm = sf.permission()
     if perm != "rw":
         log(f"ERROR token permission is {perm!r}, need read-write 'rw'")
