@@ -7,8 +7,14 @@
 #
 #   docker build -f infrastructure/nginx/Dockerfile.edge -t nginx-edge:local infrastructure/nginx
 #
-# Bump the base tag and digest together with ./Dockerfile.
-FROM nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5
+# Since 2026-12-16 the running edge image is built by GitHub Actions from the
+# same recipe in MCheli/homelab-k8s (images/nginx-edge/Dockerfile); this file
+# is the local-registry build (make k8s-image i=nginx-edge), kept in step with
+# it. Base digest: Docker Hub's 2026-12-14 rebuild of 1.30.9-alpine (the
+# current stable; bumped here 2026-12-19). Bump the tag and digest together
+# with the homelab-k8s file. ./Dockerfile (the Compose rollback copy) keeps
+# its own pin.
+FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
 # Alpine security fixes newer than the base image (zlib, libxml2, ...).
 RUN apk upgrade --no-cache

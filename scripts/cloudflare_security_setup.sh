@@ -29,7 +29,7 @@ update_setting() {
 
     response=$(curl -s -X PATCH \
         "https://api.cloudflare.com/v4/zones/${ZONE_ID}/settings/${setting_id}" \
-        -H "Authorization: Bearer ${API_TOKEN}" \
+        -H @<(printf 'Authorization: Bearer %s\n' "$API_TOKEN") \
         -H "Content-Type: application/json" \
         --data "{\"value\":\"${value}\"}")
 
