@@ -98,8 +98,9 @@ crontab unread (no sudo). `/etc/webmin` mtime 04:02 UTC 10-18 unexplained.
     `map to guest = never`, `usershare allow guests = no`,
     `server min protocol = SMB3`; remove pasted heredoc junk/`EOF` +
     printer shares; `mask samba-ad-dc`.
-  - sshd `10-hardening.conf`: `X11Forwarding no`, `AllowUsers mcheli`,
-    `MaxAuthTries 3`; passphrase on `~/.ssh/id_ed25519`.
+  - sshd `10-hardening.conf`: `X11Forwarding no` (in the repo since
+    2026-12-19: `infrastructure/sshd/`, install with its `install.sh`),
+    `AllowUsers`, `MaxAuthTries 3`; passphrase on `~/.ssh/id_ed25519`.
   - Disable: avahi, ModemManager, open-vm-tools/vgauth (bare metal),
     multipathd, open-iscsi, postfix (failed), cloud-init.
 - [ ] **P1-6 Minecraft**: no whitelist on public 25565 — enable or accept. **[me]**

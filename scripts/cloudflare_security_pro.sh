@@ -33,7 +33,7 @@ update_setting() {
 
     response=$(curl -s -X PATCH \
         "https://api.cloudflare.com/v4/zones/${ZONE_ID}/settings/${setting_id}" \
-        -H "Authorization: Bearer ${API_TOKEN}" \
+        -H @<(printf 'Authorization: Bearer %s\n' "$API_TOKEN") \
         -H "Content-Type: application/json" \
         --data "{\"value\":\"${value}\"}")
 
@@ -52,7 +52,7 @@ check_setting() {
 
     response=$(curl -s -X GET \
         "https://api.cloudflare.com/v4/zones/${ZONE_ID}/settings/${setting_id}" \
-        -H "Authorization: Bearer ${API_TOKEN}" \
+        -H @<(printf 'Authorization: Bearer %s\n' "$API_TOKEN") \
         -H "Content-Type: application/json")
 
     echo "$response" | python3 -c 'import sys, json; d=json.load(sys.stdin); print(d.get("result", {}).get("value", "unknown"))' 2>/dev/null || echo "unknown"

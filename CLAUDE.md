@@ -131,6 +131,7 @@ Plain files with an install header, installed by hand with root (a `claude-agent
 - **nodeport-guard** - `infrastructure/nodeport-guard/`: a mangle chain (systemd timer, every minute) that keeps Docker containers other than nginx away from basic-memory's NodePort and pod/service addresses (only matters during a Compose rollback). `sudo k8s-nodeport-guard --status`.
 - **sysctl** - `infrastructure/sysctl/`: `fs.inotify.max_user_instances=1024` (k3s + Fluent Bit ran out at 128).
 - **sudoers** - `infrastructure/sudoers/`: `no-mail` (no sendmail on refused `sudo -n`).
+- **sshd** - `infrastructure/sshd/`: drop-in `10-hardening.conf` (`X11Forwarding no`); `sudo infrastructure/sshd/install.sh` checks with `sshd -t` before it reloads, `--check` shows the state.
 - **crontab** - `infrastructure/cron/crontab` is the source of truth for the `mcheli` crontab (UTC; every line through `scripts/cron-notify.sh`, which pushes failures to ntfy). `infrastructure/cron/README.md`.
 - **Backups** - `scripts/backup.sh`, nightly 02:00 UTC to the NAS (`/mnt/nas/83rr-backup`): the CNPG dumps (fails if one is 26 h old), a dump of Seafile's MariaDB (through `kubectl exec`), every stateful PVC (`K3S_VOLUMES` in `scripts/lib/k3s-volumes.sh`: ntfy, deptrack, knowledge, session-dispatch, imessage-mcp, control-page (audit log, history), prometheus, grafana, minecraft, asa, plex, energy-monitor, uptime-kuma; not OpenSearch's logs), Seafile's data, `/data/ai-context`, the k3s state copy and the host config. Add every new PVC that holds state. Alerts three ways (cron wrapper, OpenSearch `backup-no-heartbeat`, Grafana `hl-backup-stale`). Which step failed, readable by any account (the log under `/home/mcheli` isn't): `/data/backup-status/backup-steps.log` and the OpenSearch `backup-run` doc (Tasks #457). `docs/BACKUP_RESTORE.md`.
 - **Off-site backup** - `scripts/offsite-backup.sh`, 05:00 UTC: restic (digest-pinned container) → Cloudflare R2, encrypted; credentials in `~/.config/restic-offsite/env` (1Password "R2 offsite backup (restic)"). Also the newest 3 Home Assistant backups (NAS share `Critical`, read-only at `/mnt/critical`) and the newest `pre-upgrade-*` folder; without the NAS it backs up from the server's own folders (tag `nas-fallback`, ntfy alert); `db-4h` every 4 h sends the app dumps. `docs/offsite-backup.md`.
@@ -219,7 +220,7 @@ sum by (namespace) (container_memory_working_set_bytes{container!=""}) / 1e9
 ├── docker-compose.yml, docker-compose.prod.yml   # old Compose definitions (profile legacy-k8s-moved), unused since 2026-12-16
 ├── docs/                          # BACKUP_RESTORE, OBSERVABILITY, SECURITY_PLAN, offsite-backup, upgrades, ...
 ├── infrastructure/
-│   ├── cron/ fail2ban/ nut/ nodeport-guard/ sysctl/ sudoers/ systemd/ logrotate/ samba/   # host config
+│   ├── cron/ fail2ban/ nut/ nodeport-guard/ sysctl/ sudoers/ sshd/ systemd/ logrotate/ samba/   # host config
 │   ├── host-apply/                # root host changes by PR: managed/ applied by a timer on the server
 │   ├── opensearch/                # template, pipeline, ISM, alert monitors, saved objects
 │   ├── ai-context/ nginx/         # sources of the server-built images (+ Compose rollback bits)
