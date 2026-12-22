@@ -37,7 +37,8 @@ UPS="${UPS:-ups@localhost}"
 # NAS_CERT_TIMEOUT seconds each (DNS included); the cache keeps the last value
 # read, so a NAS that is down or slow neither delays this script much nor hides
 # a coming expiry. Cache line: <notAfter> <last success> <last attempt>.
-NAS_CERT_HOST="${NAS_CERT_HOST:-nas.ops.markcheli.com}"
+NAS_CERT_HOST="${NAS_CERT_HOST:-nas.ops.markcheli.com}"        # SNI and label
+NAS_CERT_CONNECT="${NAS_CERT_CONNECT:-${NAS_CERT_HOST}:443}"    # address:port
 NAS_CERT_INTERVAL="${NAS_CERT_INTERVAL:-300}"
 NAS_CERT_TIMEOUT="${NAS_CERT_TIMEOUT:-5}"
 NAS_CERT_CACHE="${TEXTFILE_DIR}/nas-cert.cache"
@@ -65,7 +66,7 @@ trap 'rm -f "$tmp"' EXIT
     now=$(date +%s)
     if [[ ! "$nas_try" =~ ^[0-9]+$ ]] || (( now - nas_try >= NAS_CERT_INTERVAL )); then
         nas_try=$now
-        end=$(timeout "$NAS_CERT_TIMEOUT" openssl s_client -connect "${NAS_CERT_HOST}:443" \
+        end=$(timeout "$NAS_CERT_TIMEOUT" openssl s_client -connect "$NAS_CERT_CONNECT" \
                   -servername "$NAS_CERT_HOST" </dev/null 2>/dev/null \
               | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2-)
         if [[ -n "$end" ]] && ts=$(date -d "$end" +%s 2>/dev/null); then
