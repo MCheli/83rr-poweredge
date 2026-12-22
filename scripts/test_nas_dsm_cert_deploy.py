@@ -447,7 +447,8 @@ class NasDsmCertDeployTest(unittest.TestCase):
         code, out = self.run_prog("--check")
         self.assertEqual(code, 0, out)
         self.assertIn("would import the lineage over id 3CUVMN (as_default=True)", out)
-        self.assertIn("services: DSM Desktop Service, Log Receiving, localhost", out)
+        self.assertIn("services: DSM Desktop Service [system/default], Log Receiving [LogCenter/logcenter], "
+                      "localhost [system/FQDN]", out)
         self.assertEqual(self.dsm.calls, ["info", "login", "list", "logout"])
 
     def test_check_when_matching_still_lists(self):

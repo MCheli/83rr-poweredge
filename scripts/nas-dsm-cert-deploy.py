@@ -364,7 +364,8 @@ def services_of(entry):
 
 
 def describe_services(entry):
-    return ", ".join(sorted(d or f"{sub}/{svc}" for sub, svc, d in services_of(entry))) or "none"
+    return ", ".join(sorted(f"{d} [{sub}/{svc}]" if d else f"{sub}/{svc}"
+                            for sub, svc, d in services_of(entry))) or "none"
 
 
 def find_entry(certs, desc):
