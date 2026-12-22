@@ -128,13 +128,19 @@ is (not changed, run or deleted).
   `apps/external-secrets-stores/nas-dsm-login.yaml`); the program reads it with
   mcheli's kubeconfig, never from a file. HTTPS with certificate verification
   (the NAS's own certificate must be valid, which is the point).
+- **Someone else's newer certificate**: if the NAS serves a certificate for the
+  name that expires after ours and verifies normally (trusted chain, host name,
+  dates), e.g. the old acme.sh task (next run Jan 1) worked once more, the run
+  logs "the NAS serves a newer valid certificate that something else installed;
+  leaving it" and exits 0 without logging in. Ours takes over again once it
+  renews and is the later one. A later certificate that doesn't verify fails.
 - **Look** (read-only): `scripts/nas-dsm-cert-deploy.py --compare-only` (no
   login) or `--check` (login, list: entry id, default, services, expiry, what a
   run would do).
 - **Failures**: the run's `renew_failed` push carries the program's last line,
   `nas-cert: FAILED (exit N): <reason>` (exit codes in scripts/README.md #32).
   2 = lineage refused (expired, wrong key or name, untrusted, or the NAS serves a
-  later certificate for the name), 3 = NAS unreachable, 4 = login (DSM code,
+  later certificate for the name that doesn't verify), 3 = NAS unreachable, 4 = login (DSM code,
   e.g. 400 wrong password, 407 IP auto-blocked), 5 = DSM API error or not
   exactly one entry, 6 = the new certificate didn't appear within 3 minutes, 7 =
   the entry's id, default flag or services changed (check DSM > Security >

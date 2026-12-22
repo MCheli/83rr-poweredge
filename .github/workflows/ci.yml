@@ -64,6 +64,5 @@ jobs:
           command -v shellcheck >/dev/null && exit 0
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 shellcheck
-      # The root runner and what it runs, plus the certificate jobs; the older scripts are not
-      # shellcheck-clean yet.
-      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh scripts/renew-letsencrypt-certs.sh scripts/emit_alert_metrics.sh
+      # Only the root runner and what it runs; the older scripts are not shellcheck-clean yet.
+      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh

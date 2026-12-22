@@ -28,8 +28,9 @@ Every night:
 do; changes nothing. --compare-only: steps 1-2 only (needs only cert.pem), never logs in.
 
 Python 3 standard library plus the openssl and kubectl commands. Never prints the
-password, session id, SynoToken or key. Exit codes: 0 done or nothing to do, 2 lineage
-refused or missing, 3 NAS unreachable, 4 login unavailable or refused, 5 DSM API error or
+password, session id, SynoToken or key. Exit codes: 0 done or nothing to do (also when the
+NAS serves a newer certificate for the name that verifies normally: left as it is), 2
+lineage refused or missing (or a newer served certificate that doesn't verify), 3 NAS unreachable, 4 login unavailable or refused, 5 DSM API error or
 not exactly one entry, 6 new certificate not served in time, 7 entry changed after the
 import, 1 anything unexpected. The last line of a failure is "nas-cert: FAILED (exit N):
 <reason>" (renew-letsencrypt-certs.sh puts it in the renew_failed alert).
@@ -194,6 +195,18 @@ def served_cert(host, port, timeout=10):
     with socket.create_connection((host, port), timeout=timeout) as sock:
         with ctx.wrap_socket(sock, server_hostname=host) as tls:
             return tls.getpeercert(binary_form=True)
+
+
+def served_verifies(host, port, expected_sha256, cafile=None, timeout=10):
+    """True if host:port passes normal TLS verification (trusted chain, host name, dates)
+    and serves the certificate with this fingerprint."""
+    ctx = ssl.create_default_context(cafile=str(cafile) if cafile else None)
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as tls:
+                return fingerprint(tls.getpeercert(binary_form=True)) == expected_sha256
+    except (OSError, ssl.SSLError):
+        return False
 
 
 def read_served(host, ports, timeout=10):
@@ -382,11 +395,27 @@ def run(args):
                                 f"would import (ports {', '.join(map(str, differing))} differ)"))
         return 0
 
+    # A served certificate for the name that expires after ours: something else (e.g. the
+    # NAS's old acme.sh task) installed it. If it verifies normally, the NAS is fine: leave
+    # it; ours takes over once it renews and is the later one. If it doesn't verify, fail.
     newer = [p for p in differing if covers(served[p]["names"], args.name)
              and served[p]["not_after"] and served[p]["not_after"] > lineage["not_after"]]
+    leave = False
     if newer:
-        raise Fail(EXIT_LINEAGE, f"refusing: port {newer[0]} serves a certificate for {args.name} that expires "
-                   f"later ({utc(served[newer[0]]['not_after'])}) than the lineage's ({utc(lineage['not_after'])})")
+        bad = [p for p in newer if not served_verifies(args.host, p, served[p]["sha256"], args.cafile)]
+        if bad:
+            raise Fail(EXIT_LINEAGE, f"refusing: port {bad[0]} serves a certificate for {args.name} that expires "
+                       f"later ({utc(served[bad[0]]['not_after'])}) than the lineage's ({utc(lineage['not_after'])}) "
+                       "but doesn't verify")
+        if newer != differing:
+            older = [p for p in differing if p not in newer]
+            raise Fail(EXIT_LINEAGE, f"refusing: port(s) {', '.join(map(str, newer))} serve a newer valid certificate "
+                       f"but port(s) {', '.join(map(str, older))} serve an older one; check DSM by hand")
+        log(f"the NAS serves a newer valid certificate that something else installed "
+            f"(expires {utc(served[newer[0]]['not_after'])}, ours {utc(lineage['not_after'])}); leaving it")
+        if not args.check:
+            return 0
+        leave = True
 
     user, password = read_login(args.kubectl, args.kubeconfig)
     dsm = DSM(args.host, args.api_port, args.cafile)
@@ -399,6 +428,7 @@ def run(args):
             f"valid till {entry.get('valid_till', '?')}")
         if args.check:
             log("check: " + ("nothing to do (the NAS serves the lineage's certificate)" if not differing else
+                             "nothing to do (leaving the newer valid certificate)" if leave else
                              f"would import the lineage over id {before['id']} (as_default={before['is_default']})"))
             return 0
         restart = dsm.import_cert(lineage["files"], before["id"], args.name, before["is_default"])

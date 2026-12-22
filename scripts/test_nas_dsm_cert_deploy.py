@@ -71,6 +71,10 @@ def make_pki(d):
     leaf("new", NAME, 89)      # the lineage
     leaf("later", NAME, 200)   # served, but expires after the lineage
     leaf("other", "other.test", 89)
+    # A later certificate for the name from an unknown CA (self-signed): doesn't verify.
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+            "-keyout", "rogue.key", "-out", "rogue.pem", "-days", "200", "-subj", f"/CN={NAME}",
+            "-addext", f"subjectAltName=DNS:{NAME}", cwd=d)
 
 
 def write_lineage(d, cert, key, chain="ca.pem"):
@@ -363,11 +367,37 @@ class NasDsmCertDeployTest(unittest.TestCase):
         self.assertIn("can't read Secret nas-credentials/nas-dsm-login: Error from server (NotFound)", out)
         self.assertEqual(self.dsm.calls, [])
 
-    def test_served_expires_later_is_refused(self):
+    def test_served_newer_valid_is_left_alone(self):
+        self.dsm.set_served("later")  # test CA, right name: verifies
+        code, out = self.run_prog()
+        self.assertEqual(code, 0, out)
+        self.assertIn("the NAS serves a newer valid certificate that something else installed", out)
+        self.assertIn("leaving it", out)
+        self.assertEqual(self.dsm.calls, [])
+        self.assertFalse(self.kubectl_log.exists())
+
+    def test_served_newer_valid_check_says_so(self):
         self.dsm.set_served("later")
+        code, out = self.run_prog("--check")
+        self.assertEqual(code, 0, out)
+        self.assertIn("check: nothing to do (leaving the newer valid certificate)", out)
+        self.assertNotIn("import", self.dsm.calls)
+
+    def test_served_newer_unverified_is_refused(self):
+        self.dsm.set_served("rogue")  # later, right name, but no trusted chain
         code, out = self.run_prog()
         self.assertEqual(code, 2, out)
         self.assertIn("expires later", out)
+        self.assertIn("doesn't verify", out)
+        self.assertEqual(self.dsm.calls, [])
+
+    def test_served_newer_on_one_port_older_on_the_other(self):
+        old = self.dsm.ctx
+        self.dsm.set_served("later")
+        self.dsm.port_ctx = {self.servers[1].server_address[1]: old}
+        code, out = self.run_prog()
+        self.assertEqual(code, 2, out)
+        self.assertIn("serve an older one", out)
         self.assertEqual(self.dsm.calls, [])
 
     def test_lineage_for_another_name(self):
