@@ -228,13 +228,12 @@ class NasDsmCertDeployTest(unittest.TestCase):
         self.work = Path(tempfile.mkdtemp(dir=self.tmp))
         self.kubectl_log = self.work / "kubectl.log"
         self.kubectl = self.work / "kubectl"
-        secret = {"data": {"username": base64.b64encode(b"claude-agent").decode(),
-                           "password": base64.b64encode(PASSWORD.encode()).decode()}}
+        # The fake Secret reaches the fake kubectl through the environment (run_prog), never a file.
         self.kubectl.write_text(textwrap.dedent(f'''\
             #!/bin/sh
             printf '%s\\n' "$*" >> {self.kubectl_log}
             [ -n "$FAKE_KUBECTL_FAIL" ] && {{ echo 'Error from server (NotFound): secrets "nas-dsm-login" not found' >&2; exit 1; }}
-            echo '{json.dumps(secret)}'
+            printf '%s\\n' "$FAKE_SECRET_JSON"
             '''))
         self.kubectl.chmod(0o755)
         self.lineage = write_lineage(self.tmp, "new", "new")
@@ -250,8 +249,10 @@ class NasDsmCertDeployTest(unittest.TestCase):
                 "--lineage", str(lineage or self.lineage), "--wait", "3", "--poll", "0.1"]
         if cafile:
             args += ["--cafile", str(Path(self.tmp) / "ca.pem")]
+        fake_secret = json.dumps({"data": {"username": base64.b64encode(b"claude-agent").decode(),
+                                           "password": base64.b64encode(PASSWORD.encode()).decode()}})
         p = subprocess.run(args + list(extra), capture_output=True, text=True, timeout=60,
-                           env={**os.environ, **(env or {})})
+                           env={**os.environ, "FAKE_SECRET_JSON": fake_secret, **(env or {})})
         out = p.stdout + p.stderr
         key = (Path(self.tmp) / "new.key").read_text()
         for s in (PASSWORD, SID, TOKEN, "PRIVATE KEY", key.splitlines()[1]):

@@ -188,6 +188,7 @@ def served_cert(host, port, timeout=10):
     """DER of the certificate host:port serves for SNI host. No verification: this only
     reads what is served (it may be expired or untrusted); nothing is sent."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     with socket.create_connection((host, port), timeout=timeout) as sock:
