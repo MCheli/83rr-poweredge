@@ -343,7 +343,7 @@ to the same contact point.
 | *(retired 2026-12-09, homelab-k8s #70)* `hl-restart-loop` | counted new container starts per cAdvisor name, so every k3s rollout looked like a restart; `hl-pod-restarting` covers real restarts | | |
 | k3s pod not Ready (`hl-pod-not-ready`) | a Running/Pending/Unknown pod with `kube_pod_status_ready{condition="false"}` (finished Job pods excluded) | 5 m | critical |
 | Backup not succeeded in 26 h (`hl-backup-stale`) | `homelab_cron_last_success_timestamp_seconds{exported_job="backup"}` older than 26 h (the file's `job` label is scraped as `exported_job`; until 2026-12-04 the rule matched `job` and so never had data) | 10 m | warning (backstop to the OpenSearch heartbeat monitor) |
-| Certificate expires in under 14 days (`hl-cert-expiry`) | any `ssl_certificate` in `production.conf` | 1 h | warning (LE renews at 30 days; renewal failures already alert) |
+| Certificate expires in under 14 days (`hl-cert-expiry`) | any `ssl_certificate` in `production.conf`, and what the NAS serves on 443 (`cert="nas.ops.markcheli.com"`, read live, last value kept while the NAS is unreachable; since 2026-12-22, agent task #551) | 1 h | warning (LE renews at 30 days; renewal failures already alert) |
 | UPS on battery (`hl-ups-on-battery`) | `homelab_ups_on_battery > 0` | 1 m | warning (backstop; NUT sends the loud push itself) |
 | Alert metrics stale (`hl-alert-metrics-stale`) | `logs/textfile/homelab-alerts.prom` missing or > 10 min old | 5 m | warning |
 | node-exporter textfile parse error (`hl-textfile-error`) | `node_textfile_scrape_error > 0` | 10 m | warning |
@@ -361,7 +361,9 @@ pending period. No Alertmanager: Grafana's built-in one does routing and groupin
 
 **Textfile metrics** (node-exporter, `logs/textfile/` → `/textfile`):
 - `scripts/emit_alert_metrics.sh` (cron every minute) → `homelab-alerts.prom`:
-  `homelab_cert_not_after_timestamp_seconds{cert}`, `homelab_ups_up`,
+  `homelab_cert_not_after_timestamp_seconds{cert}` (plus the NAS's live certificate and
+  `homelab_cert_probe_last_success_timestamp_seconds{cert}`, when that read last worked;
+  cache `logs/textfile/nas-cert.cache`), `homelab_ups_up`,
   `homelab_ups_on_battery`, `homelab_ups_low_battery`,
   `homelab_ups_battery_charge_percent`, `homelab_ups_battery_runtime_seconds`,
   `homelab_ups_load_percent` (from `upsc ups@localhost`, no login needed).

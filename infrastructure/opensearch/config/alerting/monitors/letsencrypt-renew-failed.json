@@ -16,7 +16,7 @@
           "logs-homelab-*"
         ],
         "query": {
-          "size": 0,
+          "size": 1,
           "query": {
             "bool": {
               "must": [
@@ -39,7 +39,17 @@
                 }
               ]
             }
-          }
+          },
+          "sort": [
+            {
+              "@timestamp": {
+                "order": "desc"
+              }
+            }
+          ],
+          "_source": [
+            "msg"
+          ]
         }
       }
     }
@@ -59,7 +69,7 @@
           "name": "ntfy-homelab",
           "destination_id": "ntfy-homelab",
           "message_template": {
-            "source": "{\"topic\": \"homelab\", \"title\": \"[homelab] Let's Encrypt renewal failed\", \"message\": \"renew-letsencrypt-certs.sh exited non-zero. Certs auto-renew at 30 days before expiry, so we have time, but investigate now: ssh in and run /home/mcheli/83rr-poweredge/scripts/renew-letsencrypt-certs.sh manually. Likely cause: Cloudflare API token rotated, or rate limited.\", \"priority\": 5, \"tags\": [\"rotating_light\"]}",
+            "source": "{\"topic\": \"homelab\", \"title\": \"[homelab] Let's Encrypt renewal failed\", \"message\": \"{{#ctx.results.0.hits.hits}}{{{_source.msg}}}{{/ctx.results.0.hits.hits}}\\nrenew-letsencrypt-certs.sh (03:00 UTC) exited non-zero. The *.ops and status certificates renew 30 days before expiry, so there is time, but investigate now: tail -n 50 ~/letsencrypt/logs/renewal.log as mcheli, then rerun /home/mcheli/83rr-poweredge/scripts/renew-letsencrypt-certs.sh. certbot failures: Cloudflare API token rotated, or rate limited. NAS certificate deploy failures (nas.ops.markcheli.com, loaded into DSM): the line above says which step; read-only look with scripts/nas-dsm-cert-deploy.py --check (docs/LETSENCRYPT_LOCAL_SSL.md, NAS section). The NAS's certificate has 30 days left when it renews.\", \"priority\": 5, \"tags\": [\"rotating_light\"]}",
             "lang": "mustache"
           },
           "throttle_enabled": true,

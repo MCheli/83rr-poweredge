@@ -2,7 +2,7 @@
 
 This directory contains all active infrastructure management scripts for the 83RR PowerEdge homelab.
 
-**Last Updated:** December 18, 2026 (the AI Context cron jobs (`seafile-backup-push.py`, `git-autocommit.sh`, `recent-ai-changes.py`, `seafile-pull.py`) run the repo's scripts from host-apply's checkout `/opt/host-apply` instead of hand-placed copies in `/data/ai-context/bin` that had missed #229's fix (Tasks #507); `test_crontab.py` checks every crontab script is in the repo and none runs from `/data/ai-context/bin`). December 16, 2026 (host-apply's every-minute `server-thermals` (iDRAC fans, temperatures, power as textfile metrics; tests `test_server_thermals.py` in `make test-unit`); earlier the same day, Docker leftovers deleted: `k8s-rollback.sh` retired, `backup.sh` no longer mirrors Docker volumes, host-apply's weekly `image-cleanup` and the `claude-agent` account added; earlier the same day, `offsite-backup.sh` retention made safe for the R2 bucket lock rules (DR gap 17): both forgets keep every snapshot of the last 31 days (`--keep-within 31d`; db-4h no longer keeps only the last 12) and the Sunday prune uses `--max-unused unlimited`; earlier the same day, DR backup fixes: DR backup fixes: `offsite-backup.sh` backs up from the server's own folders when the NAS is missing (tag `nas-fallback`, priority 4 ntfy push; `OFFSITE_NAS_MOUNT` to test), adds the newest 3 Home Assistant backups and the newest `pre-upgrade-*` folder, and a new `db-4h` subcommand (cron every 4 h) sends the 4-hourly app dumps off-site; `backup.sh` copies the k3s state (datastore, token, TLS, cluster-only Secrets) written by the new root job `infrastructure/host-apply/managed/bin/k3s-state-backup`, and has `--only k3s-state`; `K3S_VOLUMES` moved to `lib/k3s-volumes.sh` for both; tests `test_offsite_backup.py` in `make test-unit`). December 15, 2026 (`backup.sh` retries a k3s volume mirror once after a NAS hiccup, like the Docker volume and AI Context mirrors: all three go through `mirror_rsync` in the new `lib/backup-mirror.sh` (30 s wait, NAS remounted if it dropped, no retry into an unmounted `/mnt/nas`), tests `test_backup_mirror.py` in `make test-unit`; the 2026-12-15 run failed on one SMB drop during ARK's `.pak` (`asa/asa-data`, rsync exit 11); earlier the same day, `sbom-scan.sh` carries a suppressed NOT_AFFECTED/FALSE_POSITIVE to every newer build when an image holds several versions of one package and the old analyses agree: grafana's three prometheus modules sat in "needs review" as "3 candidates"; earlier the same day, `backup.sh` records each run's steps in `/data/backup-status/backup-steps.log` and an OpenSearch `backup-run` doc, readable without access to `/home/mcheli` (Tasks #457): new `lib/backup-steps.sh`, tests `test_backup_steps.py` in `make test-unit`). December 12, 2026 (`ai-context/notes-secret-scan.sh` committed executable: its first cron run failed with exit 126 (Tasks #429); new `test_crontab.py` (in `make test-unit`) fails any PR whose crontab runs a repo script that isn't committed as 100755). December 11, 2026 (hourly SMART disk check `infrastructure/host-apply/managed/bin/smart-health` (root timer via host-apply, tests in `test_smart_health.py`), wrapped by the root copy of `cron-notify.sh` so it appears as `cron-smart-health.prom`; earlier the same day, new host apply job `infrastructure/host-apply/apply.sh`: root host changes by PR, applied by a timer on the server; `cron-notify.sh` takes `CRON_NOTIFY_ENV_FILE` and `CRON_NOTIFY_LOG_HINT` so it can wrap it; earlier the same day, #403: `test_infrastructure.py` and `setup_uptime_kuma.py` cover the December apps: imessage-mcp, control (+ control-actions), mcp-directory, server-site, knowledge-demo, dispatch and ntfy monitors; earlier the same day, new `one-time/mark-sudo-batch-2026-12-11.sh`: Mark's root batch: fwupd/linux-firmware, Webmin purge, smartctl in the claude-weekly-sweep sudo rule, Samba mDNS off; earlier the same day, `offsite-backup.sh`: named restic containers (#289), textfile metrics for snapshot count, repo size and the restore test, new `metrics` subcommand (#309)). December 10, 2026 (`sbom-scan.sh` sends the urgent exploitable-findings alert itself after the triage replays, via the new `deptrack-exploitable.py`; DT's push rule stays off; earlier the same day, new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
+**Last Updated:** December 22, 2026 (new `nas-dsm-cert-deploy.py`: the server renews the NAS's `nas.ops.markcheli.com` certificate and loads it into DSM, agent task #551; `renew-letsencrypt-certs.sh` runs it last, keeps loading the other certificates when certbot fails for one lineage and posts one `renew_failed` doc naming the step instead of two; `emit_alert_metrics.sh` adds the NAS's served certificate to `homelab_cert_not_after_timestamp_seconds`; tests `test_nas_dsm_cert_deploy.py`, `test_renew_letsencrypt.py` in `make test-unit`). December 18, 2026 (the AI Context cron jobs (`seafile-backup-push.py`, `git-autocommit.sh`, `recent-ai-changes.py`, `seafile-pull.py`) run the repo's scripts from host-apply's checkout `/opt/host-apply` instead of hand-placed copies in `/data/ai-context/bin` that had missed #229's fix (Tasks #507); `test_crontab.py` checks every crontab script is in the repo and none runs from `/data/ai-context/bin`). December 16, 2026 (host-apply's every-minute `server-thermals` (iDRAC fans, temperatures, power as textfile metrics; tests `test_server_thermals.py` in `make test-unit`); earlier the same day, Docker leftovers deleted: `k8s-rollback.sh` retired, `backup.sh` no longer mirrors Docker volumes, host-apply's weekly `image-cleanup` and the `claude-agent` account added; earlier the same day, `offsite-backup.sh` retention made safe for the R2 bucket lock rules (DR gap 17): both forgets keep every snapshot of the last 31 days (`--keep-within 31d`; db-4h no longer keeps only the last 12) and the Sunday prune uses `--max-unused unlimited`; earlier the same day, DR backup fixes: DR backup fixes: `offsite-backup.sh` backs up from the server's own folders when the NAS is missing (tag `nas-fallback`, priority 4 ntfy push; `OFFSITE_NAS_MOUNT` to test), adds the newest 3 Home Assistant backups and the newest `pre-upgrade-*` folder, and a new `db-4h` subcommand (cron every 4 h) sends the 4-hourly app dumps off-site; `backup.sh` copies the k3s state (datastore, token, TLS, cluster-only Secrets) written by the new root job `infrastructure/host-apply/managed/bin/k3s-state-backup`, and has `--only k3s-state`; `K3S_VOLUMES` moved to `lib/k3s-volumes.sh` for both; tests `test_offsite_backup.py` in `make test-unit`). December 15, 2026 (`backup.sh` retries a k3s volume mirror once after a NAS hiccup, like the Docker volume and AI Context mirrors: all three go through `mirror_rsync` in the new `lib/backup-mirror.sh` (30 s wait, NAS remounted if it dropped, no retry into an unmounted `/mnt/nas`), tests `test_backup_mirror.py` in `make test-unit`; the 2026-12-15 run failed on one SMB drop during ARK's `.pak` (`asa/asa-data`, rsync exit 11); earlier the same day, `sbom-scan.sh` carries a suppressed NOT_AFFECTED/FALSE_POSITIVE to every newer build when an image holds several versions of one package and the old analyses agree: grafana's three prometheus modules sat in "needs review" as "3 candidates"; earlier the same day, `backup.sh` records each run's steps in `/data/backup-status/backup-steps.log` and an OpenSearch `backup-run` doc, readable without access to `/home/mcheli` (Tasks #457): new `lib/backup-steps.sh`, tests `test_backup_steps.py` in `make test-unit`). December 12, 2026 (`ai-context/notes-secret-scan.sh` committed executable: its first cron run failed with exit 126 (Tasks #429); new `test_crontab.py` (in `make test-unit`) fails any PR whose crontab runs a repo script that isn't committed as 100755). December 11, 2026 (hourly SMART disk check `infrastructure/host-apply/managed/bin/smart-health` (root timer via host-apply, tests in `test_smart_health.py`), wrapped by the root copy of `cron-notify.sh` so it appears as `cron-smart-health.prom`; earlier the same day, new host apply job `infrastructure/host-apply/apply.sh`: root host changes by PR, applied by a timer on the server; `cron-notify.sh` takes `CRON_NOTIFY_ENV_FILE` and `CRON_NOTIFY_LOG_HINT` so it can wrap it; earlier the same day, #403: `test_infrastructure.py` and `setup_uptime_kuma.py` cover the December apps: imessage-mcp, control (+ control-actions), mcp-directory, server-site, knowledge-demo, dispatch and ntfy monitors; earlier the same day, new `one-time/mark-sudo-batch-2026-12-11.sh`: Mark's root batch: fwupd/linux-firmware, Webmin purge, smartctl in the claude-weekly-sweep sudo rule, Samba mDNS off; earlier the same day, `offsite-backup.sh`: named restic containers (#289), textfile metrics for snapshot count, repo size and the restore test, new `metrics` subcommand (#309)). December 10, 2026 (`sbom-scan.sh` sends the urgent exploitable-findings alert itself after the triage replays, via the new `deptrack-exploitable.py`; DT's push rule stays off; earlier the same day, new `ai-context/notes-secret-scan.sh`: weekly gitleaks over the notes vault, since MCheli/notes can't carry the shared security workflow; earlier the same day, Python deps in `pyproject.toml` + `uv.lock`, `make setup`/`make test-unit`/`make lock`, `requirements.txt` generated from the lock; earlier the same day, `git-autocommit.sh`: the notes vault pushes with its own MCheli/notes deploy key). December 9, 2026 (new `ha-printer-jobs.py`: the 3D printer's jobs per day into the AI Context raw folder for the diary; earlier the same day, Obsidian Sync retired: `k8s-image.sh` builds only nginx-edge, `k8s-rollback.sh` lost its obsidian-sync case; earlier, December 8, `sbom-scan.sh` scans the k3s pods without needing any Docker container; earlier, December 7, k3s move phase 9: the move scripts, `infrastructure_manager.py`, `quick_service_test.py`, `ssh_manager.py`, `archive/` and the Docker data-disk one-time scripts removed (git history keeps them); new `k8s-rollback.sh` (the one rollback, until Tasks #290) and `k8s-image.sh` (server-built images to the local registry, #292))
 **Infrastructure Version:** k3s + Argo CD (MCheli/homelab-k8s); no Docker Compose rollback since 2026-12-16 (Tasks #290)
 **Architecture:** scripts run on the server (cron or by hand, `kubectl` as mcheli) or from the Mac mini
 
@@ -132,34 +132,31 @@ python scripts/opensearch_diagnostic.py test-log
 ---
 
 ### 4. `renew-letsencrypt-certs.sh` 🔐 SSL RENEWAL
-**Purpose:** Automated Let's Encrypt certificate renewal
-**Size:** 1.2KB
+**Purpose:** Automated Let's Encrypt renewal: the edge's `*.ops` and `status` certificates and the NAS's DSM certificate
+**Size:** 7KB (+ `test_renew_letsencrypt.py`, unit tests for its failure handling)
 **Language:** Bash
 
 **Description:**
-Automated renewal script for Let's Encrypt wildcard certificates (*.ops.markcheli.com). Configured to run via cron.
+Nightly renewal of every certbot lineage in `~/letsencrypt/config` (`ops.markcheli.com` wildcard, `status.markcheli.com`, and `nas.ops.markcheli.com` once issued), DNS-01 through Cloudflare. Details: `docs/LETSENCRYPT_LOCAL_SSL.md`.
 
 **What It Does:**
-1. Runs `certbot renew` with Cloudflare DNS plugin
-2. Copies renewed certificates to NGINX cert directory
-3. Reloads NGINX to apply new certificates
-4. Logs all operations
+1. Runs `certbot renew` with the Cloudflare DNS plugin (renews within 30 days of expiry). A lineage that fails doesn't stop the rest: the others are still loaded, the run fails at the end.
+2. Copies the `*.ops` and `status` certificates to `infrastructure/nginx/certs/` (gitignored) and refreshes the edge's TLS Secrets (its reloader sidecar reloads nginx)
+3. Last, if the lineage `nas.ops.markcheli.com` exists: `nas-dsm-cert-deploy.py` (#32) loads it into the NAS's DSM when the NAS serves anything else (no DSM login otherwise). A NAS failure never stops steps 1-2 but fails the run.
+4. Any failure: exit 1 (cron-notify.sh pushes it) and exactly one `renew_failed` doc whose `msg` names the step (certbot, the NAS deploy's last line, or the step that stopped the script), shown in the OpenSearch monitor `letsencrypt-renew-failed`'s push; `renew_completed` only when everything worked. (Before 2026-12-22 an `EXIT ERR` trap posted the failure doc twice and a certbot failure stopped the copies.)
 
 **Cron Schedule:**
 ```cron
 0 3 * * * /home/mcheli/83rr-poweredge/scripts/cron-notify.sh letsencrypt-renew /home/mcheli/83rr-poweredge/scripts/renew-letsencrypt-certs.sh >> /home/mcheli/letsencrypt/logs/renewal.log 2>&1
 ```
-(The whole crontab is versioned in `infrastructure/cron/crontab`.) Since 2026-11-25 the nginx test and reload pass both production compose files.
+(The whole crontab is versioned in `infrastructure/cron/crontab`.)
 
 **Manual Execution:**
 ```bash
 ./scripts/renew-letsencrypt-certs.sh
+python3 -m unittest scripts/test_renew_letsencrypt.py   # fake certbot, local fake OpenSearch
 ```
-
-**Certificates Managed:**
-- `*.ops.markcheli.com` - Wildcard for LAN services
-- Auto-renews 30 days before expiration
-- No manual intervention required
+`LETSENCRYPT_DIR`, `PROJECT_ROOT` and `OPENSEARCH_URL` override the defaults (the tests use them).
 
 **Note:** Public services (*.markcheli.com) use Cloudflare Origin Certificates (15-year validity, no renewal needed)
 
@@ -638,7 +635,7 @@ CRON_NOTIFY_STATE_DIR=$(mktemp -d) CRON_NOTIFY_TEXTFILE_DIR=/nonexistent scripts
 **Language:** Bash
 
 **Description:**
-Writes `logs/textfile/homelab-alerts.prom` atomically: `homelab_cert_not_after_timestamp_seconds{cert}` for every `ssl_certificate` nginx's `production.conf` serves (read from `infrastructure/nginx/certs`), and `homelab_ups_up`, `homelab_ups_on_battery`, `homelab_ups_low_battery`, `homelab_ups_battery_charge_percent`, `homelab_ups_battery_runtime_seconds`, `homelab_ups_load_percent` from `upsc ups@localhost`. Read-only, no secrets, no sudo. Grafana's "Alert metrics stale" rule fires if the file stops being refreshed.
+Writes `logs/textfile/homelab-alerts.prom` atomically: `homelab_cert_not_after_timestamp_seconds{cert}` for every `ssl_certificate` nginx's `production.conf` serves (read from `infrastructure/nginx/certs`), plus `cert="nas.ops.markcheli.com"`: the expiry of what the NAS's DSM serves on 443, read live (`openssl s_client`, at most every 5 minutes, 5 s timeout; the last value read is kept in `logs/textfile/nas-cert.cache`, so a NAS that is down neither stalls the script nor hides a coming expiry; `homelab_cert_probe_last_success_timestamp_seconds{cert}` says when the read last worked; `NAS_CERT_HOST`, `NAS_CERT_INTERVAL`, `NAS_CERT_TIMEOUT` override), and `homelab_ups_up`, `homelab_ups_on_battery`, `homelab_ups_low_battery`, `homelab_ups_battery_charge_percent`, `homelab_ups_battery_runtime_seconds`, `homelab_ups_load_percent` from `upsc ups@localhost`. Read-only, no secrets, no sudo. Grafana's "Alert metrics stale" rule fires if the file stops being refreshed.
 
 **Usage:**
 ```bash
@@ -650,7 +647,7 @@ scripts/emit_alert_metrics.sh && command cat logs/textfile/homelab-alerts.prom
 **When to Use:**
 - Runs itself from cron; run by hand to check what the cert/UPS rules see
 
-**Referenced in:** docs/OBSERVABILITY.md, infrastructure/monitoring/grafana/provisioning/alerting/rules.yaml
+**Referenced in:** docs/OBSERVABILITY.md, homelab-k8s `apps/grafana/alerting/rules.yaml` (`hl-cert-expiry`)
 
 ---
 
@@ -932,6 +929,33 @@ python3 -m unittest scripts/test_ha_logs_pull.py
 - Start over: delete `logs/ha-logs-pull.state.json` (the next run reads the last 1000 entries again)
 
 **Referenced in:** this file, `infrastructure/cron/crontab`, homelab-k8s `apps/fluent-bit` (set up 2026-12-16, Tasks #459)
+
+---
+
+### 32. `nas-dsm-cert-deploy.py` 🔐 NAS CERTIFICATE DEPLOY
+**Purpose:** Load the server's Let's Encrypt certificate for `nas.ops.markcheli.com` into the Synology NAS's DSM (agent task #551)
+**Size:** 22KB (+ `test_nas_dsm_cert_deploy.py`: a fake DSM over TLS with a throwaway CA)
+**Language:** Python 3 (standard library only) plus the `openssl` and `kubectl` commands
+
+**Description:**
+Run last by `renew-letsencrypt-certs.sh` when the lineage `~/letsencrypt/config/live/nas.ops.markcheli.com` exists. Compares the SHA-256 fingerprint of the certificate the NAS serves on 443 and 5001 (SNI `nas.ops.markcheli.com`) with the lineage's: the same on both → one line, exit 0, no DSM login (so every night is quiet, and a certificate something else put there is replaced by ours). Otherwise it refuses a lineage that is expired, doesn't match its key, doesn't name `nas.ops.markcheli.com`, doesn't chain to a trusted root (a staging certificate would lock it out) or expires before a served certificate for the same name; reads the DSM login (`claude-agent`) from the k3s Secret `nas-credentials/nas-dsm-login` (External Secrets from 1Password, homelab-k8s `apps/external-secrets-stores/nas-dsm-login.yaml`) through kubectl's stdout; logs in over HTTPS with certificate verification (credentials in the POST body; session id as the `id` cookie, SynoToken as `X-SYNO-TOKEN`, never in a URL); finds exactly one DSM certificate described `nas.ops.markcheli.com` (never creates one); imports key, cert and intermediate over its id with the same description (`as_default` only if it is the default already), like acme.sh's `deploy/synology_dsm.sh`; logs out; waits up to 3 minutes until 443 and 5001 serve the new certificate (DSM restarts its web server); logs in again (proving the new certificate verifies) and checks the entry kept its id, default flag and bound services. Never prints the password, session id, SynoToken or key.
+
+Exit codes: 0 done or nothing to do, 2 lineage refused or missing, 3 NAS unreachable (or its certificate doesn't verify for the login), 4 login unavailable or refused (DSM code named, e.g. 400 wrong password, 407 IP blocked), 5 DSM API error or not exactly one entry, 6 new certificate not served in time, 7 entry changed by the import, 1 unexpected. The last line of a failure, `nas-cert: FAILED (exit N): <reason>`, goes into the `renew_failed` alert.
+
+**Usage:**
+```bash
+scripts/nas-dsm-cert-deploy.py --compare-only   # fingerprints only, no login
+scripts/nas-dsm-cert-deploy.py --check          # + login, list: entry id, default, services, what it would do; changes nothing
+scripts/nas-dsm-cert-deploy.py                  # what the nightly run does
+python3 -m unittest scripts/test_nas_dsm_cert_deploy.py
+```
+`--lineage`, `--host`, `--ports`, `--api-port`, `--kubectl`, `--kubeconfig`, `--cafile` (tests), `--wait` override the defaults.
+
+**When to Use:**
+- Runs itself every night; `--check` to see the DSM entry; a plain run after a hand-issued certificate
+- Roll back: docs/LETSENCRYPT_LOCAL_SSL.md "NAS certificate"
+
+**Referenced in:** docs/LETSENCRYPT_LOCAL_SSL.md, CLAUDE.md (Certificates), homelab-k8s `apps/external-secrets-stores/nas-dsm-login.yaml`
 
 ---
 

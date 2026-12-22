@@ -37,6 +37,12 @@ jobs:
           command -v make >/dev/null && exit 0
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 make
+      # test_nas_dsm_cert_deploy.py makes its test certificates with the openssl command.
+      - name: Install openssl
+        run: |
+          command -v openssl >/dev/null && exit 0
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 openssl
       # uv.lock and requirements.txt in step with pyproject.toml.
       - run: make check-lock
       # Python from .python-version (3.12, the server's), venv at ./venv.
@@ -58,5 +64,6 @@ jobs:
           command -v shellcheck >/dev/null && exit 0
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 shellcheck
-      # Only the root runner and what it runs; the older scripts are not shellcheck-clean yet.
-      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh
+      # The root runner and what it runs, plus the certificate jobs; the older scripts are not
+      # shellcheck-clean yet.
+      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh scripts/renew-letsencrypt-certs.sh scripts/emit_alert_metrics.sh
