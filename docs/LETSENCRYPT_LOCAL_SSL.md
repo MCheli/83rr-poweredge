@@ -100,8 +100,12 @@ record to the LAN address) on 443 and 5001. DSM's own Let's Encrypt renewal
 only does HTTP-01, which can't reach a LAN-only name, and the acme.sh task that
 renewed it from the NAS (DSM Task Scheduler "ACME Cert Renewal", root) stopped
 after the DSM 7.4 upgrade (last certificate Oct 1 2026; agent task #551). Mark
-agreed on 2026-12-22 that the server takes it over; the DSM task is left as it
-is (not changed, run or deleted).
+agreed on 2026-12-22 that the server takes it over, and at his word ("Turn it
+off") the DSM task was **disabled** the same day (15:00 UTC): only its Enabled
+flag, through `SYNO.Core.TaskScheduler` `set_enable` v2 (the call DSM's own task
+list sends). Name, owner, schedule and script are unchanged, it wasn't run or
+deleted, and it can be switched back on in DSM > Control Panel > Task Scheduler
+(tick Enabled, Save). DSM still lists a computed "next run" for it.
 
 - **Issue** (once, as `mcheli`; a dry run first goes to staging and saves nothing):
 
@@ -130,7 +134,7 @@ is (not changed, run or deleted).
   (the NAS's own certificate must be valid, which is the point).
 - **Someone else's newer certificate**: if the NAS serves a certificate for the
   name that expires after ours and verifies normally (trusted chain, host name,
-  dates), e.g. the old acme.sh task (next run Jan 1) worked once more, the run
+  dates), e.g. a hand import in DSM or the old acme.sh task switched back on, the run
   logs "the NAS serves a newer valid certificate that something else installed;
   leaving it" and exits 0 without logging in. Ours takes over again once it
   renews and is the later one. A later certificate that doesn't verify fails.
@@ -150,8 +154,8 @@ is (not changed, run or deleted).
   `--config-dir/--work-dir/--logs-dir` above), and the renewal script skips the
   NAS step; or revert the 83rr-poweredge PR. DSM keeps the last imported
   certificate (valid up to 90 days); renew it some other way before then (DSM >
-  Security > Certificate > Import by hand, or a repaired acme.sh on the NAS:
-  its deploy hook replaces the same entry). The Secret goes with a revert of the
+  Security > Certificate > Import by hand, or a repaired acme.sh on the NAS with
+  its task "ACME Cert Renewal" enabled again: its deploy hook replaces the same entry). The Secret goes with a revert of the
   homelab-k8s PR (`deletionPolicy: Retain` keeps it until
   `kubectl delete namespace nas-credentials`).
 - **Check** what the NAS serves:
