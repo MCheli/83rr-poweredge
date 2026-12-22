@@ -201,6 +201,7 @@ def served_verifies(host, port, expected_sha256, cafile=None, timeout=10):
     """True if host:port passes normal TLS verification (trusted chain, host name, dates)
     and serves the certificate with this fingerprint."""
     ctx = ssl.create_default_context(cafile=str(cafile) if cafile else None)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with socket.create_connection((host, port), timeout=timeout) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as tls:
@@ -252,6 +253,7 @@ class DSM:
     def __init__(self, host, port, cafile=None, timeout=30):
         self.base = f"https://{host}{'' if port == 443 else f':{port}'}/webapi"
         ctx = ssl.create_default_context(cafile=str(cafile) if cafile else None)  # verification on
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                                   urllib.request.HTTPSHandler(context=ctx))
         self.timeout = timeout
