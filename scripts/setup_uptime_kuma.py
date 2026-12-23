@@ -110,6 +110,10 @@ LAN_MONITORS = [
     ("OpenSearch API", "http://192.168.1.179:30162/_cluster/health"),
     ("Energy Monitor", "http://192.168.1.179:30122/api/health"),
     ("Daily Report", "http://192.168.1.179:30165/health"),
+    # Wall display (wall.ops.markcheli.com, homelab-k8s apps/ambient-wall, since
+    # 2026-12-23): MCheli/ambient-display's server; its NetworkPolicy admits the
+    # Kuma pod and server.py the Host 192.168.1.179:30125.
+    ("Wall display", "http://192.168.1.179:30125/healthz"),
     # No cAdvisor monitor since 2026-12-07: the Compose cAdvisor retired and the
     # kubelet's cAdvisor is a Prometheus target (Grafana alerts on a target down).
     # Postgres DBs intentionally not directly monitored — if any DB is
