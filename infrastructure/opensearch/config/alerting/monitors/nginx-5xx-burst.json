@@ -72,6 +72,35 @@
                           ],
                           "minimum_should_match": 1
                         }
+                      },
+                      {
+                        "bool": {
+                          "filter": [
+                            {
+                              "terms": {
+                                "host": [
+                                  "money-demo.markcheli.com",
+                                  "tasks-demo.markcheli.com",
+                                  "cookbook-demo.markcheli.com",
+                                  "knowledge-demo.markcheli.com"
+                                ]
+                              }
+                            },
+                            {
+                              "terms": {
+                                "status": [
+                                  501,
+                                  503
+                                ]
+                              }
+                            },
+                            {
+                              "regexp": {
+                                "path": "/api/(v1/)?auth/google/(login|callback)([?].*)?"
+                              }
+                            }
+                          ]
+                        }
                       }
                     ]
                   }
@@ -212,6 +241,35 @@
                           }
                         ],
                         "minimum_should_match": 1
+                      }
+                    },
+                    {
+                      "bool": {
+                        "filter": [
+                          {
+                            "terms": {
+                              "host": [
+                                "money-demo.markcheli.com",
+                                "tasks-demo.markcheli.com",
+                                "cookbook-demo.markcheli.com",
+                                "knowledge-demo.markcheli.com"
+                              ]
+                            }
+                          },
+                          {
+                            "terms": {
+                              "status": [
+                                501,
+                                503
+                              ]
+                            }
+                          },
+                          {
+                            "regexp": {
+                              "path": "/api/(v1/)?auth/google/(login|callback)([?].*)?"
+                            }
+                          }
+                        ]
                       }
                     }
                   ]
