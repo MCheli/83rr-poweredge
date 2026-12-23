@@ -277,7 +277,7 @@ because Mustache here does no JSON escaping and the message is a JSON body.
 
 | Monitor | Fires when | Suppressed / ignored | Message shows |
 |---|---|---|---|
-| `nginx-5xx-burst` | > 5 nginx 5xx in 5 min | Home Assistant 502/504 (upstream `192.168.1.121:*` or vhost `home.markcheli.com`). Restart: priority 2 | status split, vhosts, top 3 paths, clients, upstream |
+| `nginx-5xx-burst` | > 5 nginx 5xx in 5 min | Home Assistant 502/504 (upstream `192.168.1.121:*` or vhost `home.markcheli.com`); Google sign-in probes on the public demos (below). Restart: priority 2 | status split, vhosts, top 3 paths, clients, upstream |
 | `error-rate-5m` | > 10 ERROR/CRITICAL/FATAL lines in 5 min | known scanner noise on `*-db` and plex; Docker die/kill events (they're `container-died`'s job). Restart: priority 2 | top services with their top 3 messages |
 | `healthcheck-failure` | ≥ 3 genuine probe failures (5xx, 401, 403 or 404) in 5 min | 2xx/3xx. Restart: priority 2 | per-service status, top probes as "container status path from client UA" |
 | `container-died` | (a) an `oom` event in the last 5 min (priority 4, throttled 30 min), (b) a `die` 3-8 min ago with no later `start` (priority 5), or (c) 3+ `die`s of one container in 15 min, a crash loop (priority 4, throttled 30 min) | everything that isn't a "real container" (above) | per container: time, exit code, whether it came back (OOM), die count (crash loop) |
@@ -325,6 +325,15 @@ internet scanner getting 404/301 paged as a healthcheck failure.
 Assistant", 60 s interval with retries), not by `nginx-5xx-burst`. HA runs on
 its own box and is restarted by hand; the HA phone app's reconnect loop then
 produces dozens of 502s that say nothing Kuma doesn't already know.
+
+**Google sign-in probes on the public demos** (`money-demo`, `tasks-demo`,
+`cookbook-demo`, `knowledge-demo`) don't count in `nginx-5xx-burst` since
+2026-12-23. The demos have no Google sign-in on purpose, so Tallied answers 501
+and the others 503 on `/api/(v1/)auth/google/(login|callback)`, and crawlers
+that walk those paths paged 12 times in three days. The exclusion needs all
+three to match: demo host, one of those paths, and status 501 or 503. A 500,
+502 or 504 on the same paths, any other 5xx on a demo, and the same answers
+from the real apps (where they would mean sign-in is broken) still page.
 
 ## History
 
