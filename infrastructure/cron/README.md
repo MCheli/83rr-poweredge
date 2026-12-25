@@ -25,6 +25,7 @@ ntfy when a job fails and records its result for Grafana
 | every 15 min | `ai-context-autocommit` | commit the AI Context vaults, push the notes repo |
 | every 10 min | `security-telemetry` | listening ports and external DB connections to OpenSearch |
 | every 10 min | `ha-unifi-bandwidth-guard` | disable HA's UniFi client RX/TX sensors that aren't allowlisted (`scripts/README.md`) |
+| every 5 min | `cloudflare-ddns` | the home's public address (two lookup services must agree) → every `markcheli.com` A record that held the old one; a change sends one ntfy push, 3 failed runs in a row page (`scripts/README.md`) |
 | every minute | `ha-logs-pull` | Home Assistant's logs (HA OS journal: Core, Supervisor, OS) into `logs/home-assistant.log`, which Fluent Bit ships to OpenSearch as `device-homeassistant` (`scripts/README.md`) |
 | every minute | `alert-metrics` | certificate expiry and UPS state for Grafana alerts |
 

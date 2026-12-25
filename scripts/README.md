@@ -959,6 +959,21 @@ python3 -m unittest scripts/test_nas_dsm_cert_deploy.py
 
 ---
 
+### 33. `cloudflare-ddns.py` 🌐 PUBLIC ADDRESS → CLOUDFLARE DNS
+**Purpose**: Keep the public `markcheli.com` A records on the home's dynamic public address
+**Status**: ✅ Active (cron, every 5 minutes)
+
+The home's public address changed in the 2026-12-24 power outage and every public site answered 522 until the records were fixed by hand (Tasks #574). Every 5 minutes this job asks three lookup services (api.ipify.org, checkip.amazonaws.com, ipv4.icanhazip.com; generic User-Agent) for the address: at least two must give the same public IPv4 address and none may disagree. If it equals the address last applied (`logs/cloudflare-ddns.json`) the run ends with no Cloudflare call. Otherwise it PATCHes only `content` on every A record whose value is exactly the old address (name, proxied and TTL stay; `*.ops` and every other record are never touched), moves the state only when every update succeeded, and sends one ntfy push naming what does not follow by itself (ARK's `-PublicIPForEpic` in homelab-k8s, the "your own devices" address in the OpenSearch pipeline and `nginx-5xx-burst` monitor). With no state file it adopts the current address when records already hold it and otherwise asks for `--from-ip`; it never guesses. Fail-safe: an error changes nothing more and is logged to `logs/cloudflare-ddns.log`; the job exits non-zero (one ntfy push through `cron-notify.sh`) only after 3 failed runs in a row. Uses `CLOUDFLARE_API_TOKEN` from `.env` (never printed).
+
+```bash
+scripts/cloudflare-ddns.py --dry-run              # what it would change, writes nothing
+scripts/cloudflare-ddns.py                        # a real run (what cron runs)
+scripts/cloudflare-ddns.py --from-ip 203.0.113.7  # one-off: the records still hold this address
+python3 -m unittest scripts/test_cloudflare_ddns.py
+```
+
+---
+
 ## 📁 Directory Structure
 
 ```

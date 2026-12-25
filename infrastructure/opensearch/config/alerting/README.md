@@ -282,7 +282,10 @@ because Mustache here does no JSON escaping and the message is a JSON body.
 | `healthcheck-failure` | ≥ 3 genuine probe failures (5xx, 401, 403 or 404) in 5 min | 2xx/3xx. Restart: priority 2 | per-service status, top probes as "container status path from client UA" |
 | `container-died` | (a) an `oom` event in the last 5 min (priority 4, throttled 30 min), (b) a `die` 3-8 min ago with no later `start` (priority 5), or (c) 3+ `die`s of one container in 15 min, a crash loop (priority 4, throttled 30 min) | everything that isn't a "real container" (above) | per container: time, exit code, whether it came back (OOM), die count (crash loop) |
 
-Clients are summarised as "your own devices" (XFF is exactly `173.48.155.66`),
+Clients are summarised as "your own devices" (XFF is exactly `173.48.189.52`, the
+home's public address: dynamic, so change it here, in `monitors/nginx-5xx-burst.json`
+and in `../ingest_pipeline_homelab_logs.json` when `scripts/cloudflare-ddns.py`
+reports a new one),
 "LAN client" (no XFF, private IP), "internet <ip>", or "internet (bad XFF)" when
 the value isn't an IP. Cloudflare appends the address it saw to any XFF the
 client sent, so only the last hop is used, and a multi-hop chain is labelled
@@ -314,7 +317,7 @@ before its cutover. (A rolled-back container is then not watched by this
 monitor; Kuma still probes its URL.)
 
 **healthcheck:true** is set by the ingest pipeline only for a health path plus
-one of: an Uptime Kuma UA (no XFF, or XFF starting with our own `173.48.155.66`:
+one of: an Uptime Kuma UA (no XFF, or XFF starting with our own `173.48.189.52`:
 Kuma hairpins through Cloudflare); a loopback client (Docker HEALTHCHECK inside
 the container); or, at nginx, a LAN client with no X-Forwarded-For and a probe
 UA (curl/wget/python). Since only genuine probes are tagged, the monitor doesn't

@@ -84,7 +84,7 @@ make k8s-dump a=tasks       # run the nightly dump now
 
 - Public sites: Cloudflare proxy in "Full (Strict)" mode with a Cloudflare Origin certificate (valid to 2040).
 - `*.ops.markcheli.com` and `status.markcheli.com`: Let's Encrypt via Cloudflare DNS-01, renewed daily by `scripts/renew-letsencrypt-certs.sh`, which also refreshes the edge's TLS Secrets ([docs/LETSENCRYPT_LOCAL_SSL.md](docs/LETSENCRYPT_LOCAL_SSL.md)).
-- DNS at Cloudflare; `scripts/cloudflare_dns_manager.py` adds LAN-only `*.ops` records.
+- DNS at Cloudflare; `scripts/cloudflare_dns_manager.py` adds LAN-only `*.ops` records, and `scripts/cloudflare-ddns.py` (cron, every 5 minutes) keeps the public A records on the home's dynamic public address.
 
 ## Repository layout
 

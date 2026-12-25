@@ -133,7 +133,7 @@ infrastructure/minecraft/
 ## 🌐 DNS Configuration
 
 The server requires DNS configuration for `minecraft.markcheli.com`:
-- **A Record**: Points to server IP address (173.48.155.66)
+- **A Record**: Points to the home's public address (DNS-only; kept current by `scripts/cloudflare-ddns.py`)
 - **SRV Record** (optional): `_minecraft._tcp.minecraft.markcheli.com`
 
 ## 🚨 Troubleshooting
