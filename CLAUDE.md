@@ -147,7 +147,7 @@ Root `.env` (gitignored; `.env.example` lists every variable without values): Cl
 
 ## 📊 Service Endpoints
 
-**Public (Cloudflare proxied, A → 173.48.155.66)**: www, flask, cookbook, cookbook-demo, money, money-demo, tasks, tasks-demo, files, videos, home, knowledge, knowledge-demo, mcp, control, imessage, dispatch, server, ntfy, status `.markcheli.com` (control, imessage and dispatch expose only their MCP/OAuth paths: homelab-k8s `apps/edge/conf.d/public-mcp-connectors.conf`). **DNS-only**: `minecraft.markcheli.com` (25565). **ARK**: 7777/udp on the public IP.
+**Public (Cloudflare proxied, A → the home's public address, which is dynamic: `scripts/cloudflare-ddns.py` keeps the records on it)**: www, flask, cookbook, cookbook-demo, money, money-demo, tasks, tasks-demo, files, videos, home, knowledge, knowledge-demo, mcp, control, imessage, dispatch, server, ntfy, status `.markcheli.com` (control, imessage and dispatch expose only their MCP/OAuth paths: homelab-k8s `apps/edge/conf.d/public-mcp-connectors.conf`). **DNS-only**: `minecraft.markcheli.com` (25565). **ARK**: 7777/udp on the public IP.
 
 **LAN-only (`*.ops.markcheli.com` → 192.168.1.179, DNS-only, Let's Encrypt)**: dashboard (Grafana; admin / `GRAFANA_ADMIN_PASSWORD`), prometheus, logs (OpenSearch Dashboards), opensearch, report, deptrack (own login, 1Password), energy, openclaw, server (83rr control), argocd (own login), memory (`/mcp`, Mac mini only). The `*.ops` vhosts share the public :443 listener, so every one carries `allow 192.168.1.0/24; deny all;`, and Prometheus/OpenSearch add basic auth ("Ops Services"). Argo CD: https://192.168.1.179:30443 (LAN).
 
@@ -168,7 +168,7 @@ Cloudflare SSL mode must stay **Full (Strict)**. Grafana rule `hl-cert-expiry` a
 
 ## 🌐 DNS
 
-Cloudflare dashboard for one-offs; `scripts/cloudflare_dns_manager.py list|create` (creates DNS-only records, right for `*.ops`; it has no delete). Troubleshoot with `dig @1.1.1.1 <name> +short` and `openssl s_client -connect <name>:443 -servername <name>`. New hostnames are NXDOMAIN-cached for minutes: test with `curl --resolve`.
+The public A records follow the home's dynamic public address by themselves: `scripts/cloudflare-ddns.py` (cron, every 5 minutes) compares it (two lookup services must agree) with the address it last applied (`logs/cloudflare-ddns.json`) and, on a change, updates every `markcheli.com` A record that held the old one, then sends one ntfy push; 3 failed runs in a row page (`cron job failed: cloudflare-ddns`). Not covered: ARK's `-PublicIPForEpic` (homelab-k8s `apps/asa`) and the "your own devices" address in the OpenSearch pipeline and `nginx-5xx-burst` monitor. Cloudflare dashboard for one-offs; `scripts/cloudflare_dns_manager.py list|create` (creates DNS-only records, right for `*.ops`; it has no delete). Troubleshoot with `dig @1.1.1.1 <name> +short` and `openssl s_client -connect <name>:443 -servername <name>`. New hostnames are NXDOMAIN-cached for minutes: test with `curl --resolve`.
 
 ## 📊 Monitoring
 

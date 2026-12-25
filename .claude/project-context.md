@@ -8,7 +8,7 @@ rules); `README.md` is the overview. This file follows them as of 2026-12-07 (k3
 ### Server Details
 - **Host**: Dell PowerEdge R630, Ubuntu Server 24.04 LTS, hostname `83rr-poweredge`, clock in UTC
 - **Local IP**: 192.168.1.179 (ssh alias `83rr-poweredge`, user `mcheli`)
-- **Public IP**: 173.48.155.66 (Cloudflare proxies the public sites)
+- **Public IP**: dynamic (the home connection); `scripts/cloudflare-ddns.py` keeps the public Cloudflare A records on it (Cloudflare proxies the public sites)
 - **Platform**: single-node **k3s** v1.37 (own containerd, data in `/data/k3s`), deployed by **Argo CD**
 - **Docker**: installed but runs **no app**; it builds the server-built images and runs one-off jobs
   (restic). The Compose leftovers (containers, images, volumes) were deleted 2026-12-16 (Tasks #290);

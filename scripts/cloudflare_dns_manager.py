@@ -286,15 +286,9 @@ class CloudflareDNSManager:
         # Note: ops.markcheli.com records are managed as subdomains of markcheli.com
         infrastructure_records = {
             'markcheli.com': {
-                'public_ip': '173.48.155.66',  # Update with actual public IP
+                # Public A records are not listed here: the home's public address is
+                # dynamic and scripts/cloudflare-ddns.py keeps them on it.
                 'records': [
-                    # Public services
-                    ('www', 'A', '173.48.155.66'),
-                    ('flask', 'A', '173.48.155.66'),
-                    ('data', 'A', '173.48.155.66'),
-                    ('home', 'A', '173.48.155.66'),
-                    ('videos', 'A', '173.48.155.66'),
-                    ('files', 'A', '173.48.155.66'),
                     # LAN services (*.ops.markcheli.com as subdomains)
                     ('traefik-local.ops', 'A', '192.168.1.179'),
                     ('portainer-local.ops', 'A', '192.168.1.179'),
