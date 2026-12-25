@@ -7,8 +7,8 @@
 #
 #   nas-mount-retry [--unit mnt-nas.mount] [--port 445] [--probe-timeout 3]
 #                   [--stamp /run/nut-pre-shutdown.done] [--stamp-fresh 1800]
-#                   [--mounts /proc/self/mounts] [--state-dir /run/nas-mount-retry]
-#                   [--systemctl systemctl]
+#                   [--mounts /proc/1/mounts] [--state-dir /run/nas-mount-retry]
+#                   [--systemctl systemctl] [--upsc upsc] [--ups ups@localhost]
 #
 # Why (2026-12-25, Tasks #575): after the Dec 24-25 power cut the R630 booted
 # while the NAS was still off. The fstab mount (/mnt/nas, nofail) failed once
@@ -17,21 +17,35 @@
 #
 # Each run:
 #   1. The unit's Where= already in the mount table -> exit 0, silent. The
-#      table is read from /proc/self/mounts, which never touches the share
-#      (a stat on a hung CIFS mount can block).
-#   2. /run/nut-pre-shutdown.done younger than --stamp-fresh -> exit 0: the
-#      UPS shutdown has just unmounted the share on purpose and the NAS is
-#      going into Standby Mode; mounting it again would undo that.
-#   3. The NAS host (from the unit's What=, //host/share) doesn't accept a TCP
+#      table is PID 1's (/proc/1/mounts): the host's own, whatever this
+#      sandboxed service's mount namespace shows, and reading it never
+#      touches the share (a stat on a hung CIFS mount can block).
+#   2. The UPS is on battery or in forced shutdown (NUT `ups.status` has OB
+#      or FSD) -> exit 0. pre-shutdown.sh unmounts the share at 5 minutes on
+#      battery, before FSD sends the NAS into Standby Mode, and only writes
+#      its stamp after the world saves (up to ~100 s later); this check
+#      covers that gap. If upsc doesn't answer, the stamp check still applies.
+#   3. /run/nut-pre-shutdown.done younger than --stamp-fresh -> exit 0: the
+#      UPS shutdown has just unmounted the share on purpose; mounting it
+#      again would undo that.
+#   4. The NAS host (from the unit's What=, //host/share) doesn't accept a TCP
 #      connection on --port within --probe-timeout seconds -> exit 0, one log
 #      line when it first stops answering, nothing while it stays down. This
 #      keeps a 60 s mount.cifs attempt and a failed unit out of every run.
-#   4. Otherwise `systemctl reset-failed` + `systemctl start` the mount unit.
+#   5. Otherwise `systemctl reset-failed` + `systemctl start` the mount unit.
 #      PID 1 does the mount, in the host's own mount namespace (a `mount`
 #      run from this sandboxed service would land in a private namespace and
 #      be invisible to the rest of the host). Exit 0 when the mount table then
 #      has it, 1 when not (the unit shows failed; the backups' own alerts
-#      cover a NAS that stays unmounted).
+#      cover a NAS that stays unmounted). A NAS that accepts 445 before its
+#      share is ready makes mount.cifs fail: that run exits 1 and the next
+#      one, 2 minutes later, tries again (a timer keeps firing after a failed
+#      run; reset-failed also clears the mount unit's start-rate limit).
+#
+# Everything it reads as root is root-owned: the unit definition (fstab), the
+# stamp and its state under /run (root 0755, not the world-writable
+# /run/lock), /proc, and upsd over 127.0.0.1. PATH is pinned to /usr/sbin and
+# /usr/bin.
 #
 # It never writes to the share or the mount point, never edits fstab, and
 # changes nothing about how /mnt/nas is mounted (same unit, same options), so
@@ -42,18 +56,22 @@
 # Exit: 0 mounted / nothing to do / NAS not answering, 1 mount failed or the
 # unit is not loaded, 2 usage.
 set -u
+PATH=/usr/sbin:/usr/bin
+export PATH
 
 UNIT=mnt-nas.mount
 PORT=445
 PROBE_TIMEOUT=3
 STAMP=/run/nut-pre-shutdown.done
 STAMP_FRESH=1800
-MOUNTS=/proc/self/mounts
+MOUNTS=/proc/1/mounts
 STATE_DIR=/run/nas-mount-retry
 SYSTEMCTL=systemctl
+UPSC=upsc
+UPS=ups@localhost
 TAG=nas-mount-retry
 
-usage() { echo "usage: nas-mount-retry [--unit U.mount] [--port N] [--probe-timeout S] [--stamp FILE] [--stamp-fresh S] [--mounts FILE] [--state-dir DIR] [--systemctl CMD]" >&2; exit 2; }
+usage() { echo "usage: nas-mount-retry [--unit U.mount] [--port N] [--probe-timeout S] [--stamp FILE] [--stamp-fresh S] [--mounts FILE] [--state-dir DIR] [--systemctl CMD] [--upsc CMD] [--ups NAME]" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
     [[ $# -ge 2 ]] || usage
@@ -66,6 +84,8 @@ while [[ $# -gt 0 ]]; do
         --mounts) MOUNTS=$2 ;;
         --state-dir) STATE_DIR=$2 ;;
         --systemctl) SYSTEMCTL=$2 ;;
+        --upsc) UPSC=$2 ;;
+        --ups) UPS=$2 ;;
         *) usage ;;
     esac
     shift 2
@@ -97,6 +117,12 @@ if [[ -z "$where" || "$what" != //?*/* ]]; then
 fi
 
 is_mounted "$where" && { rm -f "$STATE_DIR/down" 2>/dev/null; exit 0; }
+
+ups_status=$(timeout 5 "$UPSC" "$UPS" ups.status 2>/dev/null) || ups_status=
+if [[ " $ups_status " == *" OB "* || " $ups_status " == *" FSD "* ]]; then
+    log "$where not mounted; skipped: the UPS is on battery (ups.status: $ups_status)"
+    exit 0
+fi
 
 if [[ -e "$STAMP" ]]; then
     age=$(( $(date +%s) - $(stat -c %Y "$STAMP" 2>/dev/null || echo 0) ))

@@ -37,6 +37,15 @@ FAKE_SYSTEMCTL = textwrap.dedent('''\
 ''')
 
 
+FAKE_UPSC = textwrap.dedent('''\
+    #!/bin/bash
+    d="$(dirname "$0")"
+    echo "$*" >>"$d/upsc-calls"
+    [[ -e "$d/upsc-down" ]] && exit 1
+    cat "$d/ups-status"
+''')
+
+
 class NasMountRetryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="nas-mount-retry-test-"))
@@ -45,6 +54,10 @@ class NasMountRetryTest(unittest.TestCase):
         self.systemctl.write_text(FAKE_SYSTEMCTL)
         self.systemctl.chmod(0o755)
         (self.tmp / "loadstate").write_text("loaded\n")
+        self.upsc = self.tmp / "upsc"
+        self.upsc.write_text(FAKE_UPSC)
+        self.upsc.chmod(0o755)
+        self.set_ups("OL")
         self.mounts = self.tmp / "mounts"
         self.mounts.write_text("/dev/sda1 / ext4 rw 0 0\n")
         self.stamp = self.tmp / "pre-shutdown.done"
@@ -57,12 +70,16 @@ class NasMountRetryTest(unittest.TestCase):
         self.port = self.nas.getsockname()[1]
         self.set_what("//127.0.0.1/Performance")
 
+    def set_ups(self, status):
+        (self.tmp / "ups-status").write_text(status + "\n")
+
     def set_what(self, what):
         (self.tmp / "what").write_text(what + "\n")
 
     def run_prog(self, *extra, port=None):
         args = [str(PROG), "--systemctl", str(self.systemctl), "--mounts", str(self.mounts),
                 "--stamp", str(self.stamp), "--state-dir", str(self.state),
+                "--upsc", str(self.upsc), "--ups", "ups@localhost",
                 "--port", str(port or self.port), "--probe-timeout", "2", *extra]
         return subprocess.run(args, capture_output=True, text=True, timeout=30)
 
@@ -128,6 +145,50 @@ class NasMountRetryTest(unittest.TestCase):
         r = self.run_prog()
         self.assertEqual(r.returncode, 0)
         self.assertEqual(self.started(), ["start mnt-nas.mount"])
+
+    def test_ups_on_battery_skips(self):
+        # pre-shutdown.sh has unmounted the share but not yet written its stamp.
+        for status in ("OB DISCHRG", "OB LB", "FSD OB LB", "OL FSD"):
+            with self.subTest(status=status):
+                self.set_ups(status)
+                r = self.run_prog()
+                self.assertEqual(r.returncode, 0)
+                self.assertIn("UPS is on battery", r.stdout)
+                self.assertEqual(self.started(), [])
+        self.assertIn("ups@localhost ups.status", (self.tmp / "upsc-calls").read_text())
+
+    def test_ups_on_mains_and_charging_mounts(self):
+        self.set_ups("OL CHRG")
+        r = self.run_prog()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.started(), ["start mnt-nas.mount"])
+
+    def test_upsc_down_falls_back_to_stamp(self):
+        (self.tmp / "upsc-down").touch()
+        self.stamp.touch()
+        r = self.run_prog()
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.started(), [])
+        self.stamp.unlink()
+        r = self.run_prog()
+        self.assertEqual(self.started(), ["start mnt-nas.mount"])
+
+    def test_retry_after_a_failed_mount(self):
+        # The NAS answers 445 before its share is ready: one failed run, then the next one mounts.
+        (self.tmp / "mount-fails").touch()
+        self.assertEqual(self.run_prog().returncode, 1)
+        (self.tmp / "mount-fails").unlink()
+        r = self.run_prog()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.started(), ["start mnt-nas.mount", "start mnt-nas.mount"])
+        self.assertEqual(self.calls().count("reset-failed mnt-nas.mount"), 2)
+
+    def test_defaults_read_root_owned_inputs(self):
+        src = PROG.read_text()
+        self.assertIn("MOUNTS=/proc/1/mounts\n", src)
+        self.assertIn("STAMP=/run/nut-pre-shutdown.done\n", src)
+        self.assertIn("PATH=/usr/sbin:/usr/bin\n", src)
+        self.assertNotIn("/run/lock", src.split("set -u", 1)[1])
 
     def test_unit_not_loaded(self):
         (self.tmp / "loadstate").write_text("not-found\n")
