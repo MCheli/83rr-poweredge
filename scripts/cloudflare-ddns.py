@@ -20,8 +20,9 @@ Each run:
      new address only when every update succeeded, so a partial run is finished
      by the next one.
   4. After a change: one ntfy push (priority 3) naming the old and new address
-     and what does NOT follow by itself (ARK's -PublicIPForEpic in homelab-k8s,
-     the "your own devices" address in the OpenSearch pipeline/monitor).
+     and what does NOT follow by itself (the "your own devices" address in the
+     OpenSearch pipeline/monitor). ARK's -PublicIPForEpic follows by itself
+     since 2026-12-25: homelab-k8s apps/asa resolves ark.markcheli.com at start.
 
 First run (no state file): if A records already hold the current address the
 state is written and nothing changes; otherwise it fails and asks for
@@ -216,8 +217,8 @@ def ntfy_change(old: str, new: str, names: list[str]) -> None:
         "topic": "homelab", "priority": 3, "tags": ["globe_with_meridians", "cron"],
         "title": "Public address changed: DNS updated",
         "message": (f"{old} -> {new}. {len(names)} markcheli.com A records updated by cloudflare-ddns. "
-                    "Not updated by itself: ARK's -PublicIPForEpic (homelab-k8s apps/asa) and the "
-                    "'your own devices' address in the OpenSearch pipeline and nginx-5xx-burst monitor."),
+                    "Not updated by itself: the 'your own devices' address in the OpenSearch "
+                    "pipeline and nginx-5xx-burst monitor. ARK picks up the new address at its next start."),
     }).encode()
     for url in NTFY_URLS:
         req = urllib.request.Request(url, data=body, headers={
