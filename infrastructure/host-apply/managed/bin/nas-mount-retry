@@ -108,6 +108,7 @@ fi
 
 host=${what#//}
 host=${host%%/*}
+# shellcheck disable=SC2016  # $1/$2 expand in the inner bash: host and port go in as arguments, never into the code
 if ! timeout "$PROBE_TIMEOUT" bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$PORT" 2>/dev/null; then
     if [[ ! -e "$STATE_DIR/down" ]]; then
         log "$where not mounted and $host does not answer on port $PORT; will retry every run"
