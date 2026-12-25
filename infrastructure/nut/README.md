@@ -82,6 +82,12 @@ The UPS is named **`ups`** (it was `cp1500` until 2026-11-25) because DSM's
      mains returns the UPS powers them up and the R630 boots by itself because its
      power-restore policy is "always on" (see [Power restore policy](#power-restore-policy-r630));
      the NAS does too if "Restart automatically when power supply issue is fixed" is on.
+     Home Assistant's wake-up run does not survive this case: HA is on the same UPS,
+     loses power with it and does not resume a waiting automation after it boots.
+   - **The NAS share:** `/mnt/nas` comes back by itself once the NAS answers on SMB
+     (host-apply's `nas-mount-retry.timer`, every 2 minutes; it skips for 30 minutes after
+     `pre-shutdown.sh` so it never undoes the unmount). Added after the 2026-12-24/25
+     outage, when the R630 booted before the NAS and the share stayed unmounted (Tasks #575).
 
 ## Synology NAS (MarksNAS) as a NUT client
 
@@ -94,6 +100,27 @@ mode (DSM's clean shutdown) when the R630 declares FSD.
   little longer than the R630's 5 minutes (7 if DSM allows it, else the nearest option
   ≥ 5), so the NAS still goes by itself if the R630 is gone. Hardware & Power →
   General: "Restart automatically when power supply issue is fixed" ON.
+- **What DSM's Standby Mode does** (Synology's DSM 7 help, Control Panel → Hardware &
+  Power → UPS; called Safe Mode before DSM 7, and the NAS's log still says "Safe
+  Shutdown"): it "stops all services and unmounts volumes in order to prevent data loss
+  and shut down safely when the UPS device runs out of power". The box **stays powered
+  on** in it until its power is cut. DSM has no setting that powers a "Synology UPS
+  server" client off afterwards; the only related option, "Shut down UPS when the system
+  enters Standby Mode", is offered for a USB UPS and would switch the UPS (router, Home
+  Assistant) off, which Mark doesn't want. Seen on 2026-12-24: "Server going to Safe
+  Shutdown" at 18:51:33 ET, still on at 18:57 when Mark pressed its button.
+- **How it comes back** (same help, plus Hardware & Power → General): "If the system
+  shuts down due to unexpected power failure, it will automatically force a reboot once
+  power is restored" (Power Recovery), and a NAS that shuts down *during Standby Mode*
+  turns on again when power returns if "Restart automatically after a power failure" is
+  on. Wake-on-LAN "works only after the Synology NAS is shut down properly via pressing
+  the physical Power button or clicking Shutdown in DSM", with the cord kept on a
+  working outlet. So: short outage (UPS never runs flat) → the NAS sits in Standby,
+  Wake-on-LAN does nothing to a box that is on, and it needs a restart; long outage
+  (UPS runs flat) → it loses power in Standby and Power Recovery boots it; a NAS shut
+  down by hand or by DSM and *then* losing power (2026-12-24) gets neither: no
+  unexpected power failure, and its Wake-on-LAN went with the cord's power, so only its
+  button brings it back.
 - **Login:** DSM's Synology UPS server mode logs in as `monuser` / `secret` and asks for
   UPS `ups`. Both are fixed by DSM and publicly documented, so they are in
   `upsd.users.template` as-is: `upsmon secondary` (it can read and follow FSD, not set it).

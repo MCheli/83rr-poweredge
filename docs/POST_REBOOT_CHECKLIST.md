@@ -19,7 +19,7 @@ Give k3s 5-10 minutes after boot: the CloudNativePG clusters, OpenSearch and the
 
 - [ ] `uptime && date && df -h / /data /storage && free -h`
 - [ ] `/storage` (RAID) mounted: Docker and k3s wait for it (`infrastructure/systemd/docker-wait-storage.conf`); Seafile and Plex mount folders under it
-- [ ] NAS mounted: `mount | grep /mnt/nas` (if not: `sudo mount /mnt/nas`, needs Mark); the nightly backup fails without it
+- [ ] NAS mounted: `mount | grep /mnt/nas`; the nightly backup fails without it. If the NAS was off, nothing to do once it is on: `nas-mount-retry.timer` mounts it within about 2 minutes of the NAS answering (`journalctl -t nas-mount-retry`). The NAS itself only comes back by its button, or by Wake-on-LAN after a clean shutdown with its cord powered (`infrastructure/nut/README.md`)
 - [ ] UPS back on mains: `upsc ups ups.status` shows `OL`
 
 ## 2. k3s and Argo CD
