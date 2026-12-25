@@ -1,0 +1,14 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Runs nas-mount-retry.service 2 minutes after the timer starts (at boot, after
+# the fstab mount's own try, or when host-apply installs it) and then every
+# 2 minutes; a run where /mnt/nas is mounted does nothing.
+[Unit]
+Description=Retry the NAS mount /mnt/nas every 2 minutes while it is missing
+
+[Timer]
+OnActiveSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

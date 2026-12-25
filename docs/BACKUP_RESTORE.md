@@ -74,7 +74,9 @@ edge image is built by CI and published to ghcr), the CNPG data directories
 The off-site job no longer stops: it backs up from the server's own folders
 with the tag `nas-fallback` and pushes a priority 4 alert, so R2 stays current
 while the NAS is fixed. Nothing to do by hand; once the NAS is back the next
-02:00 run catches up (or run `backup.sh` by hand). The Home Assistant backups
+02:00 run catches up (or run `backup.sh` by hand). The mount comes back by itself:
+host-apply's `nas-mount-retry.timer` remounts `/mnt/nas` within about 2 minutes of
+the NAS answering on SMB, and `/mnt/critical` is an automount. The Home Assistant backups
 can't go off-site while the NAS is down (they live there).
 
 ---

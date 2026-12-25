@@ -65,4 +65,4 @@ jobs:
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 shellcheck
       # Only the root runner and what it runs; the older scripts are not shellcheck-clean yet.
-      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh
+      - run: shellcheck infrastructure/host-apply/apply.sh infrastructure/host-apply/install.sh scripts/cron-notify.sh scripts/lib/backup-steps.sh scripts/lib/backup-mirror.sh infrastructure/host-apply/managed/bin/nas-mount-retry
