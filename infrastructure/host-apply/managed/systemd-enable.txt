@@ -10,3 +10,6 @@ claude-agent-account.service
 ghcr-docker-login.timer
 server-thermals.timer
 root-grow.service
+nut-pre-shutdown.service
+nut-pre-shutdown.path
+nas-ups-poweroff-check.timer

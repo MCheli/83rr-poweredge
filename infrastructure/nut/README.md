@@ -13,8 +13,9 @@ databases and the `/storage` RAID array are better off with a clean shutdown.
 **Goal (Mark, 2026-11-25):** the R630 and the Synology NAS (MarksNAS) go off fairly
 quickly, and the battery then keeps the **router** (most important), Home Assistant
 and the rest of the network running as long as it can. So the R630 shuts down after
-5 minutes on battery, the NAS follows it as a NUT network client, and the UPS does
-**not** cut its outlets afterwards (kill-power is off).
+5 minutes on battery, turns the NAS fully off just before that
+([NAS power-off](#nas-power-off)), and the UPS does **not** cut its outlets afterwards
+(kill-power is off).
 
 The UPS is named **`ups`** (it was `cp1500` until 2026-11-25) because DSM's
 "Synology UPS server" mode only looks for a UPS of that name.
@@ -29,11 +30,12 @@ The UPS is named **`ups`** (it was `cp1500` until 2026-11-25) because DSM's
    5 s cap, a failure is logged and ignored), sends "On battery 5 min:
    shutting the R630 and the NAS down now", then:
    1. runs `/etc/nut/pre-shutdown.sh` **as root** (`sudo -n`, the one rule in
-      `/etc/sudoers.d/nut-pre-shutdown`; capped at 120 s): unmounts `/mnt/nas` and saves
-      the game worlds. This has to happen **before** FSD, because the moment the
+      `/etc/sudoers.d/nut-pre-shutdown`; capped at 120 s): unmounts `/mnt/nas` (and
+      `/mnt/critical` when mounted), saves the game worlds, then powers the NAS off
+      ([NAS power-off](#nas-power-off)). This has to happen **before** FSD, because the moment the
       primary declares FSD, DSM starts going into safe mode, before `SHUTDOWNCMD` runs.
    2. runs `upsmon -c fsd`. upsmon sets forced shutdown (FSD) on upsd, the NAS (a
-      secondary) sees it and goes into safe mode, upsmon waits for it to log off
+      secondary) sees it, if it is still there, and goes into safe mode, upsmon waits for it to log off
       (`HOSTSYNC`, 15 s by default) and runs `SHUTDOWNCMD`: `pre-shutdown.sh` again
       (a no-op by then, see below), then `/sbin/shutdown -h +0`. Docker stops the
       containers in the normal way.
@@ -58,8 +60,8 @@ The UPS is named **`ups`** (it was `cp1500` until 2026-11-25) because DSM's
    - Every step is best effort (a missing container or an RCON failure is logged under
      `nut-pre-shutdown` and skipped) and the script always exits 0, so the shutdown
      goes ahead regardless.
-   - Budget: the shutdown starts at 5 min on battery, the unmount + saves take well
-     under a minute (about 2 min at most), and the halt about 1.5 min. On 2026-11-17 the
+   - Budget: the shutdown starts at 5 min on battery, the unmount + saves + NAS power-off
+     take well under a minute (about 2 min at most), and the halt about 1.5 min. On 2026-11-17 the
      UPS lasted ~14 min with the R630 on it; with the R630 and the NAS off, the rest
      runs much longer.
 4. **Backstop:** if the UPS reports low battery (`OB LB`) before the 5 minutes are up
@@ -75,13 +77,17 @@ The UPS is named **`ups`** (it was `cp1500` until 2026-11-25) because DSM's
    - Outage **shorter than the battery**: the UPS never loses output, so the R630 sees no
      AC loss and would stay off (the NAS too: DSM's "restart when power supply issue is
      fixed" only covers a real AC loss). Home Assistant, which stays up on the UPS,
-     wakes both with Wake-on-LAN once mains has been back for 2 minutes
+     wakes both with Wake-on-LAN once mains has been back for 2 minutes (the NAS because
+     it was really shut down; in Standby Mode it would ignore Wake-on-LAN)
      ([Power restore (Home Assistant)](#power-restore-home-assistant)). If that fails:
      the R630's power button (iDRAC has no login available) and the NAS's button.
    - Outage **longer than the battery**: the UPS runs flat and its outlets go dark; when
      mains returns the UPS powers them up and the R630 boots by itself because its
      power-restore policy is "always on" (see [Power restore policy](#power-restore-policy-r630));
-     the NAS does too if "Restart automatically when power supply issue is fixed" is on.
+     **the NAS does not: press its power button.** It was shut down on purpose, so DSM's
+     power recovery doesn't apply, and its Wake-on-LAN went with the power. Mark chose this
+     on 2026-12-26 over leaving it in Standby. (If the power-off failed and it was in
+     Standby, it does come back by itself: "Restart automatically..." is on.)
      Home Assistant's wake-up run does not survive this case: HA is on the same UPS,
      loses power with it and does not resume a waiting automation after it boots.
    - **The NAS share:** `/mnt/nas` comes back by itself once the NAS answers on SMB
@@ -115,7 +121,8 @@ mode (DSM's clean shutdown) when the R630 declares FSD.
   turns on again when power returns if "Restart automatically after a power failure" is
   on. Wake-on-LAN "works only after the Synology NAS is shut down properly via pressing
   the physical Power button or clicking Shutdown in DSM", with the cord kept on a
-  working outlet. So: short outage (UPS never runs flat) → the NAS sits in Standby,
+  working outlet. So, for a NAS left in Standby (what happened before 2026-12-26, and still the fallback):
+  short outage (UPS never runs flat) → it sits in Standby,
   Wake-on-LAN does nothing to a box that is on, and it needs a restart; long outage
   (UPS runs flat) → it loses power in Standby and Power Recovery boots it; a NAS shut
   down by hand or by DSM and *then* losing power (2026-12-24) gets neither: no
@@ -141,6 +148,54 @@ mode (DSM's clean shutdown) when the R630 declares FSD.
   2026-11-28 install.sh diverts it to `nut.service.disabled` with `dpkg-divert`, so
   package upgrades keep it off. avahi notices the file is gone and drops the record by
   itself, with no restart.
+
+## NAS power-off
+
+Mark's decision, 2026-12-26 (Tasks #576, #581): in a power cut the server turns the NAS
+**fully off** instead of leaving it on in Standby. A short outage then ends with a clean
+shutdown and a Wake-on-LAN start, and the battery keeps the ~60 W (estimate) the NAS drew.
+The cost he accepted: after an outage that empties the battery, the NAS needs its button.
+
+- **Program:** `nas-ups-poweroff` (host-apply, `managed/bin/`), run by `pre-shutdown.sh` as
+  its last step: after the unmount and the world saves, before `upsmon -c fsd`.
+- **When it acts:** only if `ups.status` has `OB` (on battery) or `FSD` (forced shutdown),
+  and once per outage (`/run/nas-ups-poweroff.tried`, 10 min). Running `pre-shutdown.sh` by
+  hand on mains does nothing to the NAS. No answer from the UPS counts as "don't".
+- **The call:** what DSM's own Shutdown menu item sends, read from DSM 7.4.1's JavaScript on
+  2026-12-26: `SYNO.Core.System` version 2 `shutdown` with `force=false, local=true,
+  firmware_upgrade=false, cache_check_shutdown=true`. Synology doesn't document it. If DSM
+  answers that tasks are running it is sent again with `force=true` (DSM's own "shut down
+  anyway"; Standby would stop those tasks too). If DSM names *blocking* tasks, it is not forced.
+- **Login:** the `claude-agent` DSM administrator from the k3s Secret
+  `nas-credentials/nas-dsm-login`, read at run time, never on disk or in a log. It connects to
+  192.168.1.201 directly (no DNS or internet needed: `nas.ops` is public DNS) and still checks
+  the certificate as `nas.ops.markcheli.com`.
+- **Time:** 15 s for DSM (a dead NAS: 4 s), then up to 30 s until the NAS has left upsd, so
+  the FSD doesn't cross its shutdown; 60 s in all, inside `pre-shutdown.sh`'s own cap.
+- **If it fails** (NAS off or hung, DSM changed, login refused, k3s down): the NAS gets the FSD
+  and goes into Standby, as before 2026-12-26. On the low-battery path the FSD comes first,
+  so there the NAS may already be on its way into Standby and the call may fail.
+- **Alert:** one ntfy push, "NAS turning off" or "NAS not turned off" with the reason.
+- **Weekly check:** `nas-ups-poweroff-check.timer` (Mondays 15:00 UTC) runs `--check`: signs
+  in, confirms DSM still offers the call, Wake-on-LAN and power recovery are on, and the NAS is
+  a UPS client. It never sends the power-off. A failure pushes once.
+
+```bash
+journalctl -t nas-ups-poweroff                                          # what it did
+sudo /usr/local/lib/host-apply/bin/nas-ups-poweroff --check             # read-only
+```
+
+**Real test of the NAS half (needs Mark's yes; mains stays on, the server stays up).** Someone
+has to be home in case the NAS needs its button. No backup may be running.
+
+1. `sudo systemctl stop nas-mount-retry.timer`, then unmount `/mnt/nas` and `/mnt/critical`.
+2. `sudo /usr/local/lib/host-apply/bin/nas-ups-poweroff --test-poweroff` (it refuses while a
+   share is mounted or a backup runs, and never forces). Watch how long the NAS takes to stop
+   answering pings, and that its lights go out.
+3. Press `button.wake_nas` in Home Assistant, wait for DSM to answer.
+4. `sudo systemctl start nas-mount-retry.timer`; `/mnt/nas` mounts itself within 2 minutes.
+
+To go back to Standby: revert the `power_off_nas` line in `nut-pre-shutdown` by PR.
 
 ## Kill-power (off)
 
@@ -238,7 +293,8 @@ never blocks the shutdown, and the token is never on a command line or in a log.
 | `upssched-cmd` | `/etc/nut/upssched-cmd` (750) | logger + ntfy; at 5 min the HA webhook, `sudo -n pre-shutdown.sh`, then `upsmon -c fsd` |
 | `10-83rr-eno1-wol.link` | `/etc/systemd/network/10-83rr-eno1-wol.link` (644, root:root) | Wake-on-LAN (magic) on eno1 at every boot |
 | (by hand, not in git) | `/etc/nut/ha.env` | `HA_WEBHOOK_URL` (Home Assistant power-restore webhook); install.sh keeps it, or writes an empty placeholder |
-| `pre-shutdown.sh` | `/etc/nut/pre-shutdown.sh` (750) | as root, from upssched-cmd and `SHUTDOWNCMD`: unmounts `/mnt/nas`, saves the ARK + Minecraft worlds, ≤ 120 s, never fails, safe twice |
+| `../host-apply/managed/bin/nut-pre-shutdown` | `/etc/nut/pre-shutdown.sh` (750) | as root, from upssched-cmd and `SHUTDOWNCMD`: unmounts the NAS shares, saves the ARK + Minecraft worlds, powers the NAS off, ≤ 120 s, never fails, safe twice. A merge to `main` updates it by itself (host-apply, then `nut-pre-shutdown.path`/`.service` copy it here) |
+| `../host-apply/managed/bin/nas-ups-poweroff` | `/usr/local/lib/host-apply/bin/nas-ups-poweroff` | [NAS power-off](#nas-power-off) |
 | `sudoers-nut-pre-shutdown` | `/etc/sudoers.d/nut-pre-shutdown` (440, root:root) | user `nut` may run exactly `/etc/nut/pre-shutdown.sh` (no arguments) as root; checked with `visudo -c` |
 | `nut-server-network-online.conf` | `/etc/systemd/system/nut-server.service.d/83rr-network-online.conf` (644) | upsd starts after `network-online.target` |
 | (install.sh) | ufw rule | TCP 3493 from 192.168.1.201 (the NAS) only |
@@ -339,15 +395,15 @@ time, confirm a recent backup, and be next to the rack.
 3. Short test: plug mains back in after ~1 minute. Expect "UPS back on mains", no shutdown
    (`journalctl -t upssched-cmd` shows the timer was cancelled).
 4. Full test: unplug again and wait. At 5 minutes: "R630 shutting down", `/mnt/nas`
-   unmounted (`journalctl -t nut-pre-shutdown`), FSD, the NAS goes into safe mode,
-   "R630 halting". The host halts; the UPS output (router, Home Assistant) stays on.
+   unmounted (`journalctl -t nut-pre-shutdown`), "NAS turning off", FSD, "R630 halting". The host halts; the UPS output (router, Home Assistant) stays on.
 5. Plug mains back in. About 2 min after the minisplit heads reconnect (and at least
    5 min after the webhook), Home Assistant presses "Wake R630" and "Wake NAS" (3 times,
    2 min apart) and notifies. Expect both to boot; if not, use their power buttons and
    check the NIC's Wake-on-LAN in the R630 BIOS. Then run `docs/POST_REBOOT_CHECKLIST.md`.
 
 Quicker alternative for step 4 (still a real shutdown of the R630 **and the NAS**, mains
-stays in): `sudo upsmon -c fsd`.
+stays in): `sudo upsmon -c fsd`. The NAS gets its Standby order first there, so this does not
+test the NAS power-off as a real outage would.
 
 ## Roll back
 

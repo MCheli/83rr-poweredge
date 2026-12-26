@@ -1,5 +1,7 @@
 #!/bin/bash
-# /etc/nut/pre-shutdown.sh — managed by 83rr-poweredge infrastructure/nut/install.sh
+# /etc/nut/pre-shutdown.sh — managed by 83rr-poweredge
+# (infrastructure/host-apply/managed/bin/nut-pre-shutdown; host-apply installs it in
+# /usr/local/lib/host-apply/bin/ and nut-pre-shutdown.service copies it to /etc/nut).
 # Runs as root before the R630 halts for a power cut, from two places:
 #   - upssched-cmd at 5 minutes on battery (as `sudo -n`, rule in
 #     /etc/sudoers.d/nut-pre-shutdown), BEFORE `upsmon -c fsd`: FSD sends the
@@ -14,13 +16,19 @@
 #   /mnt/nas   CIFS share on the NAS (fstab, soft,nofail). umount (20 s), then
 #              lazy umount as the fallback; never blocks. Unmounted first, while
 #              the NAS is still up. Mount state is read from /proc/mounts, which
-#              never touches the (maybe dead) share.
+#              never touches the (maybe dead) share. /mnt/critical (read-only
+#              automount) likewise, only when something has it mounted.
 #   asa        RCON Broadcast + SaveWorld, then wait until the .ark file is
 #              rewritten (about 4 s on 2026-11-25, 3 s on 2026-12-16). The pod's
 #              own preStop hook (homelab-k8s apps/asa) saves too, but only if
 #              k3s gets to stop the pod before the halt; this does not rely on it.
 #   minecraft  RCON say + `save-all flush` (synchronous). SIGTERM at shutdown
 #              then stops it the normal way.
+#   NAS off    nas-ups-poweroff asks DSM to power the NAS fully off (Mark,
+#              2026-12-26), last, so a slow NAS never costs a world save. It
+#              checks by itself that the UPS is on battery, tries once per
+#              outage and sends one push. Any failure leaves things as before:
+#              the FSD sends the NAS into Standby Mode.
 # Both game servers run in k3s since 2026-12-07 (namespaces asa, minecraft):
 # the RCON commands go through `k3s kubectl exec`, or `docker exec` when the
 # Compose container runs instead (after a rollback).
@@ -35,19 +43,21 @@
 # RCON or umount error is logged and skipped, and the script always exits 0
 # so the shutdown goes ahead.
 #
-# Install (with the rest of infrastructure/nut/):
-#   sudo infrastructure/nut/install.sh
+# Installed by host-apply when it changes on main; infrastructure/nut/install.sh
+# also installs it on a fresh host.
 set -u
 
 DEADLINE=110
 TAG=nut-pre-shutdown
-NAS_MOUNT=/mnt/nas
+NAS_MOUNTS=(/mnt/nas /mnt/critical)
 UMOUNT_WAIT=20
 LOCK=/run/lock/nut-pre-shutdown.lock
 STAMP=/run/nut-pre-shutdown.done
 STAMP_FRESH=600
 ARK_SAVE=/home/gameserver/server-files/ShooterGame/Saved/SavedArks/TheIsland_WP/TheIsland_WP.ark
 ARK_SAVE_WAIT=60
+NAS_OFF=/usr/local/lib/host-apply/bin/nas-ups-poweroff
+NAS_OFF_WAIT=60
 MSG="Power outage: the server is shutting down now. World saved."
 START=$SECONDS
 
@@ -92,22 +102,24 @@ gexec() {
     esac
 }
 
+# nas_mounted DIR: a share is mounted there (an idle automount point is not one).
 nas_mounted() {
-    awk -v m="$NAS_MOUNT" '$2 == m { found = 1 } END { exit !found }' /proc/mounts
+    awk -v m="$1" '$2 == m && $3 != "autofs" { found = 1 } END { exit !found }' /proc/mounts
 }
 
 unmount_nas() {
-    if ! nas_mounted; then log "${NAS_MOUNT}: not mounted, skipped"; return; fi
-    if timeout "$(left "$UMOUNT_WAIT")" umount "$NAS_MOUNT" 2>/dev/null; then
-        log "${NAS_MOUNT}: unmounted"
+    local dir=$1
+    if ! nas_mounted "$dir"; then log "${dir}: not mounted, skipped"; return; fi
+    if timeout "$(left "$UMOUNT_WAIT")" umount "$dir" 2>/dev/null; then
+        log "${dir}: unmounted"
         return
     fi
-    if nas_mounted && timeout "$(left 5)" umount -l "$NAS_MOUNT" 2>/dev/null; then
-        log "${NAS_MOUNT}: busy or unreachable, lazily unmounted"
-    elif nas_mounted; then
-        log "${NAS_MOUNT}: unmount failed, left mounted"
+    if nas_mounted "$dir" && timeout "$(left 5)" umount -l "$dir" 2>/dev/null; then
+        log "${dir}: busy or unreachable, lazily unmounted"
+    elif nas_mounted "$dir"; then
+        log "${dir}: unmount failed, left mounted"
     else
-        log "${NAS_MOUNT}: unmounted"
+        log "${dir}: unmounted"
     fi
 }
 
@@ -142,13 +154,23 @@ save_minecraft() {
     fi
 }
 
+power_off_nas() {
+    if [[ ! -x "$NAS_OFF" ]]; then log "NAS power-off: ${NAS_OFF} missing, skipped (Standby instead)"; return; fi
+    # It logs its own steps (journalctl -t nas-ups-poweroff).
+    if timeout -k 2 "$(left "$NAS_OFF_WAIT")" "$NAS_OFF" >/dev/null 2>&1; then
+        log "NAS power-off step done"
+    else
+        log "NAS power-off failed or timed out; it goes into Standby instead"
+    fi
+}
+
 # Wait for a run already in progress (if any), but never past the deadline.
 if { exec 9>"$LOCK"; } 2>/dev/null; then
     flock -w "$(left)" 9 2>/dev/null || log "lock wait timed out, going ahead"
 fi
 
-log "UPS shutdown: unmounting ${NAS_MOUNT} and saving game worlds before halting (cap ${DEADLINE} s)"
-unmount_nas
+log "UPS shutdown: unmounting the NAS shares and saving game worlds before halting (cap ${DEADLINE} s)"
+for dir in "${NAS_MOUNTS[@]}"; do unmount_nas "$dir"; done
 if [[ -e "$STAMP" ]] &&
    (( $(date +%s) - $(stat -c %Y "$STAMP" 2>/dev/null || echo 0) < STAMP_FRESH )); then
     log "worlds already saved by an earlier run, skipped"
@@ -159,5 +181,6 @@ elif command -v docker >/dev/null 2>&1 || [[ -x "${K3S_KUBECTL[0]}" ]]; then
 else
     log "neither docker nor k3s found, nothing to save"
 fi
+power_off_nas
 log "done in $(( SECONDS - START )) s, handing over to shutdown"
 exit 0
