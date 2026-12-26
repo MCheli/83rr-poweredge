@@ -134,9 +134,10 @@ class NasUpsPoweroffTest(unittest.TestCase):
         self.dsm.on_shutdown = lambda: self.clients.write_text("127.0.0.1\n")
         secret = {"data": {"username": base64.b64encode(b"claude-agent").decode(),
                            "password": base64.b64encode(PASSWORD.encode()).decode()}}
-        (self.tmp / "secret.json").write_text(json.dumps(secret))
+        # The fake kubectl prints it from its environment, so it never lands in a file.
+        self.env = {**os.environ, "FAKE_SECRET": json.dumps(secret)}
         self.tool("upsc", 'if [ "$1" = -c ]; then cat "$d/clients"; else cat "$d/status"; fi')
-        self.tool("kubectl", 'echo "$*" >>"$d/kubectl-calls"; [ -e "$d/k3s-down" ] && exit 1; cat "$d/secret.json"')
+        self.tool("kubectl", 'echo "$*" >>"$d/kubectl-calls"; [ -e "$d/k3s-down" ] && exit 1; printf %s "$FAKE_SECRET"')
         self.tool("curl", 'echo "$*" >>"$d/pushes"; cat >>"$d/push-stdin"; [ -e "$d/ntfy-down" ] && exit 7; exit 0')
         self.tool("pgrep", '[ -e "$d/backup-runs" ]')
         (self.tmp / "ntfy.env").write_text(
@@ -148,6 +149,7 @@ class NasUpsPoweroffTest(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.2", 0), make_handler(self.dsm))
         srv.daemon_threads = True
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(self.pki / f"{stem}.pem", self.pki / f"{stem}.key")
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -170,7 +172,7 @@ class NasUpsPoweroffTest(unittest.TestCase):
                "--cafile", str(self.pki / "ca.pem"), "--kubectl", str(t / "kubectl"), "--upsc", str(t / "upsc"),
                "--curl", str(t / "curl"), "--pgrep", str(t / "pgrep"), "--ntfy-env", str(t / "ntfy.env"),
                "--mounts", str(self.mounts), "--stamp", str(t / "tried"), "--wait-off", "3", *extra]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=self.env)
         out = r.stdout + r.stderr + self.pushes()
         for s in SECRETS:
             self.assertNotIn(s, out)
