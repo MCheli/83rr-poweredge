@@ -287,7 +287,7 @@ never blocks the shutdown, and the token is never on a command line or in a log.
 | `nut.conf` | `/etc/nut/nut.conf` | `MODE=netserver` |
 | `ups.conf` | `/etc/nut/ups.conf` | UPS `ups`, `usbhid-ups`, vendor id 0764, offdelay 60 / ondelay 120 (unused while kill-power is off) |
 | `upsd.conf` | `/etc/nut/upsd.conf` | listens on 127.0.0.1, ::1 and 192.168.1.179 (for the NAS) |
-| `upsd.users.template` | `/etc/nut/upsd.users` | `upsmon` (primary; password filled in at install), `monuser` (secondary, DSM's fixed login) |
+| `upsd.users.template` | `/etc/nut/upsd.users` | `upsmon` (primary; password filled in at install; may start/stop the quick self-test), `monuser` (secondary, DSM's fixed login) |
 | `upsmon.conf` | `/etc/nut/upsmon.conf` | same password placeholder; shutdown + notify settings; no `POWERDOWNFLAG` |
 | `upssched.conf` | `/etc/nut/upssched.conf` | 5-min timer + notices |
 | `upssched-cmd` | `/etc/nut/upssched-cmd` (750) | logger + ntfy; at 5 min the HA webhook, `sudo -n pre-shutdown.sh`, then `upsmon -c fsd` |
@@ -382,6 +382,52 @@ sudo ipmitool chassis policy always-on                    # set it
 The same setting is "AC Power Recovery" in the BIOS (System Setup → System BIOS →
 System Security) and in iDRAC. Agents: check only, don't change it without Mark's yes.
 Set to `always-on` on 2026-11-25 (it was `previous`); undo with `sudo ipmitool chassis policy previous`.
+
+## Quick battery self-test
+
+The `upsmon` login in `upsd.users` may send the UPS two instant commands and no
+others: `test.battery.start.quick` (a short self-test, a few seconds on battery)
+and `test.battery.stop`. Anyone with root on the R630 can read that password, so
+in practice: Mark, or an agent with his yes for that test. The deep test
+(`test.battery.start.deep`) is not allowed: it runs the battery down to a low
+charge, which would leave too little for the 5-minute shutdown if mains failed
+right after. `monuser` (the NAS) gets no commands.
+
+During a quick test the UPS may report on battery for a few seconds: expect the
+"UPS on battery" ntfy push, the 5-minute shutdown timer starting, then "UPS back
+on mains" and the timer cancelled by `ONLINE` (`journalctl -t upssched-cmd`).
+Start it only when `ups.status` is `OL` and `battery.charge` is 100, and read
+`upsc ups@localhost ups.test.result` afterwards.
+
+Never put the password on a command line (`upscmd -p ...`): argv shows in `ps`
+and every sudo command line goes to the sudo log. Either let `upscmd` prompt:
+
+```bash
+upscmd -u upsmon ups@localhost test.battery.start.quick   # asks for the password
+```
+
+or, as root, keep it in a shell variable and speak the upsd protocol with bash
+builtins only (nothing in argv, nothing printed but upsd's `OK`/`ERR` replies):
+
+```bash
+sudo bash -c 'pw=$(awk "/^[[:space:]]*password[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, \"\"); print; exit}" /etc/nut/upsd.users)
+exec 3<>/dev/tcp/127.0.0.1/3493
+printf "USERNAME upsmon\nPASSWORD %s\nINSTCMD ups test.battery.start.quick\nLOGOUT\n" "$pw" >&3
+unset pw; timeout 5 cat <&3'
+```
+
+Remove the permission: delete the two `instcmds` lines from `upsd.users.template`
+(PR), pull, `sudo infrastructure/nut/install.sh`.
+
+Rotate the upsmon password: put the placeholder back in the `[upsmon]` password
+line of the live file, then re-run the installer, which makes a new random password
+and writes it into `upsd.users` and `upsmon.conf` (NUT restarts for ~5 s, inside
+the 30 s no-push grace; the NAS uses `monuser` and is not affected):
+
+```bash
+sudo sed -i '/^\[upsmon\]/,/^\[/ s/^\([[:space:]]*password[[:space:]]*=\).*/\1 __UPSMON_PASSWORD__/' /etc/nut/upsd.users
+sudo infrastructure/nut/install.sh
+```
 
 ## Real test (needs Mark's yes; cuts mains)
 

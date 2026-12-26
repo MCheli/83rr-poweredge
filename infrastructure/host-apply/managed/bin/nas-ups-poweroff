@@ -334,7 +334,7 @@ def poweroff(args, force_ok, wait_off):
     # shutdown isn't crossed by the order to go into Standby. Bounded; never fatal.
     start, gone = time.monotonic(), False
     while not gone and time.monotonic() - start < wait_off:
-        time.sleep(1)
+        time.sleep(0.5)
         gone = nas_on_upsd(args) is False
     took = round(time.monotonic() - start)
     log(f"the NAS left the UPS server after {took} s" if gone else

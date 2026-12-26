@@ -395,6 +395,20 @@ class WiringTest(unittest.TestCase):
         for u in ("nut-pre-shutdown.service", "nut-pre-shutdown.path", "nas-ups-poweroff-check.timer"):
             self.assertIn(u, enabled)
 
+    def test_no_reboot_or_boot_path_runs_the_power_off(self):
+        """An ordinary reboot must not reach it: systemd only ever copies the shell script
+        and runs --check; the script itself is called by NUT alone."""
+        for unit in (MANAGED / "systemd").iterdir():
+            for line in unit.read_text().splitlines():
+                if line.startswith("Exec") and "nas-ups-poweroff" in line:
+                    self.assertTrue(line.endswith("--check"), f"{unit.name}: {line}")
+                if line.startswith("Exec") and "pre-shutdown" in line:
+                    self.assertRegex(line, r"^Exec\w+=/usr/bin/(bash -n|install -o|mv -f) ", unit.name)
+        nut = REPO / "infrastructure/nut"
+        callers = [f.name for f in nut.iterdir() if f.name not in ("README.md", "install.sh") and any(
+            "/etc/nut/pre-shutdown.sh" in x and not x.lstrip().startswith("#") for x in f.read_text().splitlines())]
+        self.assertEqual(sorted(callers), ["sudoers-nut-pre-shutdown", "upsmon.conf", "upssched-cmd"])
+
 
 if __name__ == "__main__":
     unittest.main()
