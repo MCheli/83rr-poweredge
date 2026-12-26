@@ -142,6 +142,9 @@ class NasUpsPoweroffTest(unittest.TestCase):
         self.tool("pgrep", '[ -e "$d/backup-runs" ]')
         (self.tmp / "ntfy.env").write_text(
             f"# comment\nNTFY_URL=https://ntfy.test\nNTFY_TOPIC=homelab\nNTFY_TOKEN={NTFY_TOKEN}\nNTFY_CACERT=\n")
+        self.hook, self.program = self.tmp / "hook", self.tmp / "program"
+        self.hook.write_text("v2\n")
+        self.program.write_text("v2\n")
         self.mounts = self.tmp / "mounts"
         self.mounts.write_text("systemd-1 /mnt/critical autofs rw 0 0\n")
 
@@ -171,7 +174,8 @@ class NasUpsPoweroffTest(unittest.TestCase):
         cmd = [sys.executable, "-I", str(PROG), "--name", NAME, "--ip", "127.0.0.2", "--port", str(self.port),
                "--cafile", str(self.pki / "ca.pem"), "--kubectl", str(t / "kubectl"), "--upsc", str(t / "upsc"),
                "--curl", str(t / "curl"), "--pgrep", str(t / "pgrep"), "--ntfy-env", str(t / "ntfy.env"),
-               "--mounts", str(self.mounts), "--stamp", str(t / "tried"), "--wait-off", "3", *extra]
+               "--mounts", str(self.mounts), "--stamp", str(t / "tried"), "--wait-off", "2",
+               "--hook", str(self.hook), "--program", str(self.program), *extra]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=self.env)
         out = r.stdout + r.stderr + self.pushes()
         for s in SECRETS:
@@ -322,6 +326,20 @@ class NasUpsPoweroffTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("Wake-on-LAN is off", r.stdout)
 
+    def test_check_notices_an_old_hook(self):
+        self.hook.write_text("v1\n")
+        r = self.run_prog("--check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not the version from main", r.stdout)
+
+    def test_deadline_shortens_the_wait_but_keeps_the_push(self):
+        self.dsm.on_shutdown = lambda: None  # stays a client
+        t = time.monotonic()
+        r = self.run_prog("--deadline", "16", "--wait-off", "30")
+        self.assertLess(time.monotonic() - t, 5)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("NAS turning off", self.pushes())
+
     def test_test_mode_refuses_when_mounted_or_backing_up(self):
         self.set_ups("OL")
         self.mounts.write_text("//MarksNAS/Critical /mnt/critical cifs ro 0 0\n")
@@ -368,7 +386,7 @@ class PreShutdownTest(unittest.TestCase):
         return tmp, (tmp / "log").read_text()
 
     def test_order_worlds_then_nas(self):
-        tmp, log = self.run_script('[[ -e "$(dirname "$0")/stamp" ]] && touch "$(dirname "$0")/after-saves"')
+        tmp, log = self.run_script('[[ "$1" == --deadline && "$2" -le 2 && -e "$(dirname "$0")/stamp" ]] && touch "$(dirname "$0")/after-saves"')
         self.assertTrue((tmp / "after-saves").exists(), "the NAS step comes after the world saves")
         self.assertIn("NAS power-off step done", log)
         self.assertLess(log.index("minecraft:"), log.index("NAS power-off"))

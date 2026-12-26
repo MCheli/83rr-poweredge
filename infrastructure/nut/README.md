@@ -177,8 +177,9 @@ The cost he accepted: after an outage that empties the battery, the NAS needs it
   so there the NAS may already be on its way into Standby and the call may fail.
 - **Alert:** one ntfy push, "NAS turning off" or "NAS not turned off" with the reason.
 - **Weekly check:** `nas-ups-poweroff-check.timer` (Mondays 15:00 UTC) runs `--check`: signs
-  in, confirms DSM still offers the call, Wake-on-LAN and power recovery are on, and the NAS is
-  a UPS client. It never sends the power-off. A failure pushes once.
+  in, confirms DSM still offers the call, Wake-on-LAN and power recovery are on, the NAS is
+  a UPS client, and `/etc/nut/pre-shutdown.sh` is the version from `main` (re-running
+  `install.sh` from an old checkout would drop the NAS step). It never sends the power-off. A failure pushes once.
 
 ```bash
 journalctl -t nas-ups-poweroff                                          # what it did
@@ -448,8 +449,8 @@ time, confirm a recent backup, and be next to the rack.
    check the NIC's Wake-on-LAN in the R630 BIOS. Then run `docs/POST_REBOOT_CHECKLIST.md`.
 
 Quicker alternative for step 4 (still a real shutdown of the R630 **and the NAS**, mains
-stays in): `sudo upsmon -c fsd`. The NAS gets its Standby order first there, so this does not
-test the NAS power-off as a real outage would.
+stays in): `sudo upsmon -c fsd`. It also sends the NAS the power-off, forced if it is busy, but only
+after its Standby order, so it is not the same test as a real outage.
 
 ## Roll back
 

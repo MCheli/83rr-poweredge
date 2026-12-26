@@ -33,7 +33,8 @@ needs no DNS and no internet, but the certificate is still checked as nas.ops.ma
 
 It can only make things better or leave them as they were: any failure (NAS off or hung,
 API changed, login refused, k3s down) means the NAS goes into Standby on the FSD exactly
-as before. BUDGET seconds for the DSM part, WAIT_OFF for watching it go; pre-shutdown.sh
+as before. --budget caps the DSM part and --wait-off the watching; pre-shutdown.sh passes
+the time it has left as --deadline (the watching shrinks to leave room for the push) and
 wraps the whole run in `timeout`.
 
 Exit: 0 done, or nothing to do (gate closed, already tried); 1 failed (Standby takes over);
@@ -60,6 +61,9 @@ NAS_IP = "192.168.1.201"
 API, API_VERSION, METHOD = "SYNO.Core.System", 2, "shutdown"
 SECRET_NS, SECRET_NAME = "nas-credentials", "nas-dsm-login"
 TAG = "nas-ups-poweroff"
+
+PUSH_TIME = 15  # seconds the push may take: two routes, 7 s each
+STARTED = time.monotonic()
 
 _secrets = set()
 
@@ -332,6 +336,7 @@ def poweroff(args, force_ok, wait_off):
 
     # Let the NAS leave the UPS server by itself before the caller declares FSD, so its
     # shutdown isn't crossed by the order to go into Standby. Bounded; never fatal.
+    wait_off = min(wait_off, args.deadline - (time.monotonic() - STARTED) - PUSH_TIME)
     start, gone = time.monotonic(), False
     while not gone and time.monotonic() - start < wait_off:
         time.sleep(0.5)
@@ -410,6 +415,18 @@ def check(args):
         f"ups.status: {ups_status(args) or 'no answer'}")
     if not on_upsd:
         problems.append("the NAS is not connected to the server's UPS service, so it has no Standby fallback")
+    # What NUT really runs must be the version host-apply installed: an install.sh run from
+    # an old checkout would put back a script without this step (seen in review, 2026-12-26).
+    try:
+        with open(args.hook, "rb") as a, open(args.program, "rb") as b:
+            same = a.read() == b.read()
+    except OSError as e:
+        same = False
+        log(f"can't compare {args.hook} ({e.strerror})")
+    log(f"{args.hook} is {'the current version' if same else 'NOT the current version'}")
+    if not same:
+        problems.append(f"{args.hook} is not the version from main; "
+                        "`systemctl start nut-pre-shutdown.service` puts it back")
     for p in problems:
         log(f"PROBLEM: {p}")
     log("check FAILED" if problems else "check passed; no power-off was sent")
@@ -424,6 +441,7 @@ def main(argv=None):
                       help="REALLY power the NAS off with mains on (needs Mark's yes)")
     p.add_argument("--budget", type=int, default=15, help="seconds for the DSM calls (default 15)")
     p.add_argument("--wait-off", type=int, default=30, help="seconds to watch the NAS go (default 30)")
+    p.add_argument("--deadline", type=int, default=60, help="seconds for the whole run (default 60)")
     # The rest exists for the unit test (scripts/test_nas_ups_poweroff.py).
     for flag, default in (("--name", NAS_NAME), ("--ip", NAS_IP), ("--cafile", None),
                           ("--kubectl", "/usr/local/bin/k3s kubectl"), ("--upsc", "/usr/bin/upsc"),
@@ -431,6 +449,8 @@ def main(argv=None):
                           ("--ntfy-env", "/etc/nut/ntfy.env"), ("--mounts", "/proc/1/mounts"),
                           ("--nas-mounts", "/mnt/nas,/mnt/critical"), ("--stamp", "/run/nas-ups-poweroff.tried")):
         p.add_argument(flag, default=default, help=argparse.SUPPRESS)
+    p.add_argument("--hook", default="/etc/nut/pre-shutdown.sh", help=argparse.SUPPRESS)
+    p.add_argument("--program", default="/usr/local/lib/host-apply/bin/nut-pre-shutdown", help=argparse.SUPPRESS)
     p.add_argument("--port", type=int, default=443, help=argparse.SUPPRESS)
     p.add_argument("--stamp-fresh", type=int, default=600, help=argparse.SUPPRESS)
     p.add_argument("--http-timeout", type=int, default=10, help=argparse.SUPPRESS)

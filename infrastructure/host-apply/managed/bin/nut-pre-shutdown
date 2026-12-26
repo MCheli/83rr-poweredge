@@ -157,7 +157,9 @@ save_minecraft() {
 power_off_nas() {
     if [[ ! -x "$NAS_OFF" ]]; then log "NAS power-off: ${NAS_OFF} missing, skipped (Standby instead)"; return; fi
     # It logs its own steps (journalctl -t nas-ups-poweroff).
-    if timeout -k 2 "$(left "$NAS_OFF_WAIT")" "$NAS_OFF" >/dev/null 2>&1; then
+    local secs
+    secs=$(left "$NAS_OFF_WAIT")
+    if timeout -k 2 "$secs" "$NAS_OFF" --deadline "$secs" >/dev/null 2>&1; then
         log "NAS power-off step done"
     else
         log "NAS power-off failed or timed out; it goes into Standby instead"
