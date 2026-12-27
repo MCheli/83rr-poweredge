@@ -394,11 +394,14 @@ in practice: Mark, or an agent with his yes for that test. The deep test
 charge, which would leave too little for the 5-minute shutdown if mains failed
 right after. `monuser` (the NAS) gets no commands.
 
-During a quick test the UPS may report on battery for a few seconds: expect the
-"UPS on battery" ntfy push, the 5-minute shutdown timer starting, then "UPS back
-on mains" and the timer cancelled by `ONLINE` (`journalctl -t upssched-cmd`).
-Start it only when `ups.status` is `OL` and `battery.charge` is 100, and read
-`upsc ups@localhost ups.test.result` afterwards.
+Measured on this UPS (2026-12-27): a quick test showed `OL DISCHRG` for about
+14 s and never `OB`, so upsmon saw no `ONBATT`: no ntfy push, no 5-minute
+timer; `ups.test.result` read "Done and passed" about 34 s after the start. A
+UPS that does report `OB` during the test would push "UPS on battery" and start
+the 5-minute shutdown timer, cancelled by `ONLINE` when it returns
+(`journalctl -t upssched-cmd`). Start it only when `ups.status` is `OL` and
+`battery.charge` is 100, and read `upsc ups@localhost ups.test.result`
+afterwards (the driver refreshes it about every 30 s).
 
 Never put the password on a command line (`upscmd -p ...`): argv shows in `ps`
 and every sudo command line goes to the sudo log. Either let `upscmd` prompt:

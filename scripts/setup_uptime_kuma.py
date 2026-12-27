@@ -373,6 +373,25 @@ def main() -> int:
     for mid in retired_game_ids:
         api.pause_monitor(mid)
         print(f"  paused (retired): id={mid}")
+    # Pi wall screen: its 4 AM update (MCheli/ambient-display kiosk/pi/nightly.sh)
+    # pushes up when it is on the newest version, down when it refused one that
+    # GitHub didn't sign or went back from one that didn't work. Down at once,
+    # no retries; also down after three days without a word (a night can be
+    # skipped after a power cut). Not on the public status page.
+    print("Pi wall screen:")
+    pi_token = env.get("KUMA_PI_WALL_PUSH_TOKEN")
+    if pi_token:
+        upsert_raw("Pi wall screen updates", {
+            "type": MonitorType.PUSH,
+            "name": "Pi wall screen updates",
+            "pushToken": pi_token,
+            "interval": 3 * 24 * 3600,
+            "retryInterval": 60,
+            "maxretries": 0,
+            "notificationIDList": {sg_id: True},
+        }, tag_ids["lan"])
+    else:
+        print("  skipped: KUMA_PI_WALL_PUSH_TOKEN not in .env")
     print("saas monitors:")
     saas_ids = []
     for n, u in SAAS_MONITORS:
