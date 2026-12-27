@@ -1,0 +1,24 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Deletes the Docker Compose era ufw rule "32400/tcp from 172.16.0.0/12"
+# (nginx in Docker to Plex), unused since the edge moved to k3s (Tasks #598).
+# Idempotent; runs at boot and when host-apply changes this unit file.
+# `journalctl -u ufw-drop-docker-plex`.
+[Unit]
+Description=Remove the Compose-era ufw rule letting Docker networks reach Plex (32400/tcp from 172.16.0.0/12)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=ufw.service
+Requires=ufw.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=CRON_NOTIFY_ENV_FILE=/home/mcheli/83rr-poweredge/.env
+Environment=CRON_NOTIFY_STATE_DIR=/var/lib/ufw-drop-docker-plex
+Environment=CRON_NOTIFY_TEXTFILE_DIR=/home/mcheli/83rr-poweredge/logs/textfile
+Environment="CRON_NOTIFY_LOG_HINT=journalctl -u ufw-drop-docker-plex"
+ExecStart=/usr/local/lib/host-apply/cron-notify.sh ufw-drop-docker-plex /usr/local/lib/host-apply/bin/ufw-drop-docker-plex
+StateDirectory=ufw-drop-docker-plex
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=multi-user.target

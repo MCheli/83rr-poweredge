@@ -10,3 +10,4 @@ claude-agent-account.service
 ghcr-docker-login.timer
 server-thermals.timer
 root-grow.service
+ufw-drop-docker-plex.service
