@@ -1,0 +1,12 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Mondays 15:00 UTC (10 AM Eastern in winter), away from the nightly backups.
+[Unit]
+Description=Weekly check of the NAS power-off for power cuts
+
+[Timer]
+OnCalendar=Mon *-*-* 15:00:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

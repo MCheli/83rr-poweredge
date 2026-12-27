@@ -1,0 +1,29 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Copies bin/nut-pre-shutdown to /etc/nut/pre-shutdown.sh, the path NUT's
+# upsmon.conf, upssched-cmd and the sudo rule use (infrastructure/nut). A copy,
+# not a link, so /etc/nut keeps a whole working script even if host-apply's
+# folder goes. Runs when first enabled, at boot, and through
+# nut-pre-shutdown.path when host-apply installs a new version of the program
+# (a change to this unit alone applies at the next boot).
+# It only copies the file: it never runs it. Remove: drop it from managed/ by
+# PR (the last copy stays in /etc/nut).
+[Unit]
+Description=Install the UPS pre-shutdown script into /etc/nut
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/nut
+ConditionPathIsDirectory=/etc/nut
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/bash -n /usr/local/lib/host-apply/bin/nut-pre-shutdown
+# Next to the target first, then a rename: NUT never sees half a file.
+ExecStart=/usr/bin/install -o root -g nut -m 750 /usr/local/lib/host-apply/bin/nut-pre-shutdown /etc/nut/.pre-shutdown.sh.new
+ExecStart=/usr/bin/mv -f /etc/nut/.pre-shutdown.sh.new /etc/nut/pre-shutdown.sh
+ProtectSystem=strict
+ReadWritePaths=/etc/nut
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

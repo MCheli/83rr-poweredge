@@ -1,0 +1,10 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Starts nut-pre-shutdown.service when host-apply replaces the program.
+[Unit]
+Description=Watch for a new version of the UPS pre-shutdown script
+
+[Path]
+PathChanged=/usr/local/lib/host-apply/bin/nut-pre-shutdown
+
+[Install]
+WantedBy=paths.target

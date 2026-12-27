@@ -1,0 +1,33 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# `nas-ups-poweroff --check`: read-only. Signs in to the NAS, confirms DSM still
+# offers the power-off call and that Wake-on-LAN and restart-after-power-failure
+# are on, signs out. It never sends the power-off. The call is undocumented, so
+# a DSM update could drop it; this finds out before the next power cut. One
+# ntfy push per failure streak (cron-notify). `journalctl -t nas-ups-poweroff`.
+[Unit]
+Description=Check that the NAS can still be powered off in a power cut (read-only)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/nut
+After=network-online.target k3s.service
+
+[Service]
+Type=oneshot
+Environment=CRON_NOTIFY_ENV_FILE=/home/mcheli/83rr-poweredge/.env
+Environment=CRON_NOTIFY_STATE_DIR=/var/lib/nas-ups-poweroff-check
+Environment=CRON_NOTIFY_TEXTFILE_DIR=/home/mcheli/83rr-poweredge/logs/textfile
+Environment="CRON_NOTIFY_LOG_HINT=journalctl -t nas-ups-poweroff"
+ExecStart=/usr/local/lib/host-apply/cron-notify.sh nas-ups-poweroff-check /usr/local/lib/host-apply/bin/nas-ups-poweroff --check
+StateDirectory=nas-ups-poweroff-check
+TimeoutStartSec=2min
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mcheli/83rr-poweredge/logs/textfile
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
