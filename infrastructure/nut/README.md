@@ -153,7 +153,8 @@ mode (DSM's clean shutdown) when the R630 declares FSD.
 
 Mark's decision, 2026-12-26 (Tasks #576, #581): in a power cut the server turns the NAS
 **fully off** instead of leaving it on in Standby. A short outage then ends with a clean
-shutdown and a Wake-on-LAN start, and the battery keeps the ~60 W (estimate) the NAS drew.
+shutdown and a Wake-on-LAN start, and the battery keeps the ~30 W the NAS drew (measured
+2026-12-27 on `ups.load`, which reads in 10 W steps).
 The cost he accepted: after an outage that empties the battery, the NAS needs its button.
 
 - **Program:** `nas-ups-poweroff` (host-apply, `managed/bin/`), run by `pre-shutdown.sh` as
@@ -194,7 +195,14 @@ has to be home in case the NAS needs its button. No backup may be running.
    share is mounted or a backup runs, and never forces). Watch how long the NAS takes to stop
    answering pings, and that its lights go out.
 3. Press `button.wake_nas` in Home Assistant, wait for DSM to answer.
-4. `sudo systemctl start nas-mount-retry.timer`; `/mnt/nas` mounts itself within 2 minutes.
+4. `sudo systemctl start nas-mount-retry.timer`; `/mnt/nas` mounts itself (the timer runs once
+   as soon as it starts).
+
+**Done on 2026-12-27, passed** (Mark's yes). DSM accepted the call after 2 s and the NAS had left
+upsd after 3 s; shares and DSM stopped answering after 40 s, ping after 60 s. One press of
+`button.wake_nas` about 4 minutes after the call started it: ping after 76 s, DSM after 88 s, a
+upsd client again after 100 s, share mounted. Disks and volumes normal, no "improper shutdown"
+in its log. A real power cut, with the server halting too, has not been run since the change.
 
 To go back to Standby: revert the `power_off_nas` line in `nut-pre-shutdown` by PR.
 

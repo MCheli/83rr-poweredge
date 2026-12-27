@@ -4,7 +4,7 @@
     python3 -m unittest scripts/test_nas_ups_poweroff.py
 
 A fake DSM (HTTPS on 127.0.0.1, throwaway CA) answers like DSM 7.4 does and records every
-call; fake upsc, kubectl, curl and pgrep stand in for the server. The point of most tests:
+call; fake upsc, kubectl, curl and /proc stand in for the server. The point of most tests:
 the power-off is sent only when the UPS is on battery, at most once per outage, never by
 --check, and every failure ends quickly and says so.
 """
@@ -139,7 +139,9 @@ class NasUpsPoweroffTest(unittest.TestCase):
         self.tool("upsc", 'if [ "$1" = -c ]; then cat "$d/clients"; else cat "$d/status"; fi')
         self.tool("kubectl", 'echo "$*" >>"$d/kubectl-calls"; [ -e "$d/k3s-down" ] && exit 1; printf %s "$FAKE_SECRET"')
         self.tool("curl", 'echo "$*" >>"$d/pushes"; cat >>"$d/push-stdin"; [ -e "$d/ntfy-down" ] && exit 7; exit 0')
-        self.tool("pgrep", '[ -e "$d/backup-runs" ]')
+        self.proc = self.tmp / "proc"
+        self.process(1, "/sbin/init")
+        (self.proc / "self").mkdir()
         (self.tmp / "ntfy.env").write_text(
             f"# comment\nNTFY_URL=https://ntfy.test\nNTFY_TOPIC=homelab\nNTFY_TOKEN={NTFY_TOKEN}\nNTFY_CACERT=\n")
         self.hook, self.program = self.tmp / "hook", self.tmp / "program"
@@ -166,6 +168,10 @@ class NasUpsPoweroffTest(unittest.TestCase):
         f.write_text(f'#!/bin/bash\nd="$(dirname "$0")"\n{body}\n')
         f.chmod(0o755)
 
+    def process(self, pid, *argv):
+        (self.proc / str(pid)).mkdir(parents=True)
+        (self.proc / str(pid) / "cmdline").write_bytes(b"".join(a.encode() + b"\0" for a in argv))
+
     def set_ups(self, status):
         self.status.write_text(status + "\n")
 
@@ -173,7 +179,7 @@ class NasUpsPoweroffTest(unittest.TestCase):
         t = self.tmp
         cmd = [sys.executable, "-I", str(PROG), "--name", NAME, "--ip", "127.0.0.2", "--port", str(self.port),
                "--cafile", str(self.pki / "ca.pem"), "--kubectl", str(t / "kubectl"), "--upsc", str(t / "upsc"),
-               "--curl", str(t / "curl"), "--pgrep", str(t / "pgrep"), "--ntfy-env", str(t / "ntfy.env"),
+               "--curl", str(t / "curl"), "--proc", str(self.proc), "--ntfy-env", str(t / "ntfy.env"),
                "--mounts", str(self.mounts), "--stamp", str(t / "tried"), "--wait-off", "2",
                "--hook", str(self.hook), "--program", str(self.program), *extra]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=self.env)
@@ -345,9 +351,20 @@ class NasUpsPoweroffTest(unittest.TestCase):
         self.mounts.write_text("//MarksNAS/Critical /mnt/critical cifs ro 0 0\n")
         self.assertEqual(self.run_prog("--test-poweroff").returncode, 2)
         self.mounts.write_text("systemd-1 /mnt/critical autofs rw 0 0\n")
-        (self.tmp / "backup-runs").touch()
-        self.assertEqual(self.run_prog("--test-poweroff").returncode, 2)
+        for script in ("backup.sh", "offsite-backup.sh"):
+            self.process(77, "/bin/bash", f"/home/mcheli/83rr-poweredge/scripts/{script}")
+            r = self.run_prog("--test-poweroff")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("a backup is running (pid 77)", r.stdout)
+            shutil.rmtree(self.proc / "77")
         self.assertEqual(self.dsm.calls, [])
+
+    def test_text_that_only_names_the_backup_is_not_a_backup(self):
+        self.set_ups("OL")
+        self.process(78, "claude", "-p", "check that scripts/backup.sh and scripts/offsite-backup.sh are not running")
+        self.process(79, "bash", "-c", "pgrep -f scripts/backup.sh")
+        self.assertEqual(self.run_prog("--test-poweroff").returncode, 0)
+        self.assertEqual(len(self.dsm.shutdowns()), 1)
 
     def test_test_mode_sends_but_never_forces(self):
         self.set_ups("OL")
