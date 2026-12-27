@@ -301,8 +301,18 @@ def is_mounted(args, where):
 
 
 def backup_running(args):
-    """pgrep: a backup script (this server's nightly NAS copy or the off-site run) is at work."""
-    return run([args.pgrep, "-f", r"scripts/(offsite-)?backup\.sh"], 5).returncode == 0
+    """The pid of a process that *is* one of the backup scripts (the nightly NAS copy or the
+    off-site run), else None. Only the first two arguments count (`bash .../backup.sh`): an
+    agent session whose instructions merely name the script is not a backup (2026-12-27)."""
+    for pid in filter(str.isdigit, os.listdir(args.proc)):
+        try:
+            with open(f"{args.proc}/{pid}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")[:2]
+        except OSError:
+            continue  # it ended meanwhile
+        if any(a.endswith((b"/backup.sh", b"/offsite-backup.sh")) for a in argv):
+            return pid
+    return None
 
 
 def already_tried(args):
@@ -384,8 +394,9 @@ def test_poweroff(args):
         if is_mounted(args, where):
             log(f"test refused: {where} is mounted; unmount it first")
             return 2
-    if backup_running(args):
-        log("test refused: a backup is running")
+    pid = backup_running(args)
+    if pid:
+        log(f"test refused: a backup is running (pid {pid})")
         return 2
     log("TEST with mains on: asking the NAS to power off")
     return poweroff(args, force_ok=False, wait_off=args.wait_off)
@@ -445,7 +456,7 @@ def main(argv=None):
     # The rest exists for the unit test (scripts/test_nas_ups_poweroff.py).
     for flag, default in (("--name", NAS_NAME), ("--ip", NAS_IP), ("--cafile", None),
                           ("--kubectl", "/usr/local/bin/k3s kubectl"), ("--upsc", "/usr/bin/upsc"),
-                          ("--ups", "ups@localhost"), ("--curl", "/usr/bin/curl"), ("--pgrep", "/usr/bin/pgrep"),
+                          ("--ups", "ups@localhost"), ("--curl", "/usr/bin/curl"), ("--proc", "/proc"),
                           ("--ntfy-env", "/etc/nut/ntfy.env"), ("--mounts", "/proc/1/mounts"),
                           ("--nas-mounts", "/mnt/nas,/mnt/critical"), ("--stamp", "/run/nas-ups-poweroff.tried")):
         p.add_argument(flag, default=default, help=argparse.SUPPRESS)
