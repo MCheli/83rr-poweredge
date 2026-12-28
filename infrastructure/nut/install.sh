@@ -172,7 +172,8 @@ for f in nut.conf ups.conf upsd.conf upssched.conf; do
     put_file "${SRC_DIR}/${f}" "${NUT_DIR}/${f}" 640
 done
 put_file "${SRC_DIR}/upssched-cmd" "${NUT_DIR}/upssched-cmd" 750
-put_file "${SRC_DIR}/pre-shutdown.sh" "${NUT_DIR}/pre-shutdown.sh" 750
+# Later changes to this one arrive by themselves (host-apply, nut-pre-shutdown.service).
+put_file "${REPO_DIR}/infrastructure/host-apply/managed/bin/nut-pre-shutdown" "${NUT_DIR}/pre-shutdown.sh" 750
 
 # Reuse the password only from a upsd.users this script wrote.
 UPSMON_PASSWORD=""

@@ -1,0 +1,481 @@
+#!/usr/bin/python3 -I
+"""Power the Synology NAS (MarksNAS) fully off in a power cut, before the R630 halts.
+
+Installed by host-apply as /usr/local/lib/host-apply/bin/nas-ups-poweroff. Run as root by
+/etc/nut/pre-shutdown.sh (infrastructure/nut/) after it has unmounted /mnt/nas and saved
+the game worlds, and before `upsmon -c fsd`. Mark's decision, 2026-12-26 (Tasks #576/#581).
+
+Why: the NUT forced shutdown only sends DSM into Standby Mode: services stop but the box
+stays on (2026-12-24 outage). Here the server asks DSM for the same thing its own
+Shutdown menu item does, so the NAS turns off, stops drawing battery, and answers Home
+Assistant's Wake-on-LAN afterwards. The cost Mark accepted: if the UPS runs flat, the NAS
+needs its power button.
+
+  nas-ups-poweroff                 the outage run. Acts only if NUT says the UPS is on
+                                   battery (OB) or in forced shutdown (FSD), and once per
+                                   outage (stamp in /run). One ntfy push says what happened.
+  nas-ups-poweroff --check         read-only: log in, confirm DSM still offers the call and
+                                   that its power settings fit, log out. Never sends it.
+                                   nas-ups-poweroff-check.timer runs this weekly.
+  nas-ups-poweroff --test-poweroff a real test with mains on (Mark's yes, someone home):
+                                   skips the battery gate, refuses while a NAS share
+                                   is mounted or a backup is running.
+
+The call is the one DSM's own Shutdown menu item sends, read on 2026-12-26 from the
+JavaScript of DSM 7.4.1 (sds.bundle.js, _haltSystem): SYNO.Core.System v2 `shutdown` with
+force=false. Synology doesn't document it. DSM may answer that tasks are running; its own
+dialog then offers "shut down anyway", which is the same call with force=true. In an outage
+this does that too (Standby would stop those tasks as well); a test never forces. If DSM
+names blocking tasks (it offers no override for those, e.g. a volume being rebuilt), the
+power-off is left alone. It signs in as the claude-agent DSM administrator. The login comes from the k3s Secret nas-credentials/nas-dsm-login and is
+never written to disk or printed. The connection goes straight to 192.168.1.201, so it
+needs no DNS and no internet, but the certificate is still checked as nas.ops.markcheli.com.
+
+It can only make things better or leave them as they were: any failure (NAS off or hung,
+API changed, login refused, k3s down) means the NAS goes into Standby on the FSD exactly
+as before. --budget caps the DSM part and --wait-off the watching; pre-shutdown.sh passes
+the time it has left as --deadline (the watching shrinks to leave room for the push) and
+wraps the whole run in `timeout`.
+
+Exit: 0 done, or nothing to do (gate closed, already tried); 1 failed (Standby takes over);
+2 usage or a refused test.
+"""
+
+import argparse
+import base64
+import http.client
+import json
+import os
+import shlex
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import syslog
+import time
+import urllib.parse
+
+NAS_NAME = "nas.ops.markcheli.com"
+NAS_IP = "192.168.1.201"
+API, API_VERSION, METHOD = "SYNO.Core.System", 2, "shutdown"
+SECRET_NS, SECRET_NAME = "nas-credentials", "nas-dsm-login"
+TAG = "nas-ups-poweroff"
+
+PUSH_TIME = 15  # seconds the push may take: two routes, 7 s each
+STARTED = time.monotonic()
+
+_secrets = set()
+
+
+class Fail(Exception):
+    pass
+
+
+class NoAnswer(Fail):
+    """The request may have been sent, but no usable answer came back."""
+
+
+class Refused(Fail):
+    """DSM answered with an error."""
+
+    def __init__(self, what, error):
+        self.details = error.get("errors") if isinstance(error.get("errors"), dict) else {}
+        super().__init__(f"{what}: DSM error {error.get('code', '?')}")
+
+
+class OutOfTime(Exception):
+    pass
+
+
+def redact(text):
+    text = str(text)
+    for s in sorted(_secrets, key=len, reverse=True):
+        text = text.replace(s, "<redacted>")
+    return text
+
+
+def log(msg):
+    msg = redact(msg)
+    print(f"{TAG}: {msg}", flush=True)
+    try:
+        syslog.syslog(syslog.LOG_NOTICE, msg)
+    except OSError:
+        pass
+
+
+def run(cmd, timeout, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
+
+
+# --- NUT ----------------------------------------------------------------------------------
+
+def ups_status(args):
+    try:
+        out = run([args.upsc, args.ups, "ups.status"], 5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def nas_on_upsd(args):
+    """True/False: the NAS's own upsmon is logged in to upsd. None: can't tell."""
+    try:
+        out = run([args.upsc, "-c", args.ups], 5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return args.ip in out.stdout.split() if out.returncode == 0 else None
+
+
+# --- DSM ----------------------------------------------------------------------------------
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    """Connect to a fixed address; check the certificate against the host name."""
+
+    def __init__(self, name, ip, port, context, timeout):
+        super().__init__(name, port, context=context, timeout=timeout)
+        self._ip, self._ctx = ip, context
+
+    def connect(self):
+        sock = socket.create_connection((self._ip, self.port), timeout=min(4, self.timeout))
+        sock.settimeout(self.timeout)
+        self.sock = self._ctx.wrap_socket(sock, server_hostname=self.host)
+
+
+class DSM:
+    def __init__(self, args):
+        self.args = args
+        self.ctx = ssl.create_default_context(cafile=args.cafile)
+        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.sid = self.token = None
+        self.auth_version = 6
+
+    def call(self, what, **params):
+        """One POST to entry.cgi. Everything goes in the body or a header, never in the URL."""
+        headers = {"User-Agent": TAG, "Content-Type": "application/x-www-form-urlencoded"}
+        if self.sid:
+            headers["Cookie"] = f"id={self.sid}"
+            headers["X-SYNO-TOKEN"] = self.token
+        conn = PinnedHTTPS(self.args.name, self.args.ip, self.args.port, self.ctx, self.args.http_timeout)
+        try:
+            conn.request("POST", "/webapi/entry.cgi", urllib.parse.urlencode(params), headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+        except (OSError, http.client.HTTPException) as e:
+            raise NoAnswer(f"{what}: the NAS doesn't answer ({type(e).__name__}: {e})")
+        finally:
+            conn.close()
+        if resp.status != 200:
+            raise Fail(f"{what}: HTTP {resp.status}")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise Fail(f"{what}: answer is not JSON")
+        if not data.get("success"):
+            raise Refused(what, data.get("error") or {})
+        return data.get("data") or {}
+
+    def api_info(self):
+        """Needs no login. Refuses unless DSM still offers the call in our version."""
+        info = self.call("API info", api="SYNO.API.Info", version="1", method="query",
+                         query=f"SYNO.API.Auth,{API}")
+        self.auth_version = int((info.get("SYNO.API.Auth") or {}).get("maxVersion", 6))
+        api = info.get(API)
+        if not api:
+            raise Fail(f"DSM no longer offers {API}")
+        lo, hi = int(api.get("minVersion", 1)), int(api.get("maxVersion", 1))
+        if not lo <= API_VERSION <= hi or api.get("path") != "entry.cgi":
+            raise Fail(f"DSM changed {API}: versions {lo}-{hi}, path {api.get('path')}")
+        return lo, hi
+
+    def login(self, user, password):
+        data = self.call("login", api="SYNO.API.Auth", version=str(self.auth_version), method="login",
+                         account=user, passwd=password, format="sid", enable_syno_token="yes")
+        sid, token = data.get("sid"), data.get("synotoken")
+        _secrets.update(v for v in (sid, token) if v)
+        if not sid or not token:
+            raise Fail("login: no session id or token in the answer")
+        self.sid, self.token = sid, token
+
+    def logout(self):
+        if not self.sid:
+            return
+        try:
+            self.call("logout", api="SYNO.API.Auth", version=str(self.auth_version), method="logout")
+        except Fail as e:
+            log(f"{e} (ignored)")
+        self.sid = self.token = None
+
+
+def read_login(args):
+    cmd = shlex.split(args.kubectl) + ["-n", SECRET_NS, "get", "secret", SECRET_NAME, "-o", "json"]
+    try:
+        out = run(cmd, 8)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Fail(f"can't read the DSM login ({type(e).__name__})")
+    if out.returncode != 0:
+        raise Fail("can't read the DSM login from the cluster")
+    try:
+        data = json.loads(out.stdout)["data"]
+        user = base64.b64decode(data["username"]).decode()
+        password = base64.b64decode(data["password"]).decode()
+    except (ValueError, KeyError, TypeError):
+        raise Fail("the DSM login Secret has no usable username/password")
+    if not user or not password:
+        raise Fail("the DSM login Secret is empty")
+    _secrets.add(password)
+    return user, password
+
+
+def send_poweroff(args, state, force_ok):
+    dsm = DSM(args)
+    dsm.api_info()          # first: a dead NAS fails here, in 4 s, before anything else
+    dsm.login(*read_login(args))
+    params = {"api": API, "version": str(API_VERSION), "method": METHOD, "local": "true",
+              "firmware_upgrade": "false", "cache_check_shutdown": "true"}
+    state["sent"] = True
+    try:
+        try:
+            dsm.call("power-off", force="false", **params)
+        except Refused as e:
+            if "blockingTasks" in e.details:
+                raise Fail("the NAS is busy with a task that must not be interrupted")
+            if "runningTasks" not in e.details:
+                raise
+            if not force_ok:
+                raise Fail("the NAS has tasks running")
+            log("DSM has tasks running; sending the power-off again with force, like its own dialog")
+            dsm.call("power-off", force="true", **params)
+    except NoAnswer:
+        raise                   # it may be going down already: see poweroff()
+    except Fail:
+        state["sent"] = False   # DSM answered and refused
+        dsm.logout()
+        raise
+    # No logout after success: the NAS is on its way down.
+
+
+# --- the phone ------------------------------------------------------------------------------
+
+def push(args, priority, tags, title, message):
+    """Same settings and same two routes as upssched-cmd: local nginx first, then public."""
+    env = {}
+    try:
+        with open(args.ntfy_env, encoding="utf-8") as f:
+            for part in shlex.split(f.read(), comments=True):
+                key, eq, value = part.partition("=")
+                if eq:
+                    env[key] = value
+    except (OSError, ValueError):
+        pass
+    url, topic, token = env.get("NTFY_URL", ""), env.get("NTFY_TOPIC") or "homelab", env.get("NTFY_TOKEN")
+    if not url or not token:
+        log("ntfy not configured; push skipped")
+        return
+    _secrets.add(token)
+    host = urllib.parse.urlsplit(url).hostname
+    base = [args.curl, "-fsS", "-o", "/dev/null", "--config", "-", "-H", f"Title: {title}",
+            "-H", f"Priority: {priority}", "-H", f"Tags: {tags}", "--data-binary", message]
+    local = ["--max-time", "4", "--resolve", f"{host}:443:127.0.0.1"]
+    if env.get("NTFY_CACERT") and os.access(env["NTFY_CACERT"], os.R_OK):
+        local += ["--cacert", env["NTFY_CACERT"]]
+    for route, opts in (("local", local), ("public", ["--max-time", "5"])):
+        try:
+            # The token travels on curl's stdin, never in argv.
+            out = run(base + opts + [f"{url.rstrip('/')}/{topic}"], 7,
+                      input=f'header = "Authorization: Bearer {token}"\n')
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if out.returncode == 0:
+            log(f"ntfy push sent ({route}): {title}")
+            return
+    log(f"ntfy unreachable; push not sent: {title}")
+
+
+# --- modes ------------------------------------------------------------------------------------
+
+def is_mounted(args, where):
+    with open(args.mounts, encoding="utf-8") as f:
+        fields = (line.split() for line in f)
+        return any(len(x) > 2 and x[1] == where and x[2] != "autofs" for x in fields)
+
+
+def backup_running(args):
+    """The pid of a process that *is* one of the backup scripts (the nightly NAS copy or the
+    off-site run), else None. Only the first two arguments count (`bash .../backup.sh`): an
+    agent session whose instructions merely name the script is not a backup (2026-12-27)."""
+    for pid in filter(str.isdigit, os.listdir(args.proc)):
+        try:
+            with open(f"{args.proc}/{pid}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")[:2]
+        except OSError:
+            continue  # it ended meanwhile
+        if any(a.endswith((b"/backup.sh", b"/offsite-backup.sh")) for a in argv):
+            return pid
+    return None
+
+
+def already_tried(args):
+    try:
+        return time.time() - os.stat(args.stamp).st_mtime < args.stamp_fresh
+    except OSError:
+        return False
+
+
+def poweroff(args, force_ok, wait_off):
+    def expired(*_):
+        raise OutOfTime()
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(args.budget)
+    state, error = {"sent": False}, None
+    try:
+        send_poweroff(args, state, force_ok)
+    except Fail as e:
+        error = redact(e)
+    except OutOfTime:
+        error = f"no answer within {args.budget} s"
+    except Exception as e:  # never a traceback: it could carry a value
+        error = redact(f"unexpected {type(e).__name__}: {e}")
+    finally:
+        signal.alarm(0)
+
+    if error and not state["sent"]:
+        return not_sent(args, error)
+    log(f"power-off sent, but {error}" if error else "DSM accepted the power-off")
+
+    # Let the NAS leave the UPS server by itself before the caller declares FSD, so its
+    # shutdown isn't crossed by the order to go into Standby. Bounded; never fatal.
+    wait_off = min(wait_off, args.deadline - (time.monotonic() - STARTED) - PUSH_TIME)
+    start, gone = time.monotonic(), False
+    while not gone and time.monotonic() - start < wait_off:
+        time.sleep(0.5)
+        gone = nas_on_upsd(args) is False
+    took = round(time.monotonic() - start)
+    log(f"the NAS left the UPS server after {took} s" if gone else
+        f"the NAS is still on the UPS server after {took} s; going on")
+    if error and not gone:
+        return not_sent(args, error)
+    push(args, "default", "floppy_disk,electric_plug", "NAS turning off",
+         "The NAS accepted the power-off and is shutting down. Home Assistant wakes it when power "
+         "returns. If the battery runs flat first, press the NAS's power button.")
+    return 0
+
+
+def not_sent(args, error):
+    log(f"power-off failed: {error}; the NAS goes into Standby on the forced shutdown instead")
+    push(args, "high", "warning,floppy_disk", "NAS not turned off",
+         "The server couldn't turn the NAS off. It goes to standby instead and may stay on, "
+         f"as before. Reason: {error}")
+    return 1
+
+
+def outage(args):
+    status = ups_status(args)
+    if not {"OB", "FSD"} & set(status.split()):
+        log(f"nothing done: the UPS is not on battery (ups.status: {status or 'no answer'})")
+        return 0
+    if already_tried(args):
+        log("nothing done: already tried in this outage")
+        return 0
+    try:
+        with open(args.stamp, "w", encoding="utf-8"):
+            pass
+        os.utime(args.stamp)
+    except OSError as e:
+        log(f"can't write {args.stamp} ({e.strerror}); going on")
+    log(f"UPS on battery (ups.status: {status}): asking the NAS to power off")
+    # Once FSD is set the NAS has its Standby order already: nothing to wait for.
+    return poweroff(args, force_ok=True, wait_off=0 if "FSD" in status.split() else args.wait_off)
+
+
+def test_poweroff(args):
+    for where in args.nas_mounts.split(","):
+        if is_mounted(args, where):
+            log(f"test refused: {where} is mounted; unmount it first")
+            return 2
+    pid = backup_running(args)
+    if pid:
+        log(f"test refused: a backup is running (pid {pid})")
+        return 2
+    log("TEST with mains on: asking the NAS to power off")
+    return poweroff(args, force_ok=False, wait_off=args.wait_off)
+
+
+def check(args):
+    dsm = DSM(args)
+    lo, hi = dsm.api_info()
+    log(f"DSM offers {API} versions {lo}-{hi} on entry.cgi; the power-off uses v{API_VERSION} {METHOD}")
+    user, password = read_login(args)
+    dsm.login(user, password)
+    problems = []
+    try:
+        log(f"logged in to DSM as {user}")
+        power = dsm.call("power settings", api="SYNO.Core.Hardware.PowerRecovery", version="1", method="get")
+        wol = [k for k, v in power.items() if k.startswith("wol") and v is True]
+        log(f"Wake-on-LAN on: {', '.join(wol) or 'NO'}; restart after a power failure: "
+            f"{'on' if power.get('rc_power_config') else 'OFF'}")
+        if not wol:
+            problems.append("Wake-on-LAN is off in DSM, so Home Assistant could not wake the NAS")
+        if not power.get("rc_power_config"):
+            problems.append("DSM's restart after a power failure is off")
+    finally:
+        dsm.logout()
+    on_upsd = nas_on_upsd(args)
+    log(f"the NAS is {'a' if on_upsd else 'NOT a'} client of the UPS server; "
+        f"ups.status: {ups_status(args) or 'no answer'}")
+    if not on_upsd:
+        problems.append("the NAS is not connected to the server's UPS service, so it has no Standby fallback")
+    # What NUT really runs must be the version host-apply installed: an install.sh run from
+    # an old checkout would put back a script without this step (seen in review, 2026-12-26).
+    try:
+        with open(args.hook, "rb") as a, open(args.program, "rb") as b:
+            same = a.read() == b.read()
+    except OSError as e:
+        same = False
+        log(f"can't compare {args.hook} ({e.strerror})")
+    log(f"{args.hook} is {'the current version' if same else 'NOT the current version'}")
+    if not same:
+        problems.append(f"{args.hook} is not the version from main; "
+                        "`systemctl start nut-pre-shutdown.service` puts it back")
+    for p in problems:
+        log(f"PROBLEM: {p}")
+    log("check FAILED" if problems else "check passed; no power-off was sent")
+    return 1 if problems else 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog=TAG, description=__doc__.split("\n")[0])
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="read-only: never sends the power-off")
+    mode.add_argument("--test-poweroff", action="store_true",
+                      help="REALLY power the NAS off with mains on (needs Mark's yes)")
+    p.add_argument("--budget", type=int, default=15, help="seconds for the DSM calls (default 15)")
+    p.add_argument("--wait-off", type=int, default=30, help="seconds to watch the NAS go (default 30)")
+    p.add_argument("--deadline", type=int, default=60, help="seconds for the whole run (default 60)")
+    # The rest exists for the unit test (scripts/test_nas_ups_poweroff.py).
+    for flag, default in (("--name", NAS_NAME), ("--ip", NAS_IP), ("--cafile", None),
+                          ("--kubectl", "/usr/local/bin/k3s kubectl"), ("--upsc", "/usr/bin/upsc"),
+                          ("--ups", "ups@localhost"), ("--curl", "/usr/bin/curl"), ("--proc", "/proc"),
+                          ("--ntfy-env", "/etc/nut/ntfy.env"), ("--mounts", "/proc/1/mounts"),
+                          ("--nas-mounts", "/mnt/nas,/mnt/critical"), ("--stamp", "/run/nas-ups-poweroff.tried")):
+        p.add_argument(flag, default=default, help=argparse.SUPPRESS)
+    p.add_argument("--hook", default="/etc/nut/pre-shutdown.sh", help=argparse.SUPPRESS)
+    p.add_argument("--program", default="/usr/local/lib/host-apply/bin/nut-pre-shutdown", help=argparse.SUPPRESS)
+    p.add_argument("--port", type=int, default=443, help=argparse.SUPPRESS)
+    p.add_argument("--stamp-fresh", type=int, default=600, help=argparse.SUPPRESS)
+    p.add_argument("--http-timeout", type=int, default=10, help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+    syslog.openlog(TAG)
+    try:
+        return check(args) if args.check else test_poweroff(args) if args.test_poweroff else outage(args)
+    except Fail as e:
+        log(f"FAILED: {e}")
+        return 1
+    except Exception as e:  # never a traceback: it could carry a value
+        log(f"FAILED: unexpected {type(e).__name__}: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
