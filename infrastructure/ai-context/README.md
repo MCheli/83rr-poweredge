@@ -258,10 +258,23 @@ dot-paths, gitignored files (the secret-flagged raw dumps) and the configured
 one). Its first run (2026-11-23) uploaded exactly the 2336 notes the
 front-matter normalisation had changed and nothing from `raw/`.
 
-The one recursive library listing goes straight to Seafile's NodePort on the
+The library listing goes straight to Seafile's NodePort on the
 server (`http://127.0.0.1:30201`, config `listing_url`; `""` turns it off) and
-falls back to `seafile_url` if that fails: through Cloudflare a listing slower
+falls back to `seafile_url` per request if that fails: through Cloudflare a listing slower
 than ~100 s is cut with HTTP 524 (2026-12-19, under the house-transcriber batch).
+
+Since 2026-12-29 (Tasks #618) the listing is one request per folder instead of
+one recursive listing of `/`: folders above depth 3 are listed flat, each folder
+at depth 3 (e.g. `/05-raw/mac-mini/2026`) recursively, and `/04-work` and
+`/05-raw/work-laptop` are not listed at all. The single listing took ~64 s on a
+quiet server but 250-600 s per attempt while house-transcriber-batch runs, past
+the 310 s `proxy_read_timeout` of Seafile's in-pod nginx: the 04:30 UTC run on
+2026-12-29 failed after three 504s. Seafile's listing thread was not waiting for
+CPU then (cgroup CPU pressure ~0), it ran ~4x slower on cores shared with the
+batch, so CPU weights would not have helped. Checked on the live library: the
+walk finds the same 14859 files (same ids, mtimes, sizes) and 2878 folders as
+the old listing outside those two folders, in 243 requests and 29 s, the
+slowest request 3.9 s.
 
 Rotating that token (after a leak, say): in Seafile (files.markcheli.com, as the
 library owner) open the AI Context library → ⋯ → **Advanced** → **API Token**,
