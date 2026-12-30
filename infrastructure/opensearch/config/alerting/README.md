@@ -198,6 +198,36 @@ curl -s -X POST "http://192.168.1.179:30162/_plugins/_alerting/destinations" \
 | `pg-auth-tld-user.json` | tallied-db auth failure naming a `tld_` role, last 10 min | 2 (ntfy 4) |
 | `pg-tld-login.json` | `tld_` login to tallied-db from a non-LAN IP, last 60 min | 3 (ntfy 3) |
 | `security-external-db-conn.json` | outside peer ESTABLISHED on 9200/9300/3000 (5432 excluded since 2026-11-25) | 1 (ntfy 5) |
+| `tallied-bank-link-down.json` | a new `BANK LINK DOWN:` line from tallied-scheduler (a bank behind SimpleFIN needs a new sign-in); `BANK LINK RESTORED:` too (see below) | 3 (ntfy 3); restored 4 (ntfy 2) |
+
+### Tallied bank links (2026-12-30)
+
+Tallied's scheduler (MCheli/tallied `backend/app/services/bank_link_health.py`)
+logs `BANK LINK DOWN: <bank> since <date>: purchases after <date> are missing
+until it is signed in again at SimpleFIN` at WARNING when a bank link is first
+reported down (two warned syncs 10+ hours apart, a balance date frozen for more
+than 3 days, or every sync failing for 2 days), again every 7 days while it
+stays down, and `BANK LINK RESTORED: <bank>` at INFO once when it recovers.
+Tallied keeps what it logged, so scheduler restarts don't repeat a line. The
+ingest pipeline's tallied grok puts the text after the logger into `msg`.
+
+`tallied-bank-link-down` reads `container_name: tallied-scheduler` lines whose
+`msg` has `BANK LINK` in the window `{{period_end}}` -10 min to -5 min (half-open,
+5-minute schedule). The windows tile exactly, the same as `container-died`'s die
+window, so each line is judged once and there is no throttle. The 5-minute delay
+covers Fluent Bit's flush and ingest lag.
+
+| Trigger | Push | Body |
+|---|---|---|
+| `bank-link-down` | priority 3 (normal, never 4/5: the alert responder starts sessions for those, and this one needs Mark to sign in at SimpleFIN, not an agent), title "Tallied: a bank link needs a new sign-in", tag `bank` | each DOWN line in the window, one per row |
+| `bank-link-restored` | priority 2 (no buzz), title "Tallied: a bank link is working again" | each RESTORED line |
+
+Lines are cleaned by a script field (quotes, backslashes and control characters
+removed, 400 characters at most) because the body is JSON and Mustache doesn't
+escape. Two banks that drop in the same 5 minutes arrive as one push with two
+rows. If OpenSearch is down for a window, that window's line is not pushed; the
+line comes again 7 days later, and the weekly recap email and the dashboard
+banner show the outage anyway.
 
 ### Postgres and fail2ban (2026-11-25)
 
@@ -342,3 +372,4 @@ from the real apps (where they would mean sign-in is broken) still page.
 
 - 2026-10-31: ntfy replaced email alerting (SendGrid, whose free plan had silently stopped sending on 2026-09-04); the old channel, Kuma notification and API key were removed.
 - 2026-12-07: OpenSearch moved to k3s (data directory copied with it stopped: 90 log indices / 17.1 M documents, cluster UUID, monitors, channel, template, pipeline and ISM identical). A temporary scheduled monitor through `ntfy-homelab` (scratch topic) proved the path end to end; the scripts here now use the NodePort instead of `docker exec opensearch`.
+- 2026-12-30: `tallied-bank-link-down` added (MCheli/tallied SYNC-WARN-002): a bank link that needs a new sign-in pushes at priority 3, its recovery at priority 2.
