@@ -82,6 +82,9 @@ def dry_run(name, monitor):
 def main():
     global SSH
     args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        print(__doc__.strip())
+        return
     if "--ssh" in args:
         i = args.index("--ssh")
         if i + 1 >= len(args) or args[i + 1].startswith("--"):
@@ -89,8 +92,15 @@ def main():
         SSH = args[i + 1]
         del args[i:i + 2]
     dry = "--dry-run" in args
-    names = [a for a in args if not a.startswith("--")]
+    # A mistyped flag or name must stop here: without --dry-run and names this applies every monitor.
+    unknown = [a for a in args if a.startswith("-") and a != "--dry-run"]
+    if unknown:
+        sys.exit(f"unknown option {' '.join(unknown)}; nothing was applied (see --help)")
+    names = [a for a in args if not a.startswith("-")]
     files = sorted(glob.glob(os.path.join(HERE, "monitors", "*.json")))
+    missing = sorted(set(names) - {os.path.basename(f)[:-5] for f in files})
+    if missing:
+        sys.exit(f"no monitors/*.json named {' '.join(missing)}; nothing was applied")
     if names:
         files = [f for f in files if os.path.basename(f)[:-5] in names]
     live = {} if dry else live_by_name()
