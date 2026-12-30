@@ -299,6 +299,8 @@ class CloudflareDNSManager:
                     ('dashboard.ops', 'A', '192.168.1.179'),
                     ('prometheus.ops', 'A', '192.168.1.179'),
                     ('cadvisor.ops', 'A', '192.168.1.179'),
+                    # The time-locked folders' page (LAN-only vhost, MCheli/homelab-k8s apps/edge; 2026-12-30)
+                    ('lock.ops', 'A', '192.168.1.179'),
                 ]
             }
         }
