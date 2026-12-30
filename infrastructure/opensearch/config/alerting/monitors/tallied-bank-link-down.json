@@ -145,7 +145,7 @@
           "name": "ntfy-homelab",
           "destination_id": "ntfy-homelab",
           "message_template": {
-            "source": "{\"topic\": \"homelab\", \"title\": \"Tallied: a bank link needs a new sign-in\", \"message\": \"{{#ctx.results.0.aggregations.down.lines.hits.hits}}{{fields.line.0}}\\n{{/ctx.results.0.aggregations.down.lines.hits.hits}}\", \"priority\": 3, \"tags\": [\"bank\"]}",
+            "source": "{\"topic\": \"homelab\", \"title\": \"Tallied: a bank or card feed has stopped\", \"message\": \"{{#ctx.results.0.aggregations.down.lines.hits.hits}}{{fields.line.0}}\\n{{/ctx.results.0.aggregations.down.lines.hits.hits}}\", \"priority\": 3, \"tags\": [\"bank\"]}",
             "lang": "mustache"
           },
           "throttle_enabled": false
@@ -166,7 +166,7 @@
           "name": "ntfy-homelab",
           "destination_id": "ntfy-homelab",
           "message_template": {
-            "source": "{\"topic\": \"homelab\", \"title\": \"Tallied: a bank link is working again\", \"message\": \"{{#ctx.results.0.aggregations.restored.lines.hits.hits}}{{fields.line.0}}\\n{{/ctx.results.0.aggregations.restored.lines.hits.hits}}\", \"priority\": 2, \"tags\": [\"white_check_mark\"]}",
+            "source": "{\"topic\": \"homelab\", \"title\": \"Tallied: a bank or card feed is working again\", \"message\": \"{{#ctx.results.0.aggregations.restored.lines.hits.hits}}{{fields.line.0}}\\n{{/ctx.results.0.aggregations.restored.lines.hits.hits}}\", \"priority\": 2, \"tags\": [\"white_check_mark\"]}",
             "lang": "mustache"
           },
           "throttle_enabled": false
