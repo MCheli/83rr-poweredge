@@ -149,8 +149,15 @@ def add_monitor(api: UptimeKumaApi, **common) -> dict:
     monitor.conditions" (2026-11-22, Kuma 2.5.12). This builds and validates the
     payload exactly as the library does, then adds the empty condition list the
     Kuma UI sends for a monitor without conditions.
+
+    _build_monitor_data() has no pushToken argument (it makes up a token
+    itself, "unexpected keyword argument" seen 2026-12-30), so a push
+    monitor's own token is put in after it.
     """
+    push_token = common.pop("pushToken", None)
     data = api._build_monitor_data(**common)
+    if push_token:
+        data["pushToken"] = push_token
     _convert_monitor_input(data)
     _check_arguments_monitor(data)
     data["conditions"] = []
