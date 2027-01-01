@@ -199,6 +199,34 @@ curl -s -X POST "http://192.168.1.179:30162/_plugins/_alerting/destinations" \
 | `pg-tld-login.json` | `tld_` login to tallied-db from a non-LAN IP, last 60 min | 3 (ntfy 3) |
 | `security-external-db-conn.json` | outside peer ESTABLISHED on 9200/9300/3000 (5432 excluded since 2026-11-25) | 1 (ntfy 5) |
 | `tallied-bank-link-down.json` | a new `BANK LINK DOWN:` line from tallied-scheduler (a bank behind SimpleFIN needs a new sign-in, or the Apple Card feed from WalletFeed on the iPhone has stopped); `BANK LINK RESTORED:` too (see below) | 3 (ntfy 3); restored 4 (ntfy 2) |
+| `nas-dsm-warning.json` | any WARNING/ERROR/CRITICAL line from the NAS (`device-nas`, `logs-host-*`) in the last 5 min, minus known noise (see below) | 2 (ntfy 4) |
+
+### The NAS's own warnings (2026-12-28, agent task #612)
+
+DSM can't send its own emails: it signs in to Gmail with OAuth and Google answers
+401 (expired or revoked authorization; DSM's log: "Failed to send email. (Error:
+Server Response Code: 401)", Dec 24, 25, 27). Its Log Center already sends every
+system log line to the server (syslog, since 2026-12-16; `container_name`
+`device-nas` in `logs-host-*`, which no other monitor reads), so
+`nas-dsm-warning` pages on the NAS's warning and error lines instead: a drive
+failing, a storage pool degraded, a volume filling, a fan stopping. It needs no
+change on the NAS and keeps working when the email is fixed.
+
+- Window = interval (5 min, `gt period_end-5m`, `lte period_end`), up to 5 lines
+  in the push, newest first, priority 4, throttled to one push an hour while lines
+  keep coming.
+- Left out: "Failed to automatically renew [nas.ops.markcheli.com]" (DSM's
+  built-in renewer trying on the certificate the server imports; the server's own
+  renewal alerts), "Server is on battery" and "Server going to Safe Shutdown" (the
+  UPS alerts cover a power cut).
+- Kept on purpose: "Failed to send email": it means DSM wanted to tell Mark
+  something, so the push is the only copy until the Gmail sign-in is fixed.
+- Lines are cleaned in a painless script field (`"` -> `'`, `\` -> `/`, control
+  characters -> space, 300 characters), because DSM's lines carry tabs and Mustache
+  does no JSON escaping.
+- Over 2026-12-16..28 it would have fired 4 times (the four failed emails).
+- Tests: `scripts/test_nas_dsm_warning_monitor.py` (`make test-unit`); live:
+  `apply-monitors.py --dry-run nas-dsm-warning`.
 
 ### Tallied bank links and card feeds (2026-12-30)
 
