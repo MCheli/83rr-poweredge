@@ -1,0 +1,45 @@
+#!/bin/bash
+# ufw-drop-docker-plex: delete the Docker Compose era ufw rule
+#   32400/tcp ALLOW IN 172.16.0.0/12  # nginx (Docker) to Plex in k3s, hostNetwork
+# (Tasks #598). Installed by host-apply as
+# /usr/local/lib/host-apply/bin/ufw-drop-docker-plex and run as root by
+# ufw-drop-docker-plex.service (at boot, when host-apply changes the unit file,
+# or by hand: sudo systemctl restart ufw-drop-docker-plex).
+#
+# Why: the rule let the Compose nginx (a Docker bridge address in 172.16/12)
+# reach Plex on the host's 32400. Since 2026-12-07 the edge is a k3s pod
+# (10.42.0.x) and Docker runs no container (Compose leftovers deleted
+# 2026-12-16), so nothing matches it. Plex's LAN rule (32400 from
+# 192.168.1.0/24) is a different rule and stays.
+#
+# Idempotent: deletes exactly this rule if it is there (ufw matches it by
+# its spec, whatever its comment); does nothing when it is gone; touches no
+# other rule; exits 1 if the rule is still listed afterwards.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+SPEC=(proto tcp from 172.16.0.0/12 to any port 32400)
+# The rule's line in `ufw status` (IPv4 only: the source is an IPv4 range).
+PATTERN='^32400/tcp[[:space:]]+ALLOW[[:space:]]+(IN[[:space:]]+)?172\.16\.0\.0/12([[:space:]]|$)'
+
+log() { echo "ufw-drop-docker-plex: $*"; }
+
+status=$(ufw status) || { log "ufw status failed; nothing changed"; exit 1; }
+if ! grep -q '^Status: active' <<<"$status"; then
+    log "ufw is not active; nothing changed"
+    exit 1
+fi
+if ! grep -Eq "$PATTERN" <<<"$status"; then
+    log "rule not present (32400/tcp from 172.16.0.0/12); nothing to do"
+    exit 0
+fi
+
+log "deleting: ufw delete allow ${SPEC[*]}"
+ufw delete allow "${SPEC[@]}"
+
+after=$(ufw status) || { log "ufw status failed after the delete"; exit 1; }
+if grep -Eq "$PATTERN" <<<"$after"; then
+    log "the rule is still listed after the delete"
+    exit 1
+fi
+log "removed; 32400 rules now: $(grep -E '^32400' <<<"$after" | tr -s ' ' | paste -sd ';' - || true)"

@@ -14,3 +14,4 @@ nut-pre-shutdown.service
 nut-pre-shutdown.path
 nas-ups-poweroff-check.timer
 memory-errors.timer
+ufw-drop-docker-plex.service
