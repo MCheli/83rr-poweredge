@@ -4,8 +4,8 @@
 The reverse of seafile-pull.py, for after the 2026-11-23 cut-over: the folders
 under /data/ai-context are the main copy, and the Seafile "AI Context" library
 is a backup that only ever receives. Designed for a cron job: it lists the
-library once, uploads only the local files that changed since the last run
-(or that Seafile lacks), and
+library (one folder per request, see LISTING_SPLIT_DEPTH), uploads only the
+local files that changed since the last run (or that Seafile lacks), and
 
 - never deletes or moves anything in Seafile (there is no delete call here);
 - never touches the work folders: anything that would land under /04-work or
@@ -80,10 +80,19 @@ from pathlib import Path
 API = "/api/v2.1/via-repo-token/"
 # Remote path prefixes that are never written, whatever the config says.
 NEVER_PUSH = ("/04-work", "/05-raw/work-laptop")
-# The one recursive listing of the whole library takes ~60 s on a quiet server and
-# past 120 s when the host is busy (load 20-35 during house-transcriber batches),
-# so it gets its own read timeout; the edge nginx allows 1200 s. The lock keeps a
-# slow run from overlapping the next one.
+# The library is listed one folder per request, not in one recursive listing of "/".
+# That single listing took ~64 s on a quiet server and 250-600 s while house-transcriber-
+# batch runs (the batch slows Seafile's one listing thread ~4x: no CPU wait, just slower
+# shared cores), past the 310 s proxy_read_timeout of Seafile's in-pod nginx; on
+# 2026-12-29 04:30 UTC it hit that 3 times and the run failed (Tasks #618). Folders down
+# to LISTING_SPLIT_DEPTH are listed without recursive=1 (cheap); each folder at that
+# depth is listed recursively in its own request, so the largest request is one year of
+# /05-raw/mac-mini (~3 s quiet) instead of the whole library. The walk never lists
+# NEVER_PUSH folders (nothing is pushed there, and the guard only looks at
+# guard_prefixes), which also leaves out a third of the old listing's work.
+LISTING_SPLIT_DEPTH = 3
+# Per request; the edge nginx allows 1200 s. The lock keeps a slow run from overlapping
+# the next one.
 LISTING_TIMEOUT = 600.0
 # Through Cloudflare (seafile_url) any response slower than ~100 s is cut with HTTP 524,
 # whatever LISTING_TIMEOUT says (2026-12-19 03:30 UTC, load 58 under house-transcriber-batch).
@@ -134,26 +143,43 @@ class Seafile:
     def permission(self) -> str | None:
         return self.api("dir/", {"path": "/"}).get("user_perm")
 
-    def listing(self) -> dict[str, dict]:
-        """Every file in the library: full path -> {id, mtime, size}."""
-        params = {"path": "/", "recursive": "1"}
-        data = None
+    def _list_dir(self, path: str, recursive: bool) -> list[dict]:
+        params = {"path": path, **({"recursive": "1"} if recursive else {})}
         if self.listing_base and self.listing_base != self.base:
             try:
-                data = self.api("dir/", params, timeout=LISTING_TIMEOUT, base=self.listing_base)
+                return self.api("dir/", params, timeout=LISTING_TIMEOUT,
+                                base=self.listing_base).get("dirent_list", [])
             except RuntimeError as e:
-                log(f"listing via {self.listing_base} failed ({e}); trying {self.base}")
-        if data is None:
-            data = self.api("dir/", params, timeout=LISTING_TIMEOUT)
+                log(f"listing {path} via {self.listing_base} failed ({e}); trying {self.base}")
+        return self.api("dir/", params, timeout=LISTING_TIMEOUT).get("dirent_list", [])
+
+    def listing(self) -> dict[str, dict]:
+        """Every file in the library outside NEVER_PUSH: full path -> {id, mtime, size}.
+
+        Walks the tree: folders shallower than LISTING_SPLIT_DEPTH (and those holding a
+        NEVER_PUSH folder) are listed without recursion, every other folder with one
+        recursive request. NEVER_PUSH folders are not listed at all."""
         files: dict[str, dict] = {}
-        for item in data.get("dirent_list", []):
-            parent = norm(item.get("parent_dir") or "/")
-            full = posixpath.join(parent, item.get("name", ""))
-            if item.get("type") == "dir":
-                self.known_dirs.add(full)
-            elif item.get("type") == "file":
-                files[full] = dict(id=item.get("id"), mtime=item.get("mtime", ""), size=item.get("size"))
-                self.known_dirs.add(parent)
+        pending = ["/"]
+        while pending:
+            path = pending.pop(0)
+            depth = 0 if path == "/" else path.count("/")
+            holds_never_push = any(inside(bad, path) and bad != path for bad in NEVER_PUSH)
+            recursive = depth >= LISTING_SPLIT_DEPTH and not holds_never_push
+            for item in self._list_dir(path, recursive):
+                parent = norm(item.get("parent_dir") or path)
+                full = posixpath.join(parent, item.get("name", ""))
+                if not inside(full, path) or full == path:
+                    raise RuntimeError(f"listing of {path} returned {full}")
+                if any(under(full, bad) for bad in NEVER_PUSH):
+                    continue
+                if item.get("type") == "dir":
+                    self.known_dirs.add(full)
+                    if not recursive:
+                        pending.append(full)
+                elif item.get("type") == "file":
+                    files[full] = dict(id=item.get("id"), mtime=item.get("mtime", ""), size=item.get("size"))
+                    self.known_dirs.add(parent)
         return files
 
     def _internal(self, link) -> str:
@@ -204,6 +230,11 @@ def norm(p: str) -> str:
 
 def under(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(prefix + "/")
+
+
+def inside(path: str, folder: str) -> bool:
+    """path is folder or below it; unlike under(), "/" holds everything."""
+    return folder == "/" or under(path, folder)
 
 
 def parse_mtime(s: str) -> float:

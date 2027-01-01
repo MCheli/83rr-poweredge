@@ -1,0 +1,177 @@
+{
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "name": "tallied-bank-link-down",
+  "enabled": true,
+  "schedule": {
+    "period": {
+      "interval": 5,
+      "unit": "MINUTES"
+    }
+  },
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          "logs-homelab-*"
+        ],
+        "query": {
+          "size": 0,
+          "track_total_hits": true,
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "term": {
+                    "container_name": "tallied-scheduler"
+                  }
+                },
+                {
+                  "match_phrase": {
+                    "msg": "BANK LINK"
+                  }
+                },
+                {
+                  "range": {
+                    "@timestamp": {
+                      "gte": "{{period_end}}||-10m",
+                      "lt": "{{period_end}}||-5m"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "aggs": {
+            "down": {
+              "filter": {
+                "bool": {
+                  "filter": [
+                    {
+                      "match_phrase": {
+                        "msg": "BANK LINK DOWN"
+                      }
+                    },
+                    {
+                      "term": {
+                        "level": "WARNING"
+                      }
+                    }
+                  ]
+                }
+              },
+              "aggs": {
+                "lines": {
+                  "top_hits": {
+                    "size": 10,
+                    "sort": [
+                      {
+                        "@timestamp": {
+                          "order": "asc"
+                        }
+                      }
+                    ],
+                    "_source": false,
+                    "script_fields": {
+                      "line": {
+                        "script": {
+                          "lang": "painless",
+                          "source": "String m = params['_source']['msg'] == null ? '' : params['_source']['msg'].toString(); StringBuilder b = new StringBuilder(); for (int i = 0; i < m.length() && b.length() < 400; i++) { char c = m.charAt(i); if (c >= (char) 32 && c != (char) 34 && c != (char) 92) { b.append(c); } } return b.toString();"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "restored": {
+              "filter": {
+                "bool": {
+                  "filter": [
+                    {
+                      "match_phrase": {
+                        "msg": "BANK LINK RESTORED"
+                      }
+                    },
+                    {
+                      "term": {
+                        "level": "INFO"
+                      }
+                    }
+                  ]
+                }
+              },
+              "aggs": {
+                "lines": {
+                  "top_hits": {
+                    "size": 10,
+                    "sort": [
+                      {
+                        "@timestamp": {
+                          "order": "asc"
+                        }
+                      }
+                    ],
+                    "_source": false,
+                    "script_fields": {
+                      "line": {
+                        "script": {
+                          "lang": "painless",
+                          "source": "String m = params['_source']['msg'] == null ? '' : params['_source']['msg'].toString(); StringBuilder b = new StringBuilder(); for (int i = 0; i < m.length() && b.length() < 400; i++) { char c = m.charAt(i); if (c >= (char) 32 && c != (char) 34 && c != (char) 92) { b.append(c); } } return b.toString();"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "name": "bank-link-down",
+      "severity": "3",
+      "condition": {
+        "script": {
+          "source": "ctx.results.size() > 0 && ctx.results[0].aggregations != null && ctx.results[0].aggregations.down != null && ctx.results[0].aggregations.down.doc_count > 0",
+          "lang": "painless"
+        }
+      },
+      "actions": [
+        {
+          "name": "ntfy-homelab",
+          "destination_id": "ntfy-homelab",
+          "message_template": {
+            "source": "{\"topic\": \"homelab\", \"title\": \"Tallied: a bank or card feed has stopped\", \"message\": \"{{#ctx.results.0.aggregations.down.lines.hits.hits}}{{fields.line.0}}\\n{{/ctx.results.0.aggregations.down.lines.hits.hits}}\", \"priority\": 3, \"tags\": [\"bank\"]}",
+            "lang": "mustache"
+          },
+          "throttle_enabled": false
+        }
+      ]
+    },
+    {
+      "name": "bank-link-restored",
+      "severity": "4",
+      "condition": {
+        "script": {
+          "source": "ctx.results.size() > 0 && ctx.results[0].aggregations != null && ctx.results[0].aggregations.restored != null && ctx.results[0].aggregations.restored.doc_count > 0",
+          "lang": "painless"
+        }
+      },
+      "actions": [
+        {
+          "name": "ntfy-homelab",
+          "destination_id": "ntfy-homelab",
+          "message_template": {
+            "source": "{\"topic\": \"homelab\", \"title\": \"Tallied: a bank or card feed is working again\", \"message\": \"{{#ctx.results.0.aggregations.restored.lines.hits.hits}}{{fields.line.0}}\\n{{/ctx.results.0.aggregations.restored.lines.hits.hits}}\", \"priority\": 2, \"tags\": [\"white_check_mark\"]}",
+            "lang": "mustache"
+          },
+          "throttle_enabled": false
+        }
+      ]
+    }
+  ]
+}
