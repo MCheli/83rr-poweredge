@@ -1,0 +1,14 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Runs memory-errors.service hourly (at :41) and 5 minutes after boot; a run
+# missed while the host was off happens at the next start (Persistent=true).
+[Unit]
+Description=Hourly count of the R630's memory/hardware error records
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* *:41:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

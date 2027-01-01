@@ -393,6 +393,16 @@ pending period. No Alertmanager: Grafana's built-in one does routing and groupin
   one-minute job would page on every IPMI hiccup): `homelab_ipmi_read_ok 0` and a failed unit.
   The fans were not visible to node-exporter before (no hwmon fan chip); its hwmon collector
   still gives the CPU package temperatures (`node_hwmon_temp_celsius{chip="platform_coretemp_N",sensor="temp1"}`).
+- `memory-errors.timer` (root, hourly at :41, `infrastructure/host-apply`) → `memory-errors.prom`:
+  the hardware error records the BIOS hands the kernel firmware-first (GHES, `{N}[Hardware Error]:`
+  lines in the kernel log), counted from the journal:
+  `homelab_memory_errors{dimm="B3",severity="corrected",window="24h|7d|30d|90d"}`,
+  `homelab_memory_error_last_timestamp_seconds{dimm,severity}`,
+  `homelab_hardware_errors_other{section,severity,window}`, `homelab_memory_errors_read_ok`,
+  `homelab_memory_errors_journal_oldest_timestamp_seconds`, `..._last_run_timestamp_seconds`.
+  Why not `node_edac_*`: on the R630 (firmware first mode) corrected memory errors never reach
+  sb_edac's counters, which stayed 0 through 7 corrected errors on DIMM B3 (2026-11-28 to
+  2026-12-31, Tasks #639), and they reset at every boot. Grafana rule `hl-memory-errors`.
 - A job removed from the crontab leaves its `cron-<job>.prom` behind with its last values:
   delete that file when the line goes (the stale `cron-host-metrics.prom`, exit 127 from
   2026-12-04, was removed on 2026-12-11).

@@ -1,0 +1,271 @@
+#!/usr/bin/python3 -I
+"""memory-errors: the R630's hardware error records (GHES) from the kernel log, hourly.
+
+Installed by host-apply as /usr/local/lib/host-apply/bin/memory-errors and run as
+root by memory-errors.service (timer: hourly). Read-only: it reads the kernel
+messages in the systemd journal and writes textfile metrics; it touches no EDAC
+counter, no iDRAC log and no hardware.
+
+    memory-errors [--textfile-dir DIR] [--state-dir DIR] [--journalctl PATH]
+                  [--window-days N] [--now EPOCH]
+
+Why: the R630 reports memory errors firmware-first (the kernel logs "GHES: APEI
+firmware first mode is enabled"): the BIOS corrects the error, then hands the
+kernel a CPER record, printed as "{N}[Hardware Error]: ..." lines naming the DIMM
+in "fru_text". On this platform those records never reach the EDAC counters
+(sb_edac's /sys/devices/system/edac/mc/*/ce_count, node-exporter's
+node_edac_correctable_errors_total), which stayed 0 while the kernel logged 7
+corrected errors on DIMM B3 (2026-11-28 .. 2026-12-31, Tasks #639). The counters
+also reset at every boot.
+
+Each run reads kernel messages matching "Hardware Error" since the last run (minus
+a 10-minute overlap; the first run reads the whole window) with
+journalctl -k -b all -o json, groups each record by boot and its "{N}" number,
+keeps the records of the window (90 days; the journal itself keeps about
+75 days, see journal_oldest) in STATE_DIR/records.json and writes
+DIR/memory-errors.prom atomically:
+
+    homelab_memory_errors{dimm,severity,window}           memory-error records in the
+                                                          last 24h / 7d / 30d / 90d (window label)
+    homelab_memory_error_last_timestamp_seconds{dimm,severity}
+    homelab_hardware_errors_other{section,severity,window}  non-memory records
+    homelab_memory_errors_read_ok                         1 the journal was read
+    homelab_memory_errors_journal_oldest_timestamp_seconds  how far back the journal goes
+    homelab_memory_errors_run_duration_seconds
+    homelab_memory_errors_last_run_timestamp_seconds
+
+severity is the record's "event severity" (corrected, recoverable, fatal, info).
+A record with no fru_text gets dimm="unknown". Exit 0 when the journal was read
+and the file written, 1 otherwise (systemd shows the unit failed and
+homelab_memory_errors_read_ok is 0), 2 usage.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+TEXTFILE_DIR = "/home/mcheli/83rr-poweredge/logs/textfile"
+STATE_DIR = "/var/lib/memory-errors"
+JOURNALCTL = "/usr/bin/journalctl"
+WINDOW_DAYS = 90
+OVERLAP = 600
+TIMEOUT = 600
+WINDOWS = (("24h", 86400), ("7d", 7 * 86400), ("30d", 30 * 86400), ("90d", 90 * 86400))
+
+LINE = re.compile(r"^(?:\{(\d+)\})?\[Hardware Error\]:\s*(.*)$")
+START = "Hardware error from APEI Generic Hardware Error Source"
+FIELDS = {
+    "event severity": "severity",
+    "fru_text": "dimm",
+    "section_type": "section",
+    "error_type": "error_type",
+    "physical_address": "address",
+}
+
+
+def read_journal(journalctl, since):
+    """Return (entries, problem). entries: (boot_id, usec, message), oldest first."""
+    cmd = [journalctl, "-k", "-b", "all", "--since", f"@{int(since)}", "-o", "json",
+           "--output-fields=MESSAGE,_BOOT_ID", "--no-pager", "--grep", "Hardware Error"]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [], f"journalctl did not answer: {e}"
+    # journalctl exits 1, silently, when --grep matched nothing: that is a clean read.
+    # Exit 1 with a message on stderr is a real failure (journal unreadable).
+    if p.returncode not in (0, 1) or (p.returncode == 1 and (p.stdout.strip() or p.stderr.strip())):
+        return [], f"journalctl exit {p.returncode}: {p.stderr.strip()[:200]}"
+    entries = []
+    for raw in p.stdout.splitlines():
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        msg = e.get("MESSAGE")
+        if isinstance(msg, list):  # journald stores non-UTF-8 text as a byte array
+            msg = bytes(msg).decode("utf-8", "replace")
+        if not isinstance(msg, str):
+            continue
+        entries.append((e.get("_BOOT_ID", ""), int(e.get("__REALTIME_TIMESTAMP", 0)), msg))
+    entries.sort(key=lambda x: x[1])
+    return entries, ""
+
+
+def parse_records(entries):
+    """Group "[Hardware Error]" lines into records keyed "boot:first-line-usec"."""
+    records = {}
+    current = {}  # (boot, N) -> record being filled
+    for boot, usec, msg in entries:
+        m = LINE.match(msg.strip())
+        if not m:
+            continue
+        num, text = m.group(1) or "", m.group(2)
+        key = (boot, num)
+        if text.startswith(START):
+            rec = {"ts": usec // 1_000_000, "boot": boot, "severity": "",
+                   "dimm": "", "section": "", "error_type": "", "address": ""}
+            records[f"{boot}:{usec}"] = rec
+            current[key] = rec
+            continue
+        rec = current.get(key)
+        if rec is None:
+            continue
+        name, sep, value = text.partition(":")
+        field = FIELDS.get(name.strip())
+        # A record can hold several sections; the first memory section names the DIMM.
+        if sep and field and not rec[field]:
+            rec[field] = value.strip()
+    for rec in records.values():
+        rec["severity"] = rec["severity"] or "unknown"
+    return records
+
+
+def load_state(path):
+    try:
+        with open(path) as f:
+            s = json.load(f)
+        if isinstance(s.get("records"), dict) and isinstance(s.get("last_run"), (int, float)):
+            return s
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"last_run": 0, "records": {}}
+
+
+def write_atomic(directory, name, text, mode=0o644):
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, os.path.join(directory, name))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def esc(v):
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def is_memory(rec):
+    return "memory" in rec["section"].lower() or bool(rec["dimm"])
+
+
+def render(records, read_ok, oldest, duration, now):
+    out = []
+
+    def metric(name, help_, rows):
+        out.append(f"# HELP {name} {help_}")
+        out.append(f"# TYPE {name} gauge")
+        for labels, value in rows:
+            lab = ",".join(f'{k}="{esc(v)}"' for k, v in labels.items())
+            v = str(int(value)) if float(value).is_integer() else repr(round(value, 3))
+            out.append(f"{name}{{{lab}}} {v}" if lab else f"{name} {v}")
+
+    mem = [r for r in records.values() if is_memory(r)]
+    other = [r for r in records.values() if not is_memory(r)]
+    mem_keys = sorted({(r["dimm"] or "unknown", r["severity"]) for r in mem})
+    other_keys = sorted({(r["section"] or "unknown", r["severity"]) for r in other})
+
+    rows = []
+    for dimm, sev in mem_keys:
+        for w, secs in WINDOWS:
+            n = sum(1 for r in mem if (r["dimm"] or "unknown", r["severity"]) == (dimm, sev)
+                    and r["ts"] > now - secs)
+            rows.append(({"dimm": dimm, "severity": sev, "window": w}, n))
+    metric("homelab_memory_errors",
+           "Memory error records (GHES, firmware-first) in the kernel log within the window.", rows)
+    metric("homelab_memory_error_last_timestamp_seconds", "When the last memory error record was logged.",
+           [({"dimm": d, "severity": s},
+             max(r["ts"] for r in mem if (r["dimm"] or "unknown", r["severity"]) == (d, s)))
+            for d, s in mem_keys])
+    rows = []
+    for sec, sev in other_keys:
+        for w, secs in WINDOWS:
+            n = sum(1 for r in other if (r["section"] or "unknown", r["severity"]) == (sec, sev)
+                    and r["ts"] > now - secs)
+            rows.append(({"section": sec, "severity": sev, "window": w}, n))
+    metric("homelab_hardware_errors_other",
+           "Non-memory hardware error records (GHES) in the kernel log within the window.", rows)
+    metric("homelab_memory_errors_read_ok", "1 if the kernel log was read.", [({}, read_ok)])
+    metric("homelab_memory_errors_journal_oldest_timestamp_seconds",
+           "Oldest kernel message in the journal (how far back the counts can see).",
+           [({}, oldest)] if oldest else [])
+    metric("homelab_memory_errors_run_duration_seconds", "How long the last memory-errors run took.",
+           [({}, round(duration, 3))])
+    metric("homelab_memory_errors_last_run_timestamp_seconds", "When memory-errors last finished.",
+           [({}, now)])
+    return "\n".join(out) + "\n"
+
+
+def journal_oldest(journalctl):
+    try:
+        p = subprocess.run([journalctl, "-k", "-b", "all", "-o", "json", "--output-fields=_BOOT_ID",
+                            "--no-pager", "-n", "+1"],
+                           capture_output=True, text=True, timeout=60, check=False)
+        line = p.stdout.splitlines()[0] if p.returncode == 0 and p.stdout else ""
+        return int(json.loads(line)["__REALTIME_TIMESTAMP"]) // 1_000_000 if line else 0
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError):
+        return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Hardware error records (GHES) from the kernel log; "
+                                             "writes node-exporter textfile metrics. Read-only.")
+    ap.add_argument("--textfile-dir", default=TEXTFILE_DIR)
+    ap.add_argument("--state-dir", default=STATE_DIR)
+    ap.add_argument("--journalctl", default=JOURNALCTL)
+    ap.add_argument("--window-days", type=int, default=WINDOW_DAYS)
+    ap.add_argument("--now", type=int, default=None, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+
+    start = time.monotonic()
+    now = args.now or int(time.time())
+    window_start = now - args.window_days * 86400
+    problems = []
+    try:
+        os.makedirs(args.state_dir, exist_ok=True)
+    except OSError as e:
+        problems.append(f"state dir {args.state_dir}: {e}")
+    state_file = os.path.join(args.state_dir, "records.json")
+    state = load_state(state_file)
+    since = max(window_start, state["last_run"] - OVERLAP)
+
+    entries, why = read_journal(args.journalctl, since)
+    read_ok = int(not why)
+    records = state["records"]
+    if why:
+        problems.append(why)
+    else:
+        records.update(parse_records(entries))
+    records = {k: r for k, r in records.items() if r.get("ts", 0) > window_start}
+    if read_ok:
+        try:
+            write_atomic(args.state_dir, "records.json",
+                         json.dumps({"last_run": now, "records": records}, sort_keys=True), 0o600)
+        except OSError as e:
+            problems.append(f"could not write {state_file}: {e}")
+    oldest = journal_oldest(args.journalctl)
+    duration = time.monotonic() - start
+    try:
+        write_atomic(args.textfile_dir, "memory-errors.prom",
+                     render(records, read_ok, oldest, duration, now))
+    except OSError as e:
+        problems.append(f"could not write {args.textfile_dir}/memory-errors.prom: {e}")
+    for p in problems:
+        print(f"PROBLEM: {p}", file=sys.stderr)
+    day = [r for r in records.values() if r["ts"] > now - 86400]
+    dimms = sorted({r["dimm"] or "unknown" for r in records.values() if is_memory(r)})
+    print(f"memory-errors: {len(records)} record(s) in {args.window_days} d "
+          f"({len(day)} in 24 h), DIMMs: {', '.join(dimms) or 'none'}, "
+          f"{duration:.2f} s, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

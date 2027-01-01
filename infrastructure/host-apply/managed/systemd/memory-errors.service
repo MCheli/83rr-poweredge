@@ -1,0 +1,37 @@
+# Installed by host-apply from 83rr-poweredge main (infrastructure/host-apply).
+# Hourly read-only count of the R630's hardware error records (memory-errors.timer):
+# the BIOS reports corrected memory errors firmware-first (GHES), which never reach
+# the EDAC counters node-exporter exports; this reads them from the kernel log and
+# writes logs/textfile/memory-errors.prom (homelab_memory_errors*, Grafana rule
+# hl-memory-errors). Tasks #639. Remove: drop it from managed/ by PR.
+[Unit]
+Description=R630 memory/hardware error records from the kernel log (read-only, textfile metrics)
+Documentation=https://github.com/MCheli/83rr-poweredge/tree/main/infrastructure/host-apply
+After=local-fs.target systemd-journald.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/host-apply/bin/memory-errors --textfile-dir /home/mcheli/83rr-poweredge/logs/textfile --state-dir /var/lib/memory-errors
+# The first run reads 90 days of kernel messages (~75 s); later runs only the last hour.
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+# Root to read the system journal, but the rest of the system is read-only to it:
+# it may write only the textfile directory and its own state directory.
+StateDirectory=memory-errors
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mcheli/83rr-poweredge/logs/textfile
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
